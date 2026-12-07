@@ -207,6 +207,7 @@ class ExecutionRunner:
             return False
 
         self._attempts[execution_id] = attempts
+        await self._append_event(execution_id, "execution_started", data={"owner": self.owner, "attempt": attempts})
         task = asyncio.create_task(self._execute(doc), name=f"execution-{execution_id}")
         self._tasks[execution_id] = task
         task.add_done_callback(lambda _t, eid=execution_id: self._forget(eid))
@@ -261,7 +262,11 @@ class ExecutionRunner:
                                           duration_seconds=round(time.monotonic() - started, 3))
                 audit("execution.cancelled", None, resource_type="execution", resource_id=execution_id)
             elif reason == "shutdown":
+                await self._append_event(execution_id, "execution_released",
+                                         data={"owner": self.owner, "reason": "replica shutting down"})
                 released = await self.store.release(execution_id, self.owner, self._attempts.get(execution_id, 1))
+                audit("execution.released", None, resource_type="execution", resource_id=execution_id,
+                      owner=self.owner, released=released)
                 logger.info(f"Released execution {execution_id} back to the queue (released={released})")
             return
         except Exception as e:

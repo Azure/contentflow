@@ -96,7 +96,7 @@ async def test_concurrent_runs_with_different_inputs_are_distinct_and_attributed
         assert payload["execution_id"] == execution_id
         assert [i["id"]["canonical_id"] for i in payload["content"]] == paths
         assert doc["executor_outputs"]["echo"]["status"] == "completed"
-        assert [e["event_type"] for e in doc["events"]][:2] == ["executor_invoked", "executor_completed"]
+        assert [e["event_type"] for e in doc["events"]][:3] == ["execution_started", "executor_invoked", "executor_completed"]
 
 
 async def test_real_contentflow_workflow_receives_request_content(cosmos, store):
@@ -173,6 +173,9 @@ async def test_graceful_shutdown_returns_work_to_the_queue(cosmos, store):
     doc = await _wait(cosmos, execution_id, {"completed"})
     await successor.stop()
     assert doc["attempts"] == 1
+    lifecycle = [(e["event_type"], e["data"]["owner"]) for e in doc["events"] if e["event_type"].startswith("execution_")]
+    assert lifecycle == [("execution_started", "old-revision"), ("execution_released", "old-revision"),
+                         ("execution_started", "new-revision")]
 
 
 async def test_stale_owner_cannot_write_after_losing_its_lease(cosmos, store):
@@ -225,7 +228,7 @@ async def test_event_data_is_bounded_and_errors_redacted(cosmos, store):
     await runner.poll_once()
     doc = await _wait(cosmos, execution_id, {"failed"})
     await runner.stop()
-    assert doc["events"][0]["data"]["truncated"] is True
+    assert doc["events"][1]["data"]["truncated"] is True
     assert "c2VjcmV0" not in json.dumps(doc)
 
 
