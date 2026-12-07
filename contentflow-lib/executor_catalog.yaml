@@ -695,7 +695,7 @@ executor_catalog:
     class_name: AzureContentUnderstandingExtractorExecutor
     tags: [extraction, ai, azure, content-understanding, rag, analysis, fields]
     category: "extract"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema
     settings_schema:
@@ -784,10 +784,10 @@ executor_catalog:
       content_understanding_endpoint:
         type: string
         title: "Azure Content Understanding Endpoint"
-        description: "Azure Content Understanding service endpoint"
-        placeholder: "https://<foundry-resource>.services.ai.azure.com/"
-        required: true
-        default: "https://<foundry-resource>.services.ai.azure.com/"
+        description: "Content Understanding (Foundry) endpoint, e.g. https://<foundry-resource>.services.ai.azure.com/. Leave empty to use the deployment's default endpoint (AZURE_CONTENT_UNDERSTANDING_ENDPOINT)."
+        placeholder: "${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
+        required: false
+        default: null
         ui_component: "input"
 
       content_understanding_credential_type:
@@ -850,10 +850,10 @@ executor_catalog:
       content_understanding_model_mappings:
         type: string
         title: "Default Model Deployments"
-        description: "Mapping of model names to deployment IDs in JSON format, example: '{\"gpt-4.1\":\"gpt_4.1_deployment_name\",\"gpt-4.1-mini\":\"gpt_4.1_mini_deployment_name\",\"text-embedding-3-large\":\"text_embedding_3_large_deployment_name\"}'"
-        placeholder: '{"model_name":"deployment_id"}'
-        required: true
-        default: "{\"gpt-4.1\":\"gpt-4.1\",\"gpt-4.1-mini\":\"gpt-4.1-mini\",\"text-embedding-3-large\":\"text-embedding-3-large\"}"
+        description: "Optional JSON object mapping model names or prebuilt analyzer aliases to deployment names, merged over the deployment defaults. Defaults map gpt-5.2 (completion) and text-embedding-3-large (embedding), and the prebuilt-analyzer-completion, prebuilt-analyzer-completion-mini and prebuilt-analyzer-embedding aliases (configurable per deployment via AZURE_CONTENT_UNDERSTANDING_* settings). Mappings to retired models are ignored."
+        placeholder: '{"gpt-5.2":"gpt-5.2","text-embedding-3-large":"text-embedding-3-large"}'
+        required: false
+        default: null
         ui_component: "input"
       
       max_concurrent:
