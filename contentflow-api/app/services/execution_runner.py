@@ -286,7 +286,7 @@ class ExecutionRunner:
         execution_id = doc["id"]
         inputs = doc.get("inputs") or {}
         definition = apply_runtime_values(
-            get_pipeline_definition(parse_pipeline_yaml(doc["pipeline_snapshot"])),
+            get_pipeline_definition(parse_pipeline_yaml(doc["pipeline_snapshot"]), doc.get("pipeline_name")),
             inputs.get("parameters") or {},
             execution_id,
             doc["pipeline_id"],

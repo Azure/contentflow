@@ -261,3 +261,15 @@ async def test_result_artifact_is_written_once_and_never_overwritten():
     assert first["blob_path"] == "executions/exec_1/result.json" and first["reused"] is False
     assert replay["reused"] is True and replay["sha256"] == first["sha256"]
     assert Blob.store["executions/exec_1/result.json"][0] == b'{"result": 1}'
+
+
+async def test_pipelines_list_format_is_supported(cosmos, store):
+    listed = PIPELINE_YAML.replace("pipeline:\n  name: echo", "pipelines:\n- name: other\n  executors: [{id: x, type: pass_through}]\n- name: echo")
+    listed = "\n".join(("  " + line[2:]) if line.startswith("    ") else line for line in listed.splitlines())
+    pipeline = Pipeline(id="echo", name="echo", yaml=listed)
+    execution, _ = await store.create_execution(pipeline, listed, 1, {"content": [_content("a.pdf")], "parameters": {"label": "L"}}, {"object_id": "op"})
+    runner = _runner(store)
+    await runner.poll_once()
+    doc = await _wait(cosmos, execution.id, {"completed"})
+    await runner.stop()
+    assert doc["outputs"]["content"][0]["data"]["label"] == "L"

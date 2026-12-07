@@ -223,7 +223,7 @@ async def execute_pipeline(
         yaml_snapshot, revision = pipeline.yaml, pipeline.revision
 
     try:
-        definition = get_pipeline_definition(parse_pipeline_yaml(yaml_snapshot))
+        definition = get_pipeline_definition(parse_pipeline_yaml(yaml_snapshot), pipeline.name)
         inputs = validate_execution_inputs(request.inputs, definition, settings)
     except (PipelineDefinitionError, ExecutionRequestError) as e:
         raise HTTPException(status_code=400, detail=str(e))

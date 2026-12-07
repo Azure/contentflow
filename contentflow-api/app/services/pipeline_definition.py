@@ -65,13 +65,23 @@ def parse_pipeline_yaml(text: str) -> dict:
         raise PipelineDefinitionError("Pipeline YAML is not valid YAML") from e
     if not isinstance(data, dict):
         raise PipelineDefinitionError("Pipeline YAML must be a mapping")
-    definition = get_pipeline_definition(data)
-    if not isinstance(definition, dict) or not isinstance(definition.get("executors"), list) or not definition["executors"]:
-        raise PipelineDefinitionError("Pipeline YAML must define pipeline.executors")
+    definitions = data["pipelines"] if isinstance(data.get("pipelines"), list) else [get_pipeline_definition(data)]
+    for definition in definitions:
+        if not isinstance(definition, dict) or not isinstance(definition.get("executors"), list) or not definition["executors"]:
+            raise PipelineDefinitionError("Pipeline YAML must define pipeline.executors")
     return data
 
 
-def get_pipeline_definition(data: dict) -> dict:
+def get_pipeline_definition(data: dict, name: str | None = None) -> dict:
+    """The pipeline definition from ``pipeline:``, a ``pipelines:`` list (matched by name) or the document root."""
+    pipelines = data.get("pipelines")
+    if isinstance(pipelines, list) and pipelines:
+        for definition in pipelines:
+            if isinstance(definition, dict) and name and definition.get("name") == name:
+                return definition
+        if len(pipelines) == 1:
+            return pipelines[0]
+        raise PipelineDefinitionError(f"Pipeline '{name}' not found in the pipelines list")
     return data.get("pipeline", data)
 
 
