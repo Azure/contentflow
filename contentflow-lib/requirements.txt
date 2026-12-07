@@ -1,25 +1,25 @@
 # Core dependencies
-pydantic>=2.12.5
-pyyaml>=6.0.3
-python-dotenv>=1.2.2
-aiohttp>=3.13.3
+pydantic>=2.14.4
+pyyaml>=6.0.4
+python-dotenv>=1.2.4
+aiohttp>=3.14.5
 
 # Microsoft Agent Framework
-agent-framework==1.0.0
+agent-framework==1.26.0
 
 # Azure dependencies (if using Azure services)
-azure-core>=1.38.0
-azure-identity>=1.25.1
-azure-storage-blob>=12.27.1
+azure-core>=1.41.0
+azure-identity>=1.27.1
+azure-storage-blob>=12.31.1
 azure-ai-documentintelligence>=1.0.2
-azure-appconfiguration-provider>=2.3.1
-azure-monitor-opentelemetry>=1.8.3
+azure-appconfiguration-provider>=2.5.1
+azure-monitor-opentelemetry>=1.8.12
 
-pymupdf>=1.26.7
+pymupdf>=2.2
 python-docx>=1.2.0
 python-pptx>=1.0.2
 openpyxl>=3.1.5
 
-colorlog>=6.7.0
+colorlog>=6.12.0
 colorama>=0.4.6
-playwright>=1.57.0
+playwright>=1.65.2
