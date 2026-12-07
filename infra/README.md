@@ -551,7 +551,7 @@ Each module is a reusable component:
 - **log-analytics-ws.bicep**: Log Analytics Workspace
 - **storage.bicep**: Storage Account with blob container and queue
 - **user-assigned-identity.bicep**: Managed Identity
-- **ai-foundry.bicep**: AI Foundry Hub and Project
+- **ai-foundry.bicep**: AI Foundry Hub and Project, plus the configurable chat model deployment (see [AI Model Configuration](#ai-model-configuration))
 
 ## Scripts
 
@@ -709,6 +709,39 @@ The infrastructure sets these key outputs:
 - `API_ENDPOINT` - API service URL
 - `WORKER_ENDPOINT` - Worker service URL
 - `WEB_ENDPOINT` - Web application URL
+- `AZURE_OPENAI_ENDPOINT` - Azure OpenAI endpoint of the AI Foundry account
+- `AZURE_OPENAI_DEPLOYMENT_NAME` - Default chat model deployment used by AI executors
+
+## AI Model Configuration
+
+ContentFlow's AI executors (summarization, entity extraction, classification, PII detection, translation, cross-document comparison, etc.) use one chat model per deployment. It defaults to **`gpt-6.1-sol`** and can be changed per azd environment without code changes:
+
+| azd environment variable | Default | Description |
+|---|---|---|
+| `AI_MODEL_NAME` | `gpt-6.1-sol` | Model deployed to the AI Foundry account |
+| `AI_MODEL_VERSION` | `2026-09-29` | Model version (must match `AI_MODEL_NAME`) |
+| `AI_MODEL_DEPLOYMENT_NAME` | model name | Deployment name for the model |
+| `AI_MODEL_SKU_NAME` | `GlobalStandard` | Deployment SKU |
+| `AI_MODEL_CAPACITY` | `100` | Capacity in thousands of tokens per minute |
+
+```bash
+# Example: switch this deployment to a different model
+azd env set AI_MODEL_NAME gpt-6.2-sol
+azd env set AI_MODEL_VERSION 2026-11-17
+azd provision
+```
+
+Provisioning deploys the model and passes `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_DEPLOYMENT_NAME` to the API and worker containers. At runtime each AI executor resolves its model as follows:
+
+1. `deployment_name` set on the executor in the pipeline (optional)
+2. `AZURE_OPENAI_DEPLOYMENT_NAME` (the deployment default)
+3. `gpt-6.1-sol`
+
+Invalid names, unresolved `${...}` placeholders and deployments of retired models (`gpt-4.1-mini`, `gpt-4.1`, `gpt-4.1-nano`) fall back to the deployment default with a warning. Override the retired list with a comma-separated `AZURE_OPENAI_RETIRED_DEPLOYMENTS` container environment variable (set it to an empty string to disable the fallback). Likewise, an empty executor `endpoint` uses `AZURE_OPENAI_ENDPOINT`.
+
+> **Note:** The Content Understanding executor's `content_understanding_model_mappings` is separate. That service only supports specific model families (currently GPT-4.1 and GPT-5.2), so it is not affected by this setting.
+
+> **Note:** Changing the model only adds a new model deployment. Previously deployed models (e.g. `gpt-4.1-mini`, `gpt-4.1`) are not removed from the AI Foundry account.
 
 ## Best Practices
 

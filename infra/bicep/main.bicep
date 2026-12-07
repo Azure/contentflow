@@ -96,6 +96,24 @@ param workerAPIEnabled bool = true
 @description('Queue name for worker tasks')
 param workerQueueName string = 'contentflow-execution-requests'
 
+// ========== AI MODEL PARAMETERS ==========
+// Chat model used by the AI executors. Override per deployment (e.g. `azd env set AI_MODEL_NAME ...`)
+// to swap models without code changes.
+@description('Chat model deployed for ContentFlow AI executors')
+param aiModelName string = 'gpt-6.1-sol'
+
+@description('Version of the chat model')
+param aiModelVersion string = '2026-09-29'
+
+@description('Deployment name for the chat model. Defaults to the model name.')
+param aiModelDeploymentName string = ''
+
+@description('Deployment SKU for the chat model')
+param aiModelSkuName string = 'GlobalStandard'
+
+@description('Chat model deployment capacity (thousands of tokens per minute)')
+param aiModelCapacity int = 100
+
 // ========== DEPLOYMENT MODE VALIDATION ==========
 var isBasic = deploymentMode == 'basic'
 var isAILZIntegrated = deploymentMode == 'ailz-integrated'
@@ -563,6 +581,11 @@ module aiFoundry 'modules/ai-foundry.bicep' = {
     aiFoundryBaseName: substring('aif${resourceToken}', 0, 12)
     roleAssignedManagedIdentityPrincipalIds: [userAssignedIdentity.outputs.principalId]
     location: foundryLocation
+    chatModelName: aiModelName
+    chatModelVersion: aiModelVersion
+    chatModelDeploymentName: aiModelDeploymentName
+    chatModelSkuName: aiModelSkuName
+    chatModelCapacity: aiModelCapacity
     tags: tags
   }
 }
@@ -596,6 +619,14 @@ module apiContainerApp 'modules/container-app.bicep' = {
       {
         name: 'AZURE_CLIENT_ID'
         value: userAssignedIdentity.outputs.clientId
+      }
+      {
+        name: 'AZURE_OPENAI_ENDPOINT'
+        value: aiFoundry.outputs.openAIEndpoint
+      }
+      {
+        name: 'AZURE_OPENAI_DEPLOYMENT_NAME'
+        value: aiFoundry.outputs.chatModelDeploymentName
       }
     ]
     tags: union(tags, { 'azd-service-name': 'api' })
@@ -634,6 +665,14 @@ module workerContainerApp 'modules/container-app.bicep' = {
       {
         name: 'AZURE_CLIENT_ID'
         value: userAssignedIdentity.outputs.clientId
+      }
+      {
+        name: 'AZURE_OPENAI_ENDPOINT'
+        value: aiFoundry.outputs.openAIEndpoint
+      }
+      {
+        name: 'AZURE_OPENAI_DEPLOYMENT_NAME'
+        value: aiFoundry.outputs.chatModelDeploymentName
       }
     ]
     tags: union(tags, { 'azd-service-name': 'worker' })
@@ -706,6 +745,8 @@ output MANAGED_IDENTITY_PRINCIPAL_ID string = userAssignedIdentity.outputs.princ
 output AZURE_AI_FOUNDRY_LOCATION string = aiFoundry.outputs.location
 output AI_PROJECT_NAME string = aiFoundry.outputs.aiProjectName
 output AI_SERVICES_NAME string = aiFoundry.outputs.aiServicesName
+output AZURE_OPENAI_ENDPOINT string = aiFoundry.outputs.openAIEndpoint
+output AZURE_OPENAI_DEPLOYMENT_NAME string = aiFoundry.outputs.chatModelDeploymentName
 
 // Network outputs
 output VNET_RESOURCE_ID string = isAILZIntegrated ? existingVnetResourceId : ''

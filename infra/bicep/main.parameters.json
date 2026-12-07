@@ -55,6 +55,21 @@
     },
     "existingAppInsightsId": {
       "value": "${EXISTING_APP_INSIGHTS_ID=}"
+    },
+    "aiModelName": {
+      "value": "${AI_MODEL_NAME=gpt-6.1-sol}"
+    },
+    "aiModelVersion": {
+      "value": "${AI_MODEL_VERSION=2026-09-29}"
+    },
+    "aiModelDeploymentName": {
+      "value": "${AI_MODEL_DEPLOYMENT_NAME=}"
+    },
+    "aiModelSkuName": {
+      "value": "${AI_MODEL_SKU_NAME=GlobalStandard}"
+    },
+    "aiModelCapacity": {
+      "value": "${AI_MODEL_CAPACITY=100}"
     }
   }
 }
