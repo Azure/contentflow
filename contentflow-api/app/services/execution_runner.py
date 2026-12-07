@@ -320,13 +320,15 @@ class ExecutionRunner:
         return ExecutionStatus.COMPLETED, None, outputs, artifact
 
     async def _append_event(self, execution_id: str, event_type: str, executor_id: Optional[str] = None,
-                            data: Any = None, error: Any = None, timestamp: Optional[str] = None) -> None:
+                            data: Any = None, error: Any = None, timestamp: Optional[str] = None,
+                            additional_info: Any = None) -> None:
         event = {
             "event_type": event_type,
             "executor_id": executor_id,
             "timestamp": timestamp or datetime.now(timezone.utc).isoformat(),
             "data": _bounded(data, self.event_max_bytes),
             "error": redact_text(str(error)) if error is not None else None,
+            "additional_info": _bounded(additional_info, 1024),
         }
         try:
             await self.store.append_event(execution_id, self.owner, event)
@@ -339,7 +341,8 @@ class ExecutionRunner:
         if count < self.max_events:
             self._event_counts[execution_id] = count + 1
             await self._append_event(execution_id, event.event_type, event.executor_id,
-                                     data=event.data, error=event.error, timestamp=timestamp)
+                                     data=event.data, error=event.error, timestamp=timestamp,
+                                     additional_info=getattr(event, "additional_info", None))
         elif count == self.max_events:
             self._event_counts[execution_id] = count + 1
             await self.store.mark_events_truncated(execution_id, self.owner)

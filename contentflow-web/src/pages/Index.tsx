@@ -6,6 +6,7 @@ import { KnowledgeGraph } from "@/components/KnowledgeGraph";
 import { Vaults } from "@/pages/Vaults";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
+import { UserMenu } from "@/components/auth/UserMenu";
 import { BookOpen, FolderOpen, Workflow } from "lucide-react";
 
 const Index = () => {
@@ -68,6 +69,7 @@ const Index = () => {
               <BookOpen className="w-4 h-4" />
               Templates
             </Button>
+            <UserMenu />
           </div>
         </div>
       </nav>

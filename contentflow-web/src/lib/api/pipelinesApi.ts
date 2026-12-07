@@ -63,18 +63,42 @@ export const validatePipeline = async (yaml: string): Promise<{
 };
 
 /**
- * Execute a pipeline
+ * Response returned when an execution is accepted (HTTP 202)
+ */
+export interface ExecutePipelineResponse {
+  execution_id: string;
+  status: string;
+  status_url: string;
+  stream_url: string;
+  cancel_url: string;
+  pipeline_revision?: number;
+  idempotent_replay: boolean;
+  message: string;
+}
+
+/**
+ * Execute a pipeline.
+ *
+ * inputs.content lists the content items to process and inputs.parameters fills
+ * ${inputs.<name>} placeholders declared by the pipeline.
  */
 export const executePipeline = async (
   pipelineId: string,
-  inputs?: Record<string, any>,
-  configuration?: Record<string, any>
-): Promise<{ execution_id: string; status: string; message: string }> => {
-  const response = await apiClient.post<{ execution_id: string; status: string; message: string }>(
+  inputs?: { content?: Record<string, any>[]; parameters?: Record<string, string | number | boolean> },
+  idempotencyKey?: string
+): Promise<ExecutePipelineResponse> => {
+  return apiClient.post<ExecutePipelineResponse>(
     `/pipelines/${pipelineId}/execute`,
-    { inputs, configuration }
+    { inputs: inputs ?? {} },
+    idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : undefined
   );
-  return response;
+};
+
+/**
+ * Approve the current revision of a pipeline for execution
+ */
+export const approvePipeline = async (pipelineId: string, revision: number): Promise<Pipeline> => {
+  return apiClient.post<Pipeline>(`/pipelines/${pipelineId}/approve`, { revision });
 };
 
 /**
@@ -88,54 +112,66 @@ export const getExecutionStatus = async (executionId: string): Promise<PipelineE
 };
 
 /**
- * Stream pipeline execution events using Server-Sent Events (SSE)
- * Returns an EventSource that emits execution events
+ * Handle to an open execution event stream
+ */
+export interface ExecutionEventStream {
+  close: () => void;
+}
+
+/**
+ * Stream pipeline execution events (Server-Sent Events) over an authenticated fetch request.
+ * EventSource cannot send an Authorization header, so the stream is read and parsed manually.
  */
 export const streamExecutionEvents = (
   executionId: string,
   onEvent: (event: PipelineExecutionEvent) => void,
-  onError?: (error: Error) => void
-): EventSource => {
-  const apiUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api';
-  const eventSource = new EventSource(`${apiUrl}${apiUrl.endsWith('/') ? '' : '/'}pipelines/executions/${executionId}/stream`);
-  
-  // Track if we intentionally closed the connection
-  let intentionallyClosed = false;
-  
-  // Store original close method
-  const originalClose = eventSource.close.bind(eventSource);
-  
-  // Override close to set flag
-  eventSource.close = () => {
-    intentionallyClosed = true;
-    originalClose();
-  };
-  
-  eventSource.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data) as PipelineExecutionEvent;
-      onEvent(data);
-    } catch (error) {
-      console.error('Error parsing SSE event:', error);
-      if (onError) {
-        onError(new Error('Failed to parse event data'));
-      }
-    }
-  };
-  
-  eventSource.onerror = (error) => {
-    eventSource.close();
+  onError?: (error: Error) => void,
+  onEnd?: () => void
+): ExecutionEventStream => {
+  const controller = new AbortController();
 
-    // Only call onError if the connection was not intentionally closed
-    if (!intentionallyClosed && eventSource.readyState !== EventSource.CLOSED) {
-      console.log('SSE connection error occurred');
-      if (onError) {
-        onError(new Error('SSE connection error'));
+  const run = async () => {
+    const response = await apiClient.stream(`/pipelines/executions/${executionId}/stream`, controller.signal);
+    if (!response.body) return;
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary >= 0) {
+        const chunk = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const data = chunk
+          .split('\n')
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart())
+          .join('\n');
+        if (data) {
+          try {
+            onEvent(JSON.parse(data) as PipelineExecutionEvent);
+          } catch {
+            onError?.(new Error('Failed to parse event data'));
+          }
+        }
+        boundary = buffer.indexOf('\n\n');
       }
     }
   };
-  
-  return eventSource;
+
+  run()
+    .then(() => {
+      if (!controller.signal.aborted) onEnd?.();
+    })
+    .catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        onError?.(error instanceof Error ? error : new Error((error as { message?: string })?.message || 'Stream error'));
+      }
+    });
+
+  return { close: () => controller.abort() };
 };
 
 /**

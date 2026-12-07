@@ -61,9 +61,24 @@ Edit `.env` with your configuration:
 
 ```dotenv
 # API Configuration (required)
-VITE_API_BASE_URL=http://localhost:8000/api
+VITE_API_BASE_URL=http://localhost:8090/api/
 
+# Microsoft Entra ID sign-in (required unless VITE_AUTH_ENABLED=false)
+VITE_ENTRA_TENANT_ID=<tenant-id>
+VITE_ENTRA_CLIENT_ID=<web-spa-client-id>
+VITE_ENTRA_API_SCOPE=api://<api-client-id>/user_impersonation
+
+# Local development only, when the API also runs with AUTH_ENABLED=false and ENVIRONMENT=development
+# VITE_AUTH_ENABLED=false
 ```
+
+The app requires a signed-in Microsoft Entra user for every view. The values above are the
+`ENTRA_*` outputs of `azd provision` (see `infra/README.md`, "Authentication and authorization").
+
+In the container image nothing is baked into the bundle: `/config.js` and the nginx security
+headers (including a Content-Security-Policy that allows only the API and Entra origins) are
+rendered at start-up from the `API_BASE_URL`, `AUTH_ENABLED`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`,
+`ENTRA_API_SCOPE` and `ENTRA_AUTHORITY_HOST` environment variables.
 
 ### Development Server
 

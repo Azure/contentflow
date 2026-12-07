@@ -37,8 +37,10 @@ import {
   Film, Wand2, Network, FolderInput, Save, Brain, GitBranch, FileText, Search,
   FileUp, FilePlus, Code, Layout, Loader2, Clock,
   Settings, Repeat,
-  BookOpen
+  BookOpen, ShieldCheck
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { toast } from "sonner";
 import { ExecutorNode } from "@/components/pipeline/ExecutorNode";
 import { SubPipelineNode } from "@/components/pipeline/SubPipelineNode";
@@ -52,7 +54,7 @@ import { PipelineExecutionsListDialog } from "@/components/pipeline/PipelineExec
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PipelineTemplate, ExecutorCatalogDefinition, Pipeline, SavePipelineRequest } from "@/types/components";
 import { nodesToYaml, yamlToNodes } from "@/lib/pipelineYamlConverter";
-import { getPipelines, savePipeline as savePipelineApi, deletePipeline as deletePipelineApi, executePipeline, getExecutionHistory } from "@/lib/api/pipelinesApi";
+import { getPipelines, savePipeline as savePipelineApi, deletePipeline as deletePipelineApi, executePipeline, getExecutionHistory, approvePipeline } from "@/lib/api/pipelinesApi";
 import { getExecutors } from "@/lib/api/executorsApi";
 import { ExecutorWithUI, enrichExecutorsWithUI } from "@/lib/executorUiMapper";
 
@@ -93,6 +95,15 @@ export const PipelineBuilder = () => {
   // Execution state
   const [executionId, setExecutionId] = useState<string | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
+  const [isApproving, setIsApproving] = useState(false);
+  const { user, hasRole } = useCurrentUser();
+  const canAuthor = hasRole("ContentFlow.Author") && (user?.features.pipeline_authoring ?? true);
+  const canExecute = hasRole("ContentFlow.Operator");
+  const canApprove = hasRole("ContentFlow.Approver") && (user?.features.pipeline_authoring ?? true);
+  const approvalRequired = user?.features.pipeline_approval_required ?? true;
+  const isCurrentRevisionApproved =
+    !!currentPipeline?.approved_revision && currentPipeline.approved_revision === currentPipeline.revision;
+  const hasApprovedRevision = !!currentPipeline?.approved_revision;
   const [executionsDialogOpen, setExecutionsDialogOpen] = useState(false);
   const [hasExecutions, setHasExecutions] = useState(false);
   
@@ -596,13 +607,13 @@ export const PipelineBuilder = () => {
     const executePipelineAction = async () => {
       try {
         setIsExecuting(true);
-        const result = await executePipeline(currentPipeline.id, {}, {});
+        const result = await executePipeline(currentPipeline.id, {});
         setExecutionId(result.execution_id);
         setHasExecutions(true);
         toast.success("Pipeline execution started");
       } catch (error) {
         console.error("Failed to execute pipeline:", error);
-        toast.error("Failed to execute pipeline");
+        toast.error(`Failed to execute pipeline. ${(error as { message?: string })?.message ?? ""}`);
         setIsExecuting(false);
       }
     };
@@ -618,6 +629,21 @@ export const PipelineBuilder = () => {
     }
 
     await executePipelineAction();
+  };
+
+  const handleApprovePipeline = async () => {
+    if (!currentPipeline?.id || !currentPipeline.revision) return;
+    try {
+      setIsApproving(true);
+      const approved = await approvePipeline(currentPipeline.id, currentPipeline.revision);
+      setCurrentPipeline(approved);
+      await loadSavedPipelines();
+      toast.success(`Revision ${approved.approved_revision} approved for execution`);
+    } catch (error) {
+      toast.error(`Failed to approve pipeline. ${(error as { message?: string })?.message ?? ""}`);
+    } finally {
+      setIsApproving(false);
+    }
   };
 
   const checkPipelineExecutions = async () => {
@@ -759,6 +785,18 @@ export const PipelineBuilder = () => {
               <p className="text-muted-foreground">
                 {currentPipeline?.description || loadedTemplate?.description || "Design complex processing pipelines with sub-pipelines."}
               </p>
+              {currentPipeline?.id && (
+                <div className="flex items-center gap-2 mt-2">
+                  <Badge variant="outline">Revision {currentPipeline.revision ?? 1}</Badge>
+                  {isCurrentRevisionApproved ? (
+                    <Badge className="bg-green-600 hover:bg-green-600">Approved</Badge>
+                  ) : (
+                    <Badge variant="secondary">
+                      Draft{hasApprovedRevision ? ` (revision ${currentPipeline.approved_revision} approved)` : ""}
+                    </Badge>
+                  )}
+                </div>
+              )}
             </div>
             
             {/* Pipeline Action Buttons */}
@@ -782,7 +820,8 @@ export const PipelineBuilder = () => {
               <Button
                 variant="outline"
                 onClick={handleSavePipeline}
-                disabled={isSaving}
+                disabled={isSaving || !canAuthor}
+                title={canAuthor ? undefined : "Requires the ContentFlow.Author role"}
                 className="gap-2"
               >
                 {isSaving ? (
@@ -793,9 +832,26 @@ export const PipelineBuilder = () => {
                 {hasUnsavedChanges ? "*" : ""} Save Pipeline
               </Button>
               <div className="flex gap-2">
+                {canApprove && currentPipeline?.id && !isCurrentRevisionApproved && (
+                  <Button
+                    variant="outline"
+                    onClick={handleApprovePipeline}
+                    disabled={isApproving || hasUnsavedChanges}
+                    title={hasUnsavedChanges ? "Save the pipeline before approving" : "Approve this revision for execution"}
+                    className="gap-2"
+                  >
+                    {isApproving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                    Approve
+                  </Button>
+                )}
                 <Button
                   onClick={handleExecutePipeline}
-                  disabled={!currentPipeline?.id || isExecuting}
+                  disabled={!currentPipeline?.id || isExecuting || !canExecute || (approvalRequired && !hasApprovedRevision)}
+                  title={
+                    !canExecute ? "Requires the ContentFlow.Operator role"
+                      : approvalRequired && !hasApprovedRevision ? "An approved revision is required"
+                      : undefined
+                  }
                   className="gap-2"
                 >
                   {isExecuting ? (

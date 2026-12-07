@@ -71,6 +71,12 @@ export interface Pipeline {
   retry_delay?: number; // delay between retries in seconds
   timeout?: number; // timeout for pipeline execution in seconds
   retries?: number; // number of retries on failure
+  revision?: number; // incremented whenever the definition changes
+  updated_by?: string; // object id of the last author
+  approval_status?: 'draft' | 'approved'; // approval state of the current revision
+  approved_revision?: number; // revision that executions run
+  approved_by?: string;
+  approved_at?: string;
 }
 
 export interface SavePipelineRequest {
@@ -119,6 +125,19 @@ export interface PipelineExecution {
   executor_outputs?: Record<string, ExecutorOutput>;
   events?: PipelineExecutionEvent[];
   created_by?: string;
+  pipeline_revision?: number;
+  attempts?: number;
+  cancel_requested?: boolean;
+  result_artifact?: {
+    url: string;
+    container: string;
+    blob_path: string;
+    etag?: string;
+    version_id?: string;
+    size_bytes: number;
+    sha256: string;
+    created_at: string;
+  };
 }
 
 export interface ExecutorOutput {

@@ -23,7 +23,7 @@ import {
   Repeat,
 } from 'lucide-react';
 import type { PipelineExecution, ExecutorOutput, PipelineExecutionEvent } from '@/types/components';
-import { getExecutionStatus, streamExecutionEvents } from '@/lib/api/pipelinesApi';
+import { getExecutionStatus, streamExecutionEvents, ExecutionEventStream } from '@/lib/api/pipelinesApi';
 
 interface PipelineExecutionStatusProps {
   executionId: string;
@@ -54,7 +54,7 @@ export function PipelineExecutionStatus({ executionId, onClose }: PipelineExecut
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const isTerminalStateRef = useRef(false);
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const eventSourceRef = useRef<ExecutionEventStream | null>(null);
   const isInitializingRef = useRef(false);
 
   useEffect(() => {
@@ -134,6 +134,18 @@ export function PipelineExecutionStatus({ executionId, onClose }: PipelineExecut
                 events: [...(prev.events || []), event],
               };
             });
+          },
+          (streamError) => console.error('Execution event stream error:', streamError),
+          async () => {
+            // The server closes the stream at a terminal state; load the final record (result included)
+            eventSourceRef.current = null;
+            try {
+              const final = await getExecutionStatus(executionId);
+              isTerminalStateRef.current = ['completed', 'failed', 'cancelled'].includes(final.status);
+              setExecution(final);
+            } catch (refreshError) {
+              console.error('Failed to refresh execution status:', refreshError);
+            }
           }
         );
 

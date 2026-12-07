@@ -1,4 +1,6 @@
 /// <reference types="vite/client" />
+import { getAccessToken } from "@/lib/auth/msal";
+import { runtimeConfig } from "@/lib/runtimeConfig";
 
 /**
  * API Client Configuration
@@ -30,7 +32,7 @@ interface RequestOptions extends RequestInit {
  * Default API configuration
  */
 const defaultConfig: ApiConfig = {
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8090/api/',
+  baseURL: runtimeConfig.apiBaseUrl,
   timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
@@ -69,9 +71,9 @@ class ApiClient {
   }
 
   /**
-   * Get default headers including auth token
+   * Get default headers including the Microsoft Entra access token
    */
-  private getHeaders(customHeaders?: HeadersInit): Record<string, string> {
+  private async getHeaders(customHeaders?: HeadersInit): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       ...this.config.headers,
     };
@@ -91,8 +93,8 @@ class ApiClient {
       }
     }
 
-    // Add auth token if available
-    const token = localStorage.getItem('authToken');
+    // Bearer token from MSAL's token cache (never persisted by the application itself)
+    const token = await getAccessToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
@@ -164,7 +166,7 @@ class ApiClient {
     const { params, responseType = 'json', headers: customHeaders, body, ...fetchOptions } = options;
     
     const url = this.buildUrl(path, params);
-    const headers = this.getHeaders(customHeaders);
+    const headers = await this.getHeaders(customHeaders);
 
     // Don't set Content-Type for FormData (browser will set it with boundary)
     if (body instanceof FormData) {
@@ -192,6 +194,19 @@ class ApiClient {
 
       throw apiError;
     }
+  }
+
+  /**
+   * Open a streaming GET request (e.g. Server-Sent Events) with authentication headers.
+   */
+  async stream(path: string, signal: AbortSignal): Promise<Response> {
+    const headers = await this.getHeaders({ Accept: 'text/event-stream' });
+    delete headers['Content-Type'];
+    const response = await fetch(this.buildUrl(path), { method: 'GET', headers, signal, cache: 'no-store' });
+    if (!response.ok) {
+      await this.handleResponse(response);
+    }
+    return response;
   }
 
   /**

@@ -38,8 +38,14 @@ No external dependencies required! The API client uses the browser's native `fet
 Create a `.env` file in the project root (see `.env.example`):
 
 ```env
-VITE_API_BASE_URL=http://localhost:8000/api
+VITE_API_BASE_URL=http://localhost:8090/api/
+VITE_ENTRA_TENANT_ID=<tenant-id>
+VITE_ENTRA_CLIENT_ID=<web-spa-client-id>
+VITE_ENTRA_API_SCOPE=api://<api-client-id>/user_impersonation
 ```
+
+In containers the same values come from `/config.js`, generated at start-up from environment
+variables (see `src/lib/runtimeConfig.ts` and the Dockerfile).
 
 ## Usage
 
@@ -328,15 +334,19 @@ try {
 
 ## Authentication
 
-The API client automatically includes authentication tokens from localStorage:
+Every API call requires a Microsoft Entra ID access token for the ContentFlow API. The client obtains
+it from MSAL (`src/lib/auth/msal.ts`) and sends it as `Authorization: Bearer <token>`:
 
-```typescript
-// Set auth token (e.g., after login)
-localStorage.setItem('authToken', 'your-jwt-token');
+- Users sign in through `AuthGate` (redirect flow); all routes are behind the gate.
+- Tokens live only in MSAL's own cache (`sessionStorage`, cleared when the tab closes). The
+  application never stores tokens itself. Do not put tokens in `localStorage`.
+- Expired tokens are renewed silently; if interaction is required the user is redirected to sign in.
+- Execution events are streamed with an authenticated `fetch` (`streamExecutionEvents`), because
+  `EventSource` cannot send an `Authorization` header.
 
-// Remove auth token (e.g., on logout)
-localStorage.removeItem('authToken');
-```
+What a user can do is decided by the API from the app roles in the token (`ContentFlow.Reader`,
+`Operator`, `Author`, `Approver`, `Admin`). `useCurrentUser()` exposes the caller's roles so the UI can
+hide actions the API would reject.
 
 ## Custom Configuration
 

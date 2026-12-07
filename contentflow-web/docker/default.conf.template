@@ -1,0 +1,22 @@
+server {
+    listen 8080;
+    server_tokens off;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' ${CONTENTFLOW_API_ORIGIN} ${CONTENTFLOW_AUTHORITY_HOST}; frame-src ${CONTENTFLOW_AUTHORITY_HOST}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' ${CONTENTFLOW_AUTHORITY_HOST}; frame-ancestors 'none'" always;
+
+    # Runtime configuration must never be cached across deployments
+    location = /config.js {
+        expires -1;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
