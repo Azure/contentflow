@@ -21,7 +21,6 @@ services:
     docker:
       path: ./Dockerfile
       context: ..
-      target: ""
       remoteBuild: true
     hooks:
       postdeploy:
@@ -37,7 +36,6 @@ services:
     docker:
       path: ./Dockerfile
       context: ..
-      target: ""
       remoteBuild: true
 
   # ContentFlow Web - Container App
@@ -48,7 +46,6 @@ services:
     docker:
       path: ./Dockerfile
       context: ..
-      target: ""
       remoteBuild: true
     
 # Global hooks
