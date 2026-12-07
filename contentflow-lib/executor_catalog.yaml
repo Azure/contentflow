@@ -1984,7 +1984,7 @@ executor_catalog:
     class_name: AzureOpenAIAgentExecutor
     tags: [ai, agent, llm, azure-openai, agent-framework]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema
     settings_schema:
@@ -2033,16 +2033,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -2336,7 +2338,7 @@ executor_catalog:
     class_name: SummarizationExecutor
     tags: [ai, summarization, nlp, azure-openai, agent-framework]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     settings_schema:
       # common settings
@@ -2410,16 +2412,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
-        default: https://<foundry-resource>.openai.azure.com/openai/v1/
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
+        default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -2547,7 +2551,7 @@ executor_catalog:
     class_name: EntityExtractionExecutor
     tags: [ai, ner, entity-extraction, nlp, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     settings_schema:
       # common settings
@@ -2620,17 +2624,19 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
-        default: "https://<foundry-resource>.openai.azure.com/openai/v1/"
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
+        default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
-        default: "gpt-4.1-mini"
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
+        default: null
         ui_component: "input"
 
       credential_type:
@@ -2757,7 +2763,7 @@ executor_catalog:
     class_name: SentimentAnalysisExecutor
     tags: [ai, sentiment, nlp, azure-openai, emotion-detection]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     settings_schema:
       # common settings
@@ -2839,16 +2845,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -2976,7 +2984,7 @@ executor_catalog:
     class_name: ContentClassifierExecutor
     tags: [ai, classification, categorization, nlp, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     settings_schema:
       # common settings
@@ -3066,16 +3074,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -3203,7 +3213,7 @@ executor_catalog:
     class_name: PIIDetectorExecutor
     tags: [ai, pii, privacy, security, nlp, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     settings_schema:
       # common settings
@@ -3286,16 +3296,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -3431,7 +3443,7 @@ executor_catalog:
     class_name: KeywordExtractorExecutor
     tags: [ai, keywords, nlp, information-extraction, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     settings_schema:
       # common settings
@@ -3525,16 +3537,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -3662,7 +3676,7 @@ executor_catalog:
     class_name: LanguageDetectorExecutor
     tags: [ai, language-detection, nlp, i18n, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     settings_schema:
       # common settings
@@ -3753,16 +3767,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -3890,7 +3906,7 @@ executor_catalog:
     class_name: TranslationExecutor
     tags: [ai, translation, i18n, localization, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     settings_schema:
       # common settings
@@ -3987,16 +4003,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -5551,7 +5569,7 @@ executor_catalog:
     class_name: CrossDocumentComparisonExecutor
     tags: [document_set, cross_document, comparison, ai, azure_openai, analysis]
     category: "document_set"
-    version: "1.0"
+    version: "1.1"
 
     settings_schema:
       enabled:
@@ -5605,18 +5623,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI endpoint URL"
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
         placeholder: "${AZURE_OPENAI_ENDPOINT}"
-        required: true
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        placeholder: "gpt-4.1"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
