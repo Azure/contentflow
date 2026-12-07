@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "14582412330569674582"
+      "templateHash": "2627563621588384117"
     }
   },
   "parameters": {
@@ -251,6 +251,76 @@
       "defaultValue": 100,
       "metadata": {
         "description": "Chat model deployment capacity (thousands of tokens per minute)"
+      }
+    },
+    "cuCompletionModelName": {
+      "type": "string",
+      "defaultValue": "gpt-5.2",
+      "metadata": {
+        "description": "Completion model deployed for Content Understanding"
+      }
+    },
+    "cuCompletionModelVersion": {
+      "type": "string",
+      "defaultValue": "2025-12-11",
+      "metadata": {
+        "description": "Version of the Content Understanding completion model"
+      }
+    },
+    "cuCompletionModelDeploymentName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Deployment name for the Content Understanding completion model. Defaults to the model name."
+      }
+    },
+    "cuCompletionModelSkuName": {
+      "type": "string",
+      "defaultValue": "GlobalStandard",
+      "metadata": {
+        "description": "Deployment SKU for the Content Understanding completion model"
+      }
+    },
+    "cuCompletionModelCapacity": {
+      "type": "int",
+      "defaultValue": 100,
+      "metadata": {
+        "description": "Content Understanding completion model capacity (thousands of tokens per minute)"
+      }
+    },
+    "cuEmbeddingModelName": {
+      "type": "string",
+      "defaultValue": "text-embedding-3-large",
+      "metadata": {
+        "description": "Embedding model deployed for Content Understanding"
+      }
+    },
+    "cuEmbeddingModelVersion": {
+      "type": "string",
+      "defaultValue": "1",
+      "metadata": {
+        "description": "Version of the Content Understanding embedding model"
+      }
+    },
+    "cuEmbeddingModelDeploymentName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Deployment name for the Content Understanding embedding model. Defaults to the model name."
+      }
+    },
+    "cuEmbeddingModelSkuName": {
+      "type": "string",
+      "defaultValue": "GlobalStandard",
+      "metadata": {
+        "description": "Deployment SKU for the Content Understanding embedding model"
+      }
+    },
+    "cuEmbeddingModelCapacity": {
+      "type": "int",
+      "defaultValue": 100,
+      "metadata": {
+        "description": "Content Understanding embedding model capacity (thousands of tokens per minute)"
       }
     }
   },
@@ -23355,6 +23425,36 @@
           "chatModelCapacity": {
             "value": "[parameters('aiModelCapacity')]"
           },
+          "cuCompletionModelName": {
+            "value": "[parameters('cuCompletionModelName')]"
+          },
+          "cuCompletionModelVersion": {
+            "value": "[parameters('cuCompletionModelVersion')]"
+          },
+          "cuCompletionModelDeploymentName": {
+            "value": "[parameters('cuCompletionModelDeploymentName')]"
+          },
+          "cuCompletionModelSkuName": {
+            "value": "[parameters('cuCompletionModelSkuName')]"
+          },
+          "cuCompletionModelCapacity": {
+            "value": "[parameters('cuCompletionModelCapacity')]"
+          },
+          "cuEmbeddingModelName": {
+            "value": "[parameters('cuEmbeddingModelName')]"
+          },
+          "cuEmbeddingModelVersion": {
+            "value": "[parameters('cuEmbeddingModelVersion')]"
+          },
+          "cuEmbeddingModelDeploymentName": {
+            "value": "[parameters('cuEmbeddingModelDeploymentName')]"
+          },
+          "cuEmbeddingModelSkuName": {
+            "value": "[parameters('cuEmbeddingModelSkuName')]"
+          },
+          "cuEmbeddingModelCapacity": {
+            "value": "[parameters('cuEmbeddingModelCapacity')]"
+          },
           "tags": {
             "value": "[variables('tags')]"
           }
@@ -23367,7 +23467,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "967389358357602043"
+              "templateHash": "15444790026066002204"
             }
           },
           "parameters": {
@@ -23438,10 +23538,125 @@
               "metadata": {
                 "description": "Chat model deployment capacity (thousands of tokens per minute)"
               }
+            },
+            "cuCompletionModelName": {
+              "type": "string",
+              "defaultValue": "gpt-5.2",
+              "minLength": 1,
+              "metadata": {
+                "description": "Completion model used by Content Understanding analyzers"
+              }
+            },
+            "cuCompletionModelVersion": {
+              "type": "string",
+              "defaultValue": "2025-12-11",
+              "minLength": 1,
+              "metadata": {
+                "description": "Version of the Content Understanding completion model"
+              }
+            },
+            "cuCompletionModelDeploymentName": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Deployment name for the Content Understanding completion model. Defaults to the model name."
+              }
+            },
+            "cuCompletionModelSkuName": {
+              "type": "string",
+              "defaultValue": "GlobalStandard",
+              "metadata": {
+                "description": "Deployment SKU for the Content Understanding completion model"
+              }
+            },
+            "cuCompletionModelCapacity": {
+              "type": "int",
+              "defaultValue": 100,
+              "minValue": 1,
+              "metadata": {
+                "description": "Content Understanding completion model capacity (thousands of tokens per minute)"
+              }
+            },
+            "cuEmbeddingModelName": {
+              "type": "string",
+              "defaultValue": "text-embedding-3-large",
+              "minLength": 1,
+              "metadata": {
+                "description": "Embedding model used by Content Understanding analyzers"
+              }
+            },
+            "cuEmbeddingModelVersion": {
+              "type": "string",
+              "defaultValue": "1",
+              "minLength": 1,
+              "metadata": {
+                "description": "Version of the Content Understanding embedding model"
+              }
+            },
+            "cuEmbeddingModelDeploymentName": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Deployment name for the Content Understanding embedding model. Defaults to the model name."
+              }
+            },
+            "cuEmbeddingModelSkuName": {
+              "type": "string",
+              "defaultValue": "GlobalStandard",
+              "metadata": {
+                "description": "Deployment SKU for the Content Understanding embedding model"
+              }
+            },
+            "cuEmbeddingModelCapacity": {
+              "type": "int",
+              "defaultValue": 100,
+              "minValue": 1,
+              "metadata": {
+                "description": "Content Understanding embedding model capacity (thousands of tokens per minute)"
+              }
             }
           },
           "variables": {
             "effectiveChatModelDeploymentName": "[if(empty(parameters('chatModelDeploymentName')), parameters('chatModelName'), parameters('chatModelDeploymentName'))]",
+            "effectiveCuCompletionDeploymentName": "[if(empty(parameters('cuCompletionModelDeploymentName')), parameters('cuCompletionModelName'), parameters('cuCompletionModelDeploymentName'))]",
+            "effectiveCuEmbeddingDeploymentName": "[if(empty(parameters('cuEmbeddingModelDeploymentName')), parameters('cuEmbeddingModelName'), parameters('cuEmbeddingModelDeploymentName'))]",
+            "chatModelDeployment": {
+              "model": {
+                "format": "OpenAI",
+                "name": "[parameters('chatModelName')]",
+                "version": "[parameters('chatModelVersion')]"
+              },
+              "name": "[variables('effectiveChatModelDeploymentName')]",
+              "sku": {
+                "capacity": "[parameters('chatModelCapacity')]",
+                "name": "[parameters('chatModelSkuName')]"
+              }
+            },
+            "cuCompletionModelDeployment": {
+              "model": {
+                "format": "OpenAI",
+                "name": "[parameters('cuCompletionModelName')]",
+                "version": "[parameters('cuCompletionModelVersion')]"
+              },
+              "name": "[variables('effectiveCuCompletionDeploymentName')]",
+              "sku": {
+                "capacity": "[parameters('cuCompletionModelCapacity')]",
+                "name": "[parameters('cuCompletionModelSkuName')]"
+              }
+            },
+            "cuEmbeddingModelDeployment": {
+              "model": {
+                "format": "OpenAI",
+                "name": "[parameters('cuEmbeddingModelName')]",
+                "version": "[parameters('cuEmbeddingModelVersion')]"
+              },
+              "name": "[variables('effectiveCuEmbeddingDeploymentName')]",
+              "sku": {
+                "capacity": "[parameters('cuEmbeddingModelCapacity')]",
+                "name": "[parameters('cuEmbeddingModelSkuName')]"
+              }
+            },
+            "modelDeployments": "[concat(createArray(variables('chatModelDeployment')), if(equals(variables('effectiveCuCompletionDeploymentName'), variables('effectiveChatModelDeploymentName')), createArray(), createArray(variables('cuCompletionModelDeployment'))), createArray(variables('cuEmbeddingModelDeployment')))]",
             "uniqueRoleAssignmentManagedIdentities": "[union(parameters('roleAssignedManagedIdentityPrincipalIds'), parameters('roleAssignedManagedIdentityPrincipalIds'))]"
           },
           "resources": {
@@ -23490,20 +23705,7 @@
                     }
                   },
                   "aiModelDeployments": {
-                    "value": [
-                      {
-                        "model": {
-                          "format": "OpenAI",
-                          "name": "[parameters('chatModelName')]",
-                          "version": "[parameters('chatModelVersion')]"
-                        },
-                        "name": "[variables('effectiveChatModelDeploymentName')]",
-                        "sku": {
-                          "capacity": "[parameters('chatModelCapacity')]",
-                          "name": "[parameters('chatModelSkuName')]"
-                        }
-                      }
-                    ]
+                    "value": "[variables('modelDeployments')]"
                   },
                   "includeAssociatedResources": {
                     "value": false
@@ -45844,6 +46046,26 @@
             "openAIEndpoint": {
               "type": "string",
               "value": "[format('https://{0}.openai.azure.com/', reference('aiFoundry').outputs.aiServicesName.value)]"
+            },
+            "contentUnderstandingEndpoint": {
+              "type": "string",
+              "value": "[format('https://{0}.services.ai.azure.com/', reference('aiFoundry').outputs.aiServicesName.value)]"
+            },
+            "cuCompletionModelName": {
+              "type": "string",
+              "value": "[parameters('cuCompletionModelName')]"
+            },
+            "cuCompletionDeploymentName": {
+              "type": "string",
+              "value": "[variables('effectiveCuCompletionDeploymentName')]"
+            },
+            "cuEmbeddingModelName": {
+              "type": "string",
+              "value": "[parameters('cuEmbeddingModelName')]"
+            },
+            "cuEmbeddingDeploymentName": {
+              "type": "string",
+              "value": "[variables('effectiveCuEmbeddingDeploymentName')]"
             }
           }
         }
@@ -45902,28 +46124,7 @@
             "value": 2
           },
           "environmentVariables": {
-            "value": [
-              {
-                "name": "AZURE_APP_CONFIG_ENDPOINT",
-                "value": "[reference('appConfigStore').outputs.endpoint.value]"
-              },
-              {
-                "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
-                "value": "[if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))]"
-              },
-              {
-                "name": "AZURE_CLIENT_ID",
-                "value": "[reference('userAssignedIdentity').outputs.clientId.value]"
-              },
-              {
-                "name": "AZURE_OPENAI_ENDPOINT",
-                "value": "[reference('aiFoundry').outputs.openAIEndpoint.value]"
-              },
-              {
-                "name": "AZURE_OPENAI_DEPLOYMENT_NAME",
-                "value": "[reference('aiFoundry').outputs.chatModelDeploymentName.value]"
-              }
-            ]
+            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)))]"
           },
           "tags": {
             "value": "[union(variables('tags'), createObject('azd-service-name', 'api'))]"
@@ -47709,28 +47910,7 @@
             "value": 3
           },
           "environmentVariables": {
-            "value": [
-              {
-                "name": "AZURE_APP_CONFIG_ENDPOINT",
-                "value": "[reference('appConfigStore').outputs.endpoint.value]"
-              },
-              {
-                "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
-                "value": "[if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))]"
-              },
-              {
-                "name": "AZURE_CLIENT_ID",
-                "value": "[reference('userAssignedIdentity').outputs.clientId.value]"
-              },
-              {
-                "name": "AZURE_OPENAI_ENDPOINT",
-                "value": "[reference('aiFoundry').outputs.openAIEndpoint.value]"
-              },
-              {
-                "name": "AZURE_OPENAI_DEPLOYMENT_NAME",
-                "value": "[reference('aiFoundry').outputs.chatModelDeploymentName.value]"
-              }
-            ]
+            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)))]"
           },
           "tags": {
             "value": "[union(variables('tags'), createObject('azd-service-name', 'worker'))]"
@@ -51352,6 +51532,18 @@
     "AZURE_OPENAI_DEPLOYMENT_NAME": {
       "type": "string",
       "value": "[reference('aiFoundry').outputs.chatModelDeploymentName.value]"
+    },
+    "AZURE_CONTENT_UNDERSTANDING_ENDPOINT": {
+      "type": "string",
+      "value": "[reference('aiFoundry').outputs.contentUnderstandingEndpoint.value]"
+    },
+    "AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT": {
+      "type": "string",
+      "value": "[reference('aiFoundry').outputs.cuCompletionDeploymentName.value]"
+    },
+    "AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT": {
+      "type": "string",
+      "value": "[reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value]"
     },
     "VNET_RESOURCE_ID": {
       "type": "string",

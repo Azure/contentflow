@@ -114,6 +114,37 @@ param aiModelSkuName string = 'GlobalStandard'
 @description('Chat model deployment capacity (thousands of tokens per minute)')
 param aiModelCapacity int = 100
 
+// Models used by Azure Content Understanding analyzers. Override per deployment with the AI_CU_* azd env variables.
+@description('Completion model deployed for Content Understanding')
+param cuCompletionModelName string = 'gpt-5.2'
+
+@description('Version of the Content Understanding completion model')
+param cuCompletionModelVersion string = '2025-12-11'
+
+@description('Deployment name for the Content Understanding completion model. Defaults to the model name.')
+param cuCompletionModelDeploymentName string = ''
+
+@description('Deployment SKU for the Content Understanding completion model')
+param cuCompletionModelSkuName string = 'GlobalStandard'
+
+@description('Content Understanding completion model capacity (thousands of tokens per minute)')
+param cuCompletionModelCapacity int = 100
+
+@description('Embedding model deployed for Content Understanding')
+param cuEmbeddingModelName string = 'text-embedding-3-large'
+
+@description('Version of the Content Understanding embedding model')
+param cuEmbeddingModelVersion string = '1'
+
+@description('Deployment name for the Content Understanding embedding model. Defaults to the model name.')
+param cuEmbeddingModelDeploymentName string = ''
+
+@description('Deployment SKU for the Content Understanding embedding model')
+param cuEmbeddingModelSkuName string = 'GlobalStandard'
+
+@description('Content Understanding embedding model capacity (thousands of tokens per minute)')
+param cuEmbeddingModelCapacity int = 100
+
 // ========== DEPLOYMENT MODE VALIDATION ==========
 var isBasic = deploymentMode == 'basic'
 var isAILZIntegrated = deploymentMode == 'ailz-integrated'
@@ -586,9 +617,52 @@ module aiFoundry 'modules/ai-foundry.bicep' = {
     chatModelDeploymentName: aiModelDeploymentName
     chatModelSkuName: aiModelSkuName
     chatModelCapacity: aiModelCapacity
+    cuCompletionModelName: cuCompletionModelName
+    cuCompletionModelVersion: cuCompletionModelVersion
+    cuCompletionModelDeploymentName: cuCompletionModelDeploymentName
+    cuCompletionModelSkuName: cuCompletionModelSkuName
+    cuCompletionModelCapacity: cuCompletionModelCapacity
+    cuEmbeddingModelName: cuEmbeddingModelName
+    cuEmbeddingModelVersion: cuEmbeddingModelVersion
+    cuEmbeddingModelDeploymentName: cuEmbeddingModelDeploymentName
+    cuEmbeddingModelSkuName: cuEmbeddingModelSkuName
+    cuEmbeddingModelCapacity: cuEmbeddingModelCapacity
     tags: tags
   }
 }
+
+// ========== AI MODEL SETTINGS FOR API AND WORKER ==========
+// Deployment-level model configuration read by the AI executors at runtime
+var aiModelEnvironmentVariables = [
+  {
+    name: 'AZURE_OPENAI_ENDPOINT'
+    value: aiFoundry.outputs.openAIEndpoint
+  }
+  {
+    name: 'AZURE_OPENAI_DEPLOYMENT_NAME'
+    value: aiFoundry.outputs.chatModelDeploymentName
+  }
+  {
+    name: 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT'
+    value: aiFoundry.outputs.contentUnderstandingEndpoint
+  }
+  {
+    name: 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL'
+    value: aiFoundry.outputs.cuCompletionModelName
+  }
+  {
+    name: 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT'
+    value: aiFoundry.outputs.cuCompletionDeploymentName
+  }
+  {
+    name: 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL'
+    value: aiFoundry.outputs.cuEmbeddingModelName
+  }
+  {
+    name: 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT'
+    value: aiFoundry.outputs.cuEmbeddingDeploymentName
+  }
+]
 
 // ========== API CONTAINER APP ==========
 module apiContainerApp 'modules/container-app.bicep' = {
@@ -607,7 +681,7 @@ module apiContainerApp 'modules/container-app.bicep' = {
     memoryInGB: '4Gi'
     minReplicas: 1
     maxReplicas: 2
-    environmentVariables: [
+    environmentVariables: concat([
       {
         name: 'AZURE_APP_CONFIG_ENDPOINT'
         value: appConfigStore!.outputs.endpoint
@@ -620,15 +694,7 @@ module apiContainerApp 'modules/container-app.bicep' = {
         name: 'AZURE_CLIENT_ID'
         value: userAssignedIdentity.outputs.clientId
       }
-      {
-        name: 'AZURE_OPENAI_ENDPOINT'
-        value: aiFoundry.outputs.openAIEndpoint
-      }
-      {
-        name: 'AZURE_OPENAI_DEPLOYMENT_NAME'
-        value: aiFoundry.outputs.chatModelDeploymentName
-      }
-    ]
+    ], aiModelEnvironmentVariables)
     tags: union(tags, { 'azd-service-name': 'api' })
   }
   dependsOn: [
@@ -653,7 +719,7 @@ module workerContainerApp 'modules/container-app.bicep' = {
     memoryInGB: '4Gi'
     minReplicas: 1
     maxReplicas: 3
-    environmentVariables: [
+    environmentVariables: concat([
       {
         name: 'AZURE_APP_CONFIG_ENDPOINT'
         value: appConfigStore!.outputs.endpoint
@@ -666,15 +732,7 @@ module workerContainerApp 'modules/container-app.bicep' = {
         name: 'AZURE_CLIENT_ID'
         value: userAssignedIdentity.outputs.clientId
       }
-      {
-        name: 'AZURE_OPENAI_ENDPOINT'
-        value: aiFoundry.outputs.openAIEndpoint
-      }
-      {
-        name: 'AZURE_OPENAI_DEPLOYMENT_NAME'
-        value: aiFoundry.outputs.chatModelDeploymentName
-      }
-    ]
+    ], aiModelEnvironmentVariables)
     tags: union(tags, { 'azd-service-name': 'worker' })
   }
   dependsOn: [
@@ -747,6 +805,9 @@ output AI_PROJECT_NAME string = aiFoundry.outputs.aiProjectName
 output AI_SERVICES_NAME string = aiFoundry.outputs.aiServicesName
 output AZURE_OPENAI_ENDPOINT string = aiFoundry.outputs.openAIEndpoint
 output AZURE_OPENAI_DEPLOYMENT_NAME string = aiFoundry.outputs.chatModelDeploymentName
+output AZURE_CONTENT_UNDERSTANDING_ENDPOINT string = aiFoundry.outputs.contentUnderstandingEndpoint
+output AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT string = aiFoundry.outputs.cuCompletionDeploymentName
+output AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT string = aiFoundry.outputs.cuEmbeddingDeploymentName
 
 // Network outputs
 output VNET_RESOURCE_ID string = isAILZIntegrated ? existingVnetResourceId : ''

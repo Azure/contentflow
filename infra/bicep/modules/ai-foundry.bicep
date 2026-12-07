@@ -30,6 +30,92 @@ param chatModelCapacity int = 100
 
 var effectiveChatModelDeploymentName = empty(chatModelDeploymentName) ? chatModelName : chatModelDeploymentName
 
+// Content Understanding models (completion + embedding)
+@description('Completion model used by Content Understanding analyzers')
+@minLength(1)
+param cuCompletionModelName string = 'gpt-5.2'
+
+@description('Version of the Content Understanding completion model')
+@minLength(1)
+param cuCompletionModelVersion string = '2025-12-11'
+
+@description('Deployment name for the Content Understanding completion model. Defaults to the model name.')
+param cuCompletionModelDeploymentName string = ''
+
+@description('Deployment SKU for the Content Understanding completion model')
+param cuCompletionModelSkuName string = 'GlobalStandard'
+
+@description('Content Understanding completion model capacity (thousands of tokens per minute)')
+@minValue(1)
+param cuCompletionModelCapacity int = 100
+
+@description('Embedding model used by Content Understanding analyzers')
+@minLength(1)
+param cuEmbeddingModelName string = 'text-embedding-3-large'
+
+@description('Version of the Content Understanding embedding model')
+@minLength(1)
+param cuEmbeddingModelVersion string = '1'
+
+@description('Deployment name for the Content Understanding embedding model. Defaults to the model name.')
+param cuEmbeddingModelDeploymentName string = ''
+
+@description('Deployment SKU for the Content Understanding embedding model')
+param cuEmbeddingModelSkuName string = 'GlobalStandard'
+
+@description('Content Understanding embedding model capacity (thousands of tokens per minute)')
+@minValue(1)
+param cuEmbeddingModelCapacity int = 100
+
+var effectiveCuCompletionDeploymentName = empty(cuCompletionModelDeploymentName) ? cuCompletionModelName : cuCompletionModelDeploymentName
+var effectiveCuEmbeddingDeploymentName = empty(cuEmbeddingModelDeploymentName) ? cuEmbeddingModelName : cuEmbeddingModelDeploymentName
+
+var chatModelDeployment = {
+  model: {
+    format: 'OpenAI'
+    name: chatModelName
+    version: chatModelVersion
+  }
+  name: effectiveChatModelDeploymentName
+  sku: {
+    capacity: chatModelCapacity
+    name: chatModelSkuName
+  }
+}
+
+var cuCompletionModelDeployment = {
+  model: {
+    format: 'OpenAI'
+    name: cuCompletionModelName
+    version: cuCompletionModelVersion
+  }
+  name: effectiveCuCompletionDeploymentName
+  sku: {
+    capacity: cuCompletionModelCapacity
+    name: cuCompletionModelSkuName
+  }
+}
+
+var cuEmbeddingModelDeployment = {
+  model: {
+    format: 'OpenAI'
+    name: cuEmbeddingModelName
+    version: cuEmbeddingModelVersion
+  }
+  name: effectiveCuEmbeddingDeploymentName
+  sku: {
+    capacity: cuEmbeddingModelCapacity
+    name: cuEmbeddingModelSkuName
+  }
+}
+
+// Skip the Content Understanding completion deployment if it shares the chat model's deployment
+var modelDeployments = concat(
+  [chatModelDeployment],
+  effectiveCuCompletionDeploymentName == effectiveChatModelDeploymentName ? [] : [cuCompletionModelDeployment],
+  [cuEmbeddingModelDeployment]
+)
+
 // Ensure unique role assignments
 var uniqueRoleAssignmentManagedIdentities = union(roleAssignedManagedIdentityPrincipalIds, roleAssignedManagedIdentityPrincipalIds)
 
@@ -60,20 +146,7 @@ module aiFoundry 'br/public:avm/ptn/ai-ml/ai-foundry:0.5.0' = {
         ]
       sku: 'S0'
     }
-    aiModelDeployments: [
-      {
-        model: {
-          format: 'OpenAI'
-          name: chatModelName
-          version: chatModelVersion
-        }
-        name: effectiveChatModelDeploymentName
-        sku: {
-          capacity: chatModelCapacity
-          name: chatModelSkuName
-        }
-      }
-    ]
+    aiModelDeployments: modelDeployments
     // aiSearchConfiguration: {
     //   name: '<name>'
     //   privateDnsZoneResourceId: '<privateDnsZoneResourceId>'
@@ -119,3 +192,8 @@ output location string = location
 output chatModelDeploymentName string = effectiveChatModelDeploymentName
 // The AVM module sets the account's custom subdomain to its name
 output openAIEndpoint string = 'https://${aiFoundry.outputs.aiServicesName}.openai.azure.com/'
+output contentUnderstandingEndpoint string = 'https://${aiFoundry.outputs.aiServicesName}.services.ai.azure.com/'
+output cuCompletionModelName string = cuCompletionModelName
+output cuCompletionDeploymentName string = effectiveCuCompletionDeploymentName
+output cuEmbeddingModelName string = cuEmbeddingModelName
+output cuEmbeddingDeploymentName string = effectiveCuEmbeddingDeploymentName
