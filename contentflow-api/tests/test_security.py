@@ -246,3 +246,17 @@ def test_execute_is_rate_limited_per_caller(client, auth, monkeypatch):
     headers = auth(Role.OPERATOR, oid="dddddddd-0000-0000-0000-000000000004")
     codes = [client.post("/api/pipelines/missing/execute", headers=headers, json={}).status_code for _ in range(3)]
     assert codes == [404, 404, 429]
+
+
+async def test_jwks_is_fetched_on_first_use_even_right_after_process_start(issuer, monkeypatch):
+    """Container clocks can start near zero; the first token must still trigger a key fetch."""
+    from app.core import auth as auth_module
+    from tests.conftest import LocalJwks
+
+    monkeypatch.setattr(auth_module.time, "monotonic", lambda: 12.0)
+    jwks = LocalJwks(issuer.jwks)
+    key = await jwks.get_key(issuer.kid)
+    assert key.key_id == issuer.kid and jwks.refreshes == 1
+    with pytest.raises(auth_module.AuthenticationError):
+        await jwks.get_key("unknown-kid")
+    assert jwks.refreshes == 1

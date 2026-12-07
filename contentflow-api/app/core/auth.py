@@ -90,22 +90,27 @@ class _JwksCache:
         self._ttl = ttl_seconds
         self._min_refresh = min_refresh_seconds
         self._keys: dict[str, jwt.PyJWK] = {}
-        self._fetched_at = 0.0
+        self._fetched_at: Optional[float] = None
         self._lock = asyncio.Lock()
 
+    def _needs_refresh(self, kid: str) -> bool:
+        if self._fetched_at is None:
+            return True
+        age = time.monotonic() - self._fetched_at
+        if age > self._ttl:
+            return True
+        # Unknown key ids (e.g. after key rollover) trigger at most one fetch per refresh interval
+        return kid not in self._keys and age >= self._min_refresh
+
     async def get_key(self, kid: str) -> jwt.PyJWK:
-        now = time.monotonic()
-        stale = now - self._fetched_at > self._ttl
-        if kid in self._keys and not stale:
-            return self._keys[kid]
-        if not stale and now - self._fetched_at < self._min_refresh:
+        if self._needs_refresh(kid):
+            async with self._lock:
+                if self._needs_refresh(kid):
+                    await self._refresh()
+        key = self._keys.get(kid)
+        if key is None:
             raise AuthenticationError("Unknown signing key")
-        async with self._lock:
-            if time.monotonic() - self._fetched_at >= self._min_refresh or not self._keys:
-                await self._refresh()
-        if kid not in self._keys:
-            raise AuthenticationError("Unknown signing key")
-        return self._keys[kid]
+        return key
 
     async def _refresh(self) -> None:
         async with httpx.AsyncClient(timeout=10) as client:
