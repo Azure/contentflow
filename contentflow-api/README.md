@@ -124,12 +124,33 @@ contentflow-api/
 
 ## 🔌 API Endpoints
 
+### Authentication and roles
+
+Every `/api` endpoint requires a Microsoft Entra ID access token for the ContentFlow API
+(`Authorization: Bearer <token>`, audience `api://<api-client-id>`). Anonymous requests receive `401`.
+Authorization uses the app roles in the token:
+
+| Role | Allows |
+|------|--------|
+| `ContentFlow.Reader` | Read pipelines (credentials redacted), executors, vaults, all executions, detailed health |
+| `ContentFlow.Operator` | Execute approved pipelines; read and cancel own executions |
+| `ContentFlow.Author` | Create and update pipelines and vaults |
+| `ContentFlow.Approver` | Approve the current revision of a pipeline (not one they authored) |
+| `ContentFlow.Admin` | All operations, including delete |
+
+`GET /api/auth/me` returns the caller's identity, roles and deployment features. The app registrations
+are created by `azd provision` (see [infra/README.md](../infra/README.md#authentication-authorization-and-enterprise-controls)).
+For local development without Entra, set `ENVIRONMENT=development` and `AUTH_ENABLED=false`; the API
+refuses to start with authentication disabled in any other environment.
+
 ### Health Check Endpoints
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/health/` | Full system health check (all services) |
-| `GET` | `/api/health/{service_name}` | Check specific service health |
+| `GET` | `/healthz` | Anonymous liveness probe |
+| `GET` | `/readyz` | Anonymous readiness probe (Cosmos DB connected, execution runner running) |
+| `GET` | `/api/health/` | Full system health check (all services, Reader role) |
+| `GET` | `/api/health/{service_name}` | Check specific service health (Reader role) |
 
 **Available Services:**
 - `cosmos_db` - Azure Cosmos DB connectivity
@@ -162,12 +183,19 @@ Manage and execute content processing pipelines.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/pipelines/` | List all pipelines |
+| `GET` | `/api/pipelines/` | List all pipelines (credential settings redacted) |
 | `GET` | `/api/pipelines/{id_or_name}` | Get specific pipeline by ID or name |
-| `POST` | `/api/pipelines/` | Create new pipeline |
-| `DELETE` | `/api/pipelines/{id}` | Delete a pipeline |
-| `POST` | `/api/pipelines/{id}/execute` | Execute a pipeline |
-| `GET` | `/api/pipelines/executions/{execution_id}` | Get execution status |
+| `POST` | `/api/pipelines/` | Create or update a pipeline (new draft revision when the definition changes) |
+| `POST` | `/api/pipelines/{id}/approve` | Approve the current revision for execution |
+| `DELETE` | `/api/pipelines/{id}` | Delete a pipeline (Admin) |
+| `POST` | `/api/pipelines/{id}/execute` | Accept an execution (`202 Accepted`) |
+| `GET` | `/api/pipelines/executions/{execution_id}` | Execution status and, when terminal, the result |
+| `GET` | `/api/pipelines/executions/{execution_id}/stream` | Execution events (Server-Sent Events) |
+| `POST` | `/api/pipelines/executions/{execution_id}/cancel` | Cancel a pending or running execution |
+| `GET` | `/api/pipelines/{id}/executions` | Execution history |
+
+Credential settings (`api_key`, `*_account_key`, `password`, `sas_token`, ...) must reference a secret,
+`${keyvault:<secret-name>}` or `${ENV_VAR}`; pipelines containing literal credentials are rejected.
 
 #### Create Pipeline
 ```bash
@@ -187,30 +215,48 @@ Content-Type: application/json
 ```
 
 #### Execute Pipeline
+
+Executions run the approved revision of the pipeline (when `PIPELINE_APPROVAL_REQUIRED=true`).
+`inputs.content` lists the content items to process (only allowlisted source types and containers;
+blob paths are normalised and path-like `data` fields are rejected). `inputs.parameters` fills the
+`${inputs.<name>}` placeholders that the pipeline declares; `${execution.id}` can be used to scope output
+locations to the execution.
+
 ```bash
 POST /api/pipelines/{pipeline_id}/execute
+Authorization: Bearer <token>
+Idempotency-Key: case-42          # optional; replays return the same execution
 Content-Type: application/json
 
 {
   "inputs": {
-    "file_path": "s3://bucket/document.pdf",
-    "document_type": "invoice"
-  },
-  "configuration": {
-    "timeout": 300,
-    "priority": "high"
+    "content": [
+      {"id": {"source_type": "azure_blob", "container": "content", "path": "inbox/invoice.pdf"}}
+    ],
+    "parameters": {"document_type": "invoice"}
   }
 }
 ```
 
-**Response:**
+**Response:** `202 Accepted`, `Location: /api/pipelines/executions/exec_…`, `Retry-After: 5`
 ```json
 {
-  "execution_id": "exec_abc123def456",
-  "status": "started",
-  "message": "Pipeline execution started with ID: exec_abc123def456"
+  "execution_id": "exec_3f2a…",
+  "status": "pending",
+  "status_url": "/api/pipelines/executions/exec_3f2a…",
+  "stream_url": "/api/pipelines/executions/exec_3f2a…/stream",
+  "cancel_url": "/api/pipelines/executions/exec_3f2a…/cancel",
+  "pipeline_revision": 3,
+  "idempotent_replay": false,
+  "message": "Pipeline execution accepted with ID: exec_3f2a…"
 }
 ```
+
+Poll the status resource until `status` is `completed`, `failed` or `cancelled`. Completed executions
+include `outputs` (inline when small) and `result_artifact`, the immutable result written to
+`executions/<execution_id>/result.json` (URL, ETag, version ID, SHA-256). Accepted work is durable:
+it survives replica restarts, scale-in and revision changes (see
+[docs/enterprise-readiness.md](../docs/enterprise-readiness.md)).
 
 ---
 
@@ -297,17 +343,41 @@ API_SERVER_HOST=0.0.0.0
 API_SERVER_PORT=8090
 API_SERVER_WORKERS=1
 
-# Application
-DEBUG=True
-LOG_LEVEL=DEBUG
-TITLE=ContentFlow API
-VERSION=0.1.0
+# Application (secure defaults)
+ENVIRONMENT=production            # development enables /docs and allows AUTH_ENABLED=false
+DEBUG=False
+LOG_LEVEL=INFO
 
-# CORS Settings
-ALLOW_CREDENTIALS=True
-ALLOW_ORIGINS=["*"]
-ALLOW_METHODS=["*"]
-ALLOW_HEADERS=["*"]
+# CORS: explicit allowlist of browser origins (comma-separated). Empty disables CORS; "*" is ignored.
+CORS_ALLOW_ORIGINS=https://<web-app-host>
+CORS_ALLOW_CREDENTIALS=False
+
+# Microsoft Entra ID
+AUTH_ENABLED=True
+AUTH_TENANT_ID=<tenant-id>
+AUTH_API_CLIENT_ID=<api-app-client-id>
+AUTH_ALLOWED_CLIENT_APP_IDS=<web-spa-client-id>,<workload-client-id>
+
+# Governance and deployment profile
+PIPELINE_APPROVAL_REQUIRED=True
+PIPELINE_ALLOW_SELF_APPROVAL=False
+FEATURE_PIPELINE_AUTHORING_ENABLED=True
+FEATURE_VAULTS_ENABLED=True
+EXECUTION_ALLOWED_PIPELINES=      # optional allowlist of executable pipeline ids or names
+
+# Request protection
+MAX_REQUEST_BODY_BYTES=2097152
+RATE_LIMIT_PER_MINUTE=300
+RATE_LIMIT_EXECUTE_PER_MINUTE=30
+
+# Durable execution runner
+EXECUTION_RUNNER_CONCURRENCY=4
+EXECUTION_LEASE_SECONDS=60
+EXECUTION_MAX_ATTEMPTS=3
+EXECUTION_DRAIN_SECONDS=240       # keep below the container termination grace period
+
+# Secrets referenced as ${keyvault:<name>} in executor settings
+AZURE_KEY_VAULT_URL=https://<vault-name>.vault.azure.net/
 ```
 
 **Azure Integration:**
@@ -343,11 +413,10 @@ COSMOS_DB_CONTAINER_PIPELINE_EXECUTIONS=pipeline_executions
 
 ### Configuration Sources
 
-The API loads configuration in the following order:
-1. Environment variables (highest priority)
-2. `.env` file (local development)
-3. Azure App Configuration (when available)
-4. Default values in `AppSettings` class
+The API loads each setting from the first source that defines it:
+1. Azure App Configuration (keys `contentflow.common.*` and `contentflow.api.*`, when `AZURE_APP_CONFIG_ENDPOINT` is set)
+2. Environment variables (including a local `.env` file)
+3. Default values in `AppSettings`
 
 ---
 

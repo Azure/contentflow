@@ -61,10 +61,12 @@
 - **Web Scraping**: Dynamic content extraction with Playwright
 
 ### 🔐 Enterprise Ready
+- **Microsoft Entra ID everywhere**: Every API call requires an Entra token; app roles separate readers, operators, authors, approvers and admins; the web app requires sign-in
+- **Governed pipelines**: Versioned revisions, approval with separation of duties, audit events
+- **Durable executions**: Accepted work survives restarts, scale-in and deployments; `202 Accepted` contract with idempotency and immutable result artifacts
+- **Secrets in Key Vault**: `${keyvault:<name>}` references resolved with managed identity; literal credentials rejected
 - **Azure AI Landing Zone Integration**: Secure deployment within enterprise environments
-- **RBAC & Identity**: Managed identities and role-based access control
-- **Audit & Monitoring**: Comprehensive logging and Application Insights
-- **Data Isolation**: Blob storage and Cosmos DB for persistent data management
+- **Least privilege & monitoring**: Data-plane-only managed identities, Application Insights, alert rules, CI security gates
 
 ---
 
@@ -385,13 +387,17 @@ contentflow/
 
 ## 🔐 Security & Compliance
 
-✅ **Zero-Trust Architecture** - No exposed endpoints  
-✅ **Managed Identity Authentication** - No exposed credentials  
-✅ **Azure Key Vault Integration** - Secure secret storage  
-✅ **RBAC & Access Control** - Fine-grained permissions  
+✅ **Microsoft Entra ID authentication** - Token validation (issuer, tenant, audience, signature, expiry) on every API call; approved-caller allowlist  
+✅ **App-role authorization** - Reader, Operator, Author, Approver and Admin roles; operators see only their own executions  
+✅ **Managed identities with least privilege** - Data-plane roles only; no shared keys  
+✅ **Azure Key Vault** - Pipeline credentials referenced as `${keyvault:<name>}`; literal secrets rejected and redacted  
+✅ **Hardened API host** - Explicit CORS allowlist, no interactive docs in production, generic errors, rate and payload limits, security headers  
 ✅ **Encrypted Communication** - TLS for all endpoints  
-✅ **Audit & Logging** - Full audit trail with Application Insights  
-✅ **Data Isolation** - Separate storage containers per tenant/environment  
+✅ **Audit & Alerting** - Structured audit events and alert rules in Azure Monitor  
+✅ **Private deployment option** - Azure AI Landing Zone mode with private endpoints  
+
+See [Enterprise Readiness](docs/enterprise-readiness.md) for the control-by-control mapping, the
+execution contract and operating procedures.
 
 ---
 
@@ -411,6 +417,7 @@ contentflow/
 ## 📖 Documentation & Resources
 
 - **[Infrastructure Guide](infra/README.md)** - Deploy to Azure
+- **[Enterprise Readiness](docs/enterprise-readiness.md)** - Security controls, execution contract and operations
 - **[API Documentation](contentflow-api/README.md)** - REST endpoints
 - **[Sample Pipelines](contentflow-lib/samples/README.md)** - Learn by example
 - **[Web UI Guide](contentflow-web/README.md)** - Dashboard features
