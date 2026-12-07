@@ -2,11 +2,13 @@ from typing import List
 
 from fastapi import APIRouter, HTTPException, Depends
 
+from app.core.auth import Principal, Role, require_roles
 from app.models import ExecutorCatalogDefinition
 from app.services import ExecutorCatalogService
 from app.dependencies import get_executor_catalog_service
 
-router = APIRouter(prefix="/executors", tags=["executors"])
+router = APIRouter(prefix="/executors", tags=["executors"],
+                   dependencies=[Depends(require_roles(Role.READER, Role.AUTHOR, Role.OPERATOR, Role.APPROVER))])
 
 #######################################################
 # Executor Catalog endpoints
@@ -18,7 +20,7 @@ async def get_executor_catalog(service: ExecutorCatalogService = Depends(get_exe
         catalog = await service.get_catalog_executors()
         return catalog
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f'Failed to retrieve catalog: {str(e)}')
+        raise HTTPException(status_code=500, detail='Failed to retrieve catalog')
 
 @router.get("/{executor_definition_id}", response_model=ExecutorCatalogDefinition)
 async def get_executor_definition(executor_definition_id: str, service: ExecutorCatalogService = Depends(get_executor_catalog_service)):

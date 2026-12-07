@@ -18,8 +18,7 @@ azure-storage-queue>=12.18.2
 azure-cosmos>=4.17.1
 azure-appconfiguration-provider>=2.5.1
 
-# Authentication & Security
-# python-jose[cryptography]==3.3.0
-# passlib[bcrypt]==1.7.4
+# Authentication & Security (Microsoft Entra ID token validation)
+PyJWT[crypto]>=2.15.1
 
 -e ../contentflow-lib

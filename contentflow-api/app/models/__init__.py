@@ -8,7 +8,10 @@ from ._pipeline_execution import (
     PipelineExecutionEvent,
     ExecutorOutput,
     ExecutionStatus,
-    ExecutorStatus
+    ExecutorStatus,
+    ResultArtifact,
+    TERMINAL_STATUSES,
+    EXECUTION_PRIVATE_FIELDS,
 )
 from ._vault import (
     Vault,
@@ -34,6 +37,9 @@ __all__ = [
             "ExecutorOutput",
             "ExecutionStatus",
             "ExecutorStatus",
+            "ResultArtifact",
+            "TERMINAL_STATUSES",
+            "EXECUTION_PRIVATE_FIELDS",
             "Vault",
             "VaultCreateRequest",
             "VaultUpdateRequest",

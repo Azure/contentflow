@@ -1,354 +1,261 @@
 """
-Pipeline execution service for running and managing pipeline executions.
+Durable pipeline execution store.
+
+Each execution record in Cosmos DB is a durable job. State changes use partial-document (patch)
+operations guarded by filter predicates, so concurrent writers on different replicas cannot
+overwrite each other:
+
+- ``claim`` only succeeds for a pending job or a running job whose lease has expired;
+- lease renewals, events, executor outputs and the terminal update only succeed while the caller
+  still owns the lease (fencing);
+- cancellation is a persisted flag observed by whichever replica owns the job.
 """
-import asyncio
+import hashlib
 import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, AsyncIterator
-from pathlib import Path
-import tempfile
-import yaml
+from typing import Any, Dict, List, Optional
 
 from azure.cosmos import exceptions as cosmos_exceptions
 
-from app.models import (
-    PipelineExecution,
-    PipelineExecutionEvent,
-    ExecutorOutput,
-    ExecutionStatus,
-    ExecutorStatus,
-    Pipeline
-)
+from app.models import ExecutionStatus, Pipeline, PipelineExecution
 from app.database.cosmos import CosmosDBClient
 from .base_service import BaseService
 
-# Import contentflow library components
-from contentflow.pipeline import PipelineExecutor as ContentFlowPipelineExecutor
-from contentflow.models import Content
-from contentflow.utils import make_safe_json
-
 logger = logging.getLogger("contentflow.api.services.pipeline_execution_service")
+
+_CLAIMABLE = (
+    "c.status = 'pending' OR (c.status = 'running' AND (NOT IS_DEFINED(c.lease_expires_at) "
+    "OR IS_NULL(c.lease_expires_at) OR c.lease_expires_at < {now}))"
+)
+
+
+class IdempotencyConflictError(Exception):
+    """The idempotency key was reused with a different request."""
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _json_pointer(segment: str) -> str:
+    return segment.replace("~", "~0").replace("/", "~1")
+
+
+def _quote(value: str) -> str:
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
 class PipelineExecutionService(BaseService):
-    """Service for managing pipeline executions"""
-    
+    """Service for creating, reading and transitioning pipeline executions."""
+
     def __init__(self, cosmos: CosmosDBClient, container_name: str = "pipeline_executions"):
         super().__init__(cosmos, container_name)
-        self._active_executions: Dict[str, asyncio.Task] = {}
-        
+
+    # region creation and reads
+
     async def create_execution(
         self,
         pipeline: Pipeline,
-        inputs: Optional[Dict[str, Any]] = None,
-        configuration: Optional[Dict[str, Any]] = None,
-        created_by: Optional[str] = None
-    ) -> PipelineExecution:
-        """Create a new pipeline execution record"""
-        
-        execution_id = f"exec_{uuid.uuid4().hex[:16]}"
-        
+        yaml_snapshot: str,
+        revision: int,
+        inputs: Dict[str, Any],
+        caller: Dict[str, Any],
+        idempotency_key: Optional[str] = None,
+        max_attempts: int = 3,
+        timeout_seconds: Optional[float] = None,
+    ) -> tuple[PipelineExecution, bool]:
+        """Persist an accepted execution. Returns (execution, created)."""
+        request_sha256 = hashlib.sha256(
+            json.dumps({"pipeline_id": pipeline.id, "inputs": inputs}, sort_keys=True, default=str).encode()
+        ).hexdigest()
+        if idempotency_key:
+            digest = hashlib.sha256(f"{caller['object_id']}|{pipeline.id}|{idempotency_key}".encode()).hexdigest()
+            execution_id = f"exec_{digest[:24]}"
+        else:
+            execution_id = f"exec_{uuid.uuid4().hex[:24]}"
+
+        now = _now_iso()
         execution = PipelineExecution(
             id=execution_id,
             pipeline_id=pipeline.id,
             pipeline_name=pipeline.name,
             status=ExecutionStatus.PENDING,
-            inputs=inputs or {},
-            configuration=configuration or {},
-            created_by=created_by,
-            started_at=datetime.now(timezone.utc).isoformat()
+            inputs=inputs,
+            configuration={},
+            pipeline_revision=revision,
+            pipeline_yaml_sha256=hashlib.sha256(yaml_snapshot.encode()).hexdigest(),
+            pipeline_snapshot=yaml_snapshot,
+            idempotency_key=idempotency_key,
+            request_sha256=request_sha256,
+            caller=caller,
+            created_by=caller.get("object_id"),
+            max_attempts=max_attempts,
+            timeout_seconds=timeout_seconds,
+            queued_at=now,
+            created_at=now,
+            updated_at=now,
         )
-        
-        # Save to database
-        await self.create(execution.model_dump(exclude_none=False))
-        
-        logger.info(f"Created pipeline execution: {execution_id} for pipeline: {pipeline.name}")
-        return execution
-    
-    async def get_execution(self, execution_id: str) -> Optional[PipelineExecution]:
-        """Get execution by ID"""
-        result = await self.get_by_id(execution_id)
-        if result:
-            return PipelineExecution(**result)
-        return None
-    
-    async def update_execution_status(
-        self,
-        execution_id: str,
-        status: ExecutionStatus,
-        error: Optional[str] = None,
-        outputs: Optional[Dict[str, Any]] = None
-    ) -> None:
-        """Update execution status"""
-        
-        execution = await self.get_execution(execution_id)
-        if not execution:
-            logger.warning(f"Execution {execution_id} not found for status update")
-            return
-        
-        execution.status = status.value
-        
-        if status in [ExecutionStatus.COMPLETED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED]:
-            execution.completed_at = datetime.now(timezone.utc).isoformat()
-            
-        if error:
-            execution.error = error
-            
-        if outputs:
-            execution.outputs = outputs
-            
-        await self.update(execution.model_dump(by_alias=True, exclude_none=False))
-        logger.debug(f"Updated execution {execution_id} status to {status}")
-    
-    async def add_executor_output(
-        self,
-        execution_id: str,
-        executor_output: ExecutorOutput
-    ) -> None:
-        """Add executor output to execution record"""
-        execution = await self.get_execution(execution_id)
-        if execution:
-            execution.executor_outputs[executor_output.executor_id] = executor_output
-            await self.update(execution.model_dump(by_alias=True, exclude_none=False))
-    
-    async def add_event(
-        self,
-        execution_id: str,
-        event: PipelineExecutionEvent
-    ) -> None:
-        """Add event to execution record"""
-        execution = await self.get_execution(execution_id)
-        if execution:
-            execution.events.append(event)
-            # Keep only last 1000 events to avoid bloat
-            if len(execution.events) > 1000:
-                execution.events = execution.events[-1000:]
-            await self.update(execution.model_dump(exclude_none=False))
-    
-    async def execute_pipeline_async(
-        self,
-        execution_id: str,
-        pipeline: Pipeline,
-    ) -> None:
-        """Execute pipeline asynchronously (runs in background)"""
-        
         try:
-            logger.info(f"Starting async pipeline execution: {execution_id}")
-            
-            # Update status to running
-            await self.update_execution_status(execution_id, ExecutionStatus.RUNNING)
-            
-            # Create temporary YAML file from pipeline definition
-            with tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False) as f:
-                yaml.dump(yaml.safe_load(pipeline.yaml), f)
-                temp_yaml_path = f.name
-            
-            try:
-                # Create pipeline executor from YAML
-                async with ContentFlowPipelineExecutor.from_config_file(
-                    config_path=temp_yaml_path,
-                    pipeline_name=pipeline.name
-                ) as executor:
-                    
-                    has_pipeline_failed = False
-                    
-                    # Execute and collect events
-                    async for event in executor.execute_stream([]):
-                        # Convert to our event model
-                        exec_event = PipelineExecutionEvent(
-                            event_type=event.event_type,
-                            executor_id=event.executor_id,
-                            timestamp=event.timestamp.isoformat(),
-                            data=make_safe_json(event.data) if event.data is not None else None,
-                            additional_info=make_safe_json(event.additional_info) if event.additional_info is not None else None,
-                            error=make_safe_json(event.error) if event.error is not None else None
-                        )
-                        
-                        logger.debug("-" * 80)
-                        logger.debug(f"Execution {execution_id} event: \033[1;34m{event.event_type}\033[0m from executor: \033[1;34m{event.executor_id}\033[0m")
-                        logger.debug("-" * 80)
-                        
-                        # Save event
-                        if event.event_type != "error":
-                            
-                            try:
-                                await self.add_event(execution_id, exec_event)
-                            except cosmos_exceptions.CosmosHttpResponseError as ce:
-                                # check if it's due to request entity too large
-                                if ce.status_code == 413:
-                                    logger.warning(f"Event too large to store for execution {execution_id}, skipping event data storage.")
-                                    exec_event.data = {"error": "Output data too large to store in Cosmos DB. View output saved by output executor(s)."}
-                                    await self.add_event(execution_id, exec_event)
-                                else:
-                                    logger.error(f"Failed to add event to execution {execution_id}: {ce}", exc_info=False)
-                                    
-                        # Track executor status
-                        if event.executor_id:
-                            status = ExecutorStatus.RUNNING
-                            
-                            if event.event_type == "executor_completed":
-                                status = ExecutorStatus.COMPLETED
-                            elif event.event_type == "executor_failed":
-                                status = ExecutorStatus.FAILED
-                            elif event.event_type == "executor_invoked":
-                                status = ExecutorStatus.RUNNING
-                                
-                            executor_output = ExecutorOutput(
-                                executor_id=event.executor_id,
-                                timestamp=event.timestamp.isoformat(),
-                                status=status,
-                                data=make_safe_json(event.data) if event.data is not None else None,
-                                error=make_safe_json(event.error) if event.error is not None else None
-                            )
-                            
-                            try:
-                                await self.add_executor_output(execution_id, executor_output)
-                            except cosmos_exceptions.CosmosHttpResponseError as ce:
-                                # check if it's due to request entity too large
-                                if ce.status_code == 413:
-                                    logger.warning(f"Output too large to store for execution {execution_id}, skipping event data storage.")
-                                    executor_output.data = {"error": "Output data too large to store in Cosmos DB. View output saved by output executor(s)."}
-                                    await self.add_executor_output(execution_id, executor_output)
-                                else:
-                                    logger.error(f"Failed to add event to execution {execution_id}: {ce}", exc_info=False)
+            await self.create(execution.model_dump(mode="json"))
+        except cosmos_exceptions.CosmosResourceExistsError:
+            existing = await self.get_execution(execution_id)
+            if existing is None or existing.request_sha256 != request_sha256:
+                raise IdempotencyConflictError("Idempotency-Key was already used for a different request")
+            return existing, False
 
-                        if event.event_type in ["failed", "error"]:
-                            # Update execution status to failed
-                            await self.update_execution_status(
-                                execution_id,
-                                ExecutionStatus.FAILED,
-                                error=str(event.error) if event.error else (str(event.data) if event.data else "Workflow failed")
-                            )
-                            has_pipeline_failed = True
-                    
-                    if not has_pipeline_failed:
-                        # Mark as completed
-                        await self.update_execution_status(
-                            execution_id,
-                            ExecutionStatus.COMPLETED
-                        )
-                    logger.info(f"Pipeline execution completed: {execution_id}")
-                    
-            finally:
-                # Clean up temp file
-                Path(temp_yaml_path).unlink(missing_ok=True)
-                
-        except Exception as e:
-            logger.error(f"Pipeline execution failed: {execution_id}", exc_info=True)
-            await self.add_event(execution_id, PipelineExecutionEvent(
-                            event_type="WorkflowFailedEvent",
-                            executor_id=None,
-                            timestamp=datetime.now(timezone.utc).isoformat(),
-                            data=None,
-                            additional_info=None,
-                            error=str(e)
-                        ))
-            await self.update_execution_status(
-                execution_id,
-                ExecutionStatus.FAILED,
-                error=str(e)
-            )
-        finally:
-            # Remove from active executions
-            if execution_id in self._active_executions:
-                del self._active_executions[execution_id]
-    
-    async def stream_execution_events(
-        self,
-        execution_id: str
-    ) -> AsyncIterator[PipelineExecutionEvent]:
-        """Stream execution events in real-time"""
-        
-        # Get initial state
-        execution = await self.get_execution(execution_id)
-        if not execution:
-            raise ValueError(f"Execution {execution_id} not found")
-        
-        # Send all existing events first
-        for event in execution.events:
-            yield event
-        
-        # If execution is completed/failed/cancelled, stop here
-        if execution.status in [ExecutionStatus.COMPLETED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED]:
-            return
-        
-        # Poll for new events
-        last_event_count = len(execution.events)
-        
-        while True:
-            await asyncio.sleep(0.5)  # Poll every 500ms
-            
-            execution = await self.get_execution(execution_id)
-            if not execution:
-                break
-            
-            # Yield new events
-            new_events = execution.events[last_event_count:]
-            for event in new_events:
-                yield event
-            
-            last_event_count = len(execution.events)
-            
-            # Stop if execution completed
-            if execution.status in [ExecutionStatus.COMPLETED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED]:
-                break
-    
-    async def start_execution(
-        self,
-        execution_id: str,
-        pipeline: Pipeline,
-        inputs: Optional[Dict[str, Any]] = None,
-        configuration: Optional[Dict[str, Any]] = None,
-        created_by: Optional[str] = None
-    ) -> str:
-        """Start a pipeline execution and return execution ID"""
-        
-        # Start execution task in background
-        task = asyncio.create_task(
-            self.execute_pipeline_async(
-                execution_id=execution_id,
-                pipeline=pipeline
-            )
-        )
-        
-        self._active_executions[execution_id] = task
-        
-        return execution_id
-    
-    async def cancel_execution(self, execution_id: str) -> bool:
-        """Cancel a running execution"""
-        
-        if execution_id in self._active_executions:
-            task = self._active_executions[execution_id]
-            task.cancel()
-            
-            await self.update_execution_status(
-                execution_id,
-                ExecutionStatus.CANCELLED
-            )
-            
-            del self._active_executions[execution_id]
-            logger.info(f"Cancelled execution: {execution_id}")
-            return True
-        
-        return False
-    
+        logger.info(f"Accepted pipeline execution {execution_id} for pipeline {pipeline.id} (revision {revision})")
+        return execution, True
+
+    async def get_execution(self, execution_id: str) -> Optional[PipelineExecution]:
+        result = await self.get_by_id(execution_id)
+        return PipelineExecution(**result) if result else None
+
     async def get_execution_history(
         self,
         pipeline_id: Optional[str] = None,
-        limit: Optional[int] = 10
+        limit: int = 20,
+        created_by: Optional[str] = None,
     ) -> List[PipelineExecution]:
-        """Get execution history"""
-        
+        conditions, params = [], [{"name": "@limit", "value": limit}]
         if pipeline_id:
-            query = "SELECT TOP @limit * FROM c WHERE c.pipeline_id = @pipeline_id ORDER BY c.started_at DESC"
-            params = [{"name": "@pipeline_id", "value": pipeline_id}, {"name": "@limit", "value": limit}]
-            results = await self.query(query=query, parameters=params)
-        else:
-            query = "SELECT TOP @limit * FROM c ORDER BY c.started_at DESC"
-            params = [{"name": "@limit", "value": limit}]
-            results = await self.query(query=query, parameters=params)
-        
+            conditions.append("c.pipeline_id = @pipeline_id")
+            params.append({"name": "@pipeline_id", "value": pipeline_id})
+        if created_by:
+            conditions.append("c.created_by = @created_by")
+            params.append({"name": "@created_by", "value": created_by})
+        where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        results = await self.query(f"SELECT TOP @limit * FROM c{where} ORDER BY c._ts DESC", params)
         return [PipelineExecution(**r) for r in results]
+
+    # endregion
+
+    # region durable job transitions
+
+    async def _patch(self, execution_id: str, operations: list[dict], predicate: Optional[str] = None,
+                     no_response: bool = False) -> Optional[dict]:
+        """Apply a conditional patch. Returns None when the predicate does not hold or the item is gone."""
+        try:
+            result = await self.cosmos_container_client.patch_item(
+                item=execution_id,
+                partition_key=execution_id,
+                patch_operations=operations,
+                filter_predicate=predicate,
+                no_response=no_response or None,
+            )
+        except cosmos_exceptions.CosmosHttpResponseError as e:
+            if e.status_code in (404, 412):
+                return None
+            raise
+        return {} if no_response or result is None else dict(result)
+
+    @staticmethod
+    def _owned(owner: str) -> str:
+        return f"FROM c WHERE c.lease_owner = {_quote(owner)} AND c.status = 'running'"
+
+    async def find_claimable(self, limit: int, now: float) -> List[Dict[str, Any]]:
+        query = (
+            "SELECT TOP @limit c.id, c.status, c.attempts, c.max_attempts, c.lease_owner, c.lease_expires_at "
+            f"FROM c WHERE {_CLAIMABLE.format(now='@now')} ORDER BY c._ts ASC"
+        )
+        return await self.query(query, [{"name": "@limit", "value": limit}, {"name": "@now", "value": now}])
+
+    async def claim(self, execution_id: str, owner: str, lease_seconds: int, now: float, attempts: int) -> Optional[dict]:
+        iso = _now_iso()
+        operations = [
+            {"op": "set", "path": "/status", "value": ExecutionStatus.RUNNING.value},
+            {"op": "set", "path": "/lease_owner", "value": owner},
+            {"op": "set", "path": "/lease_expires_at", "value": now + lease_seconds},
+            {"op": "set", "path": "/heartbeat_at", "value": iso},
+            {"op": "set", "path": "/attempts", "value": attempts},
+            {"op": "set", "path": "/updated_at", "value": iso},
+        ]
+        doc = await self._patch(execution_id, operations, f"FROM c WHERE {_CLAIMABLE.format(now=repr(float(now)))}")
+        if doc is not None and not doc.get("started_at"):
+            await self._patch(execution_id, [{"op": "set", "path": "/started_at", "value": iso}],
+                              self._owned(owner), no_response=True)
+            doc["started_at"] = iso
+        return doc
+
+    async def renew_lease(self, execution_id: str, owner: str, lease_seconds: int, now: float) -> Optional[dict]:
+        operations = [
+            {"op": "set", "path": "/lease_expires_at", "value": now + lease_seconds},
+            {"op": "set", "path": "/heartbeat_at", "value": _now_iso()},
+        ]
+        return await self._patch(execution_id, operations, self._owned(owner))
+
+    async def append_event(self, execution_id: str, owner: str, event: dict) -> bool:
+        operations = [
+            {"op": "add", "path": "/events/-", "value": event},
+            {"op": "incr", "path": "/event_count", "value": 1},
+        ]
+        return await self._patch(execution_id, operations, self._owned(owner), no_response=True) is not None
+
+    async def mark_events_truncated(self, execution_id: str, owner: str) -> None:
+        await self._patch(execution_id, [{"op": "set", "path": "/events_truncated", "value": True}],
+                          self._owned(owner), no_response=True)
+
+    async def set_executor_output(self, execution_id: str, owner: str, executor_id: str, output: dict) -> bool:
+        operations = [{"op": "set", "path": f"/executor_outputs/{_json_pointer(executor_id)}", "value": output}]
+        return await self._patch(execution_id, operations, self._owned(owner), no_response=True) is not None
+
+    async def finalize(
+        self,
+        execution_id: str,
+        owner: str,
+        status: ExecutionStatus,
+        error: Optional[str] = None,
+        outputs: Optional[dict] = None,
+        result_artifact: Optional[dict] = None,
+        duration_seconds: Optional[float] = None,
+    ) -> bool:
+        """Set the terminal state together with its result descriptor in one atomic operation."""
+        iso = _now_iso()
+        operations = [
+            {"op": "set", "path": "/status", "value": status.value},
+            {"op": "set", "path": "/completed_at", "value": iso},
+            {"op": "set", "path": "/updated_at", "value": iso},
+            {"op": "set", "path": "/error", "value": error},
+            {"op": "set", "path": "/outputs", "value": outputs},
+            {"op": "set", "path": "/result_artifact", "value": result_artifact},
+            {"op": "set", "path": "/duration_seconds", "value": duration_seconds},
+            {"op": "set", "path": "/lease_owner", "value": None},
+            {"op": "set", "path": "/lease_expires_at", "value": None},
+        ]
+        return await self._patch(execution_id, operations, self._owned(owner), no_response=True) is not None
+
+    async def release(self, execution_id: str, owner: str, attempts: int) -> bool:
+        """Return an owned job to the queue (graceful shutdown) without consuming an attempt."""
+        operations = [
+            {"op": "set", "path": "/status", "value": ExecutionStatus.PENDING.value},
+            {"op": "set", "path": "/lease_owner", "value": None},
+            {"op": "set", "path": "/lease_expires_at", "value": None},
+            {"op": "set", "path": "/attempts", "value": max(0, attempts - 1)},
+            {"op": "set", "path": "/updated_at", "value": _now_iso()},
+        ]
+        return await self._patch(execution_id, operations, self._owned(owner), no_response=True) is not None
+
+    async def request_cancel(self, execution_id: str, requested_by: str) -> str:
+        """Cancel a pending job immediately, or flag a running job for its owner to stop.
+
+        Returns ``cancelled``, ``cancelling`` or ``terminal``.
+        """
+        iso = _now_iso()
+        cancelled = await self._patch(execution_id, [
+            {"op": "set", "path": "/status", "value": ExecutionStatus.CANCELLED.value},
+            {"op": "set", "path": "/cancel_requested", "value": True},
+            {"op": "set", "path": "/cancel_requested_by", "value": requested_by},
+            {"op": "set", "path": "/completed_at", "value": iso},
+            {"op": "set", "path": "/updated_at", "value": iso},
+        ], "FROM c WHERE c.status = 'pending'", no_response=True)
+        if cancelled is not None:
+            return "cancelled"
+        flagged = await self._patch(execution_id, [
+            {"op": "set", "path": "/cancel_requested", "value": True},
+            {"op": "set", "path": "/cancel_requested_by", "value": requested_by},
+            {"op": "set", "path": "/updated_at", "value": iso},
+        ], "FROM c WHERE c.status = 'running'", no_response=True)
+        return "cancelling" if flagged is not None else "terminal"
+
+    # endregion

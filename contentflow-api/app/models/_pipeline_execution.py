@@ -43,28 +43,78 @@ class PipelineExecutionEvent(BaseModel):
     additional_info: Optional[Any] = None
     status: Optional[str] = None
 
+TERMINAL_STATUSES = (ExecutionStatus.COMPLETED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED)
+
+
+class ResultArtifact(BaseModel):
+    """Immutable, execution-scoped result artifact written when an execution completes."""
+    url: str
+    container: str
+    blob_path: str
+    etag: Optional[str] = None
+    version_id: Optional[str] = None
+    size_bytes: int
+    sha256: str
+    content_type: str = "application/json"
+    created_at: str
+    reused: bool = False
+
+
 class PipelineExecution(CosmosBaseModel):
-    """Model for tracking pipeline execution state"""
+    """Model for tracking pipeline execution state.
+
+    The record is the durable job: it carries the immutable request (inputs and the pipeline
+    revision snapshot), the owning runner and its lease, attempts, cancellation requests and the
+    terminal result.
+    """
     pipeline_id: str
     pipeline_name: str
     status: ExecutionStatus = ExecutionStatus.PENDING
     inputs: Optional[Dict[str, Any]] = None
     configuration: Optional[Dict[str, Any]] = None
     outputs: Optional[Dict[str, Any]] = None
-    
+    result_artifact: Optional[ResultArtifact] = None
+
+    # Pipeline revision executed (immutable once accepted)
+    pipeline_revision: Optional[int] = None
+    pipeline_yaml_sha256: Optional[str] = None
+    pipeline_snapshot: Optional[str] = None
+
+    # Request identity and idempotency
+    idempotency_key: Optional[str] = None
+    request_sha256: Optional[str] = None
+    caller: Optional[Dict[str, Any]] = None
+
+    # Durable job state
+    attempts: int = 0
+    max_attempts: int = 3
+    lease_owner: Optional[str] = None
+    lease_expires_at: Optional[float] = None
+    heartbeat_at: Optional[str] = None
+    cancel_requested: bool = False
+    cancel_requested_by: Optional[str] = None
+    timeout_seconds: Optional[float] = None
+
     # Execution tracking
+    queued_at: Optional[str] = None
     started_at: Optional[str] = None
     completed_at: Optional[str] = None
     duration_seconds: Optional[float] = None
     error: Optional[str] = None
-    
+
     # Executor outputs and events
     executor_outputs: Dict[str, ExecutorOutput] = Field(default_factory=dict)
     events: List[PipelineExecutionEvent] = Field(default_factory=list)
-    
+    event_count: int = 0
+    events_truncated: bool = False
+
     # Metadata
     created_by: Optional[str] = None
-    
+
     class Config:
         populate_by_name = True
-        
+
+
+# Internal fields that are never returned to API callers
+EXECUTION_PRIVATE_FIELDS = {"pipeline_snapshot", "request_sha256"}
+

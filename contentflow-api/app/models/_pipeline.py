@@ -21,5 +21,16 @@ class Pipeline(CosmosBaseModel):
     retry_delay: Optional[int] = Field(default=5, description="Retry delay in seconds")
     timeout: Optional[int] = Field(default=600, description="Timeout in seconds")
     retries: Optional[int] = Field(default=3, description="Number of retries")
+    # Governance: every save creates a new revision; only an approved revision can be executed
+    revision: int = Field(default=1, description="Revision number, incremented on every definition change")
+    yaml_sha256: Optional[str] = Field(default=None, description="SHA-256 of the current YAML definition")
+    updated_by: Optional[str] = Field(default=None, description="Object id of the last author")
+    caller: Optional[Dict[str, Any]] = Field(default=None, description="Identity of the last author")
+    approval_status: str = Field(default="draft", description="draft | approved (current revision)")
+    approved_revision: Optional[int] = Field(default=None, description="Revision approved for execution")
+    approved_yaml: Optional[str] = Field(default=None, description="YAML of the approved revision")
+    approved_yaml_sha256: Optional[str] = Field(default=None, description="SHA-256 of the approved YAML")
+    approved_by: Optional[str] = Field(default=None, description="Object id of the approver")
+    approved_at: Optional[str] = Field(default=None, description="Approval timestamp")
     
     

@@ -38,5 +38,9 @@ ENV NUM_PROCESSING_WORKERS=4
 ENV NUM_SOURCE_WORKERS=2
 ENV LOG_LEVEL=INFO
 
+# Run as an unprivileged user
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin contentflow
+USER 10001
+
 # Run the worker
 CMD ["python", "main.py"]

@@ -6,10 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from typing import Dict, Any
 
+from app.core.auth import Role, require_roles
 from app.services.health_service import HealthService, SystemHealth, ServiceHealth
 from app.dependencies import get_health_service
 
-router = APIRouter(prefix="/health", tags=["health"])
+# Detailed dependency health reveals internal topology; anonymous probes use /healthz and /readyz.
+router = APIRouter(prefix="/health", tags=["health"], dependencies=[Depends(require_roles(Role.READER))])
 
 @router.get("/", response_model=SystemHealth)
 async def health(health_service: HealthService = Depends(get_health_service)):
@@ -26,7 +28,7 @@ async def health(health_service: HealthService = Depends(get_health_service)):
         )
         
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Health check failed: {str(e)}")
+        raise HTTPException(status_code=503, detail="Health check failed")
 
 @router.get("/{service_name}", response_model=ServiceHealth)
 async def service_health(service_name: str, health_service: HealthService = Depends(get_health_service)):
@@ -47,5 +49,5 @@ async def service_health(service_name: str, health_service: HealthService = Depe
         )
 
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Service health check failed: {str(e)}")
+        raise HTTPException(status_code=503, detail="Service health check failed")
 

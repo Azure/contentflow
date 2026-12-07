@@ -37,9 +37,13 @@ ENV API_SERVER_PORT=8090
 # Expose port
 EXPOSE 8090
 
-# Health check
+# Run as an unprivileged user
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin contentflow
+USER 10001
+
+# Health check (anonymous liveness endpoint)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD python -c "import requests; requests.get('http://localhost:8090/health')" || exit 1
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8090/healthz', timeout=5).status == 200 else 1)" || exit 1
 
 # Run the API server
 CMD ["python", "main.py"]

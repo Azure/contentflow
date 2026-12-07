@@ -4,10 +4,19 @@ import uuid
 import logging
 
 from .base_service import BaseService
+from .pipeline_definition import check_secret_policy, sha256_text
 from app.models import Pipeline
 from app.database.cosmos import CosmosDBClient
 
 logger = logging.getLogger("contentflow.api.services.pipeline_service")
+
+class ApprovalError(Exception):
+    """Approval was rejected (stale revision or separation-of-duties violation)."""
+
+    def __init__(self, message: str, status_code: int = 409):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 class PipelineService(BaseService):
     """Service for managing pipeline operations"""
@@ -41,8 +50,9 @@ class PipelineService(BaseService):
         
         return None
     
-    async def create_pipeline(self, pipeline_data: Dict[str, Any]) -> Pipeline:
+    async def create_pipeline(self, pipeline_data: Dict[str, Any], caller: Optional[Dict[str, Any]] = None) -> Pipeline:
         """Create a pipeline instance based on configuration"""
+        caller = caller or {}
         
         # check is a pipeline with the same name already exists
         existing = await self.get_pipeline_by_name(pipeline_data.get("name"))
@@ -60,22 +70,28 @@ class PipelineService(BaseService):
             yaml=pipeline_data.get("yaml"),
             nodes=pipeline_data.get("nodes", []),
             edges=pipeline_data.get("edges", []),
-            created_by=pipeline_data.get("created_by", ""),
+            created_by=caller.get("object_id"),
+            updated_by=caller.get("object_id"),
+            caller=caller or None,
             tags=pipeline_data.get("tags", []),
             enabled=pipeline_data.get("enabled", True),
             retry_delay=pipeline_data.get("retry_delay", 5),
             timeout=pipeline_data.get("timeout", 600),
             retries=pipeline_data.get("retries", 3),
             version=pipeline_data.get("version", "1.0"),
+            revision=1,
+            yaml_sha256=sha256_text(pipeline_data.get("yaml")),
+            approval_status="draft",
         )
         
         result = await self.create(pipeline.model_dump())
         return Pipeline(**result)
     
-    async def create_or_save_pipeline(self, pipeline_data: Dict[str, Any]) -> Pipeline:
-        """Create a pipeline instance based on configuration"""
+    async def create_or_save_pipeline(self, pipeline_data: Dict[str, Any], caller: Optional[Dict[str, Any]] = None) -> Pipeline:
+        """Create or update a pipeline after enforcing the definition and secret policy."""
         
         logger.debug(f"Creating or saving pipeline {pipeline_data.get('name', '')}...")
+        check_secret_policy(pipeline_data.get("yaml"), pipeline_data.get("nodes"))
         
         try:
             # check is a pipeline with the same name already exists
@@ -85,35 +101,70 @@ class PipelineService(BaseService):
                 logger.debug(f"Updating existing pipeline with ID: {pipeline_id}")
                 
                 # update existing
-                await self.update_by_id(pipeline_id=pipeline_id, 
-                                        update_data=pipeline_data)
-                existing = await self.get_by_id(pipeline_id)
-                return Pipeline(**existing)
+                return await self.update_by_id(pipeline_id=pipeline_id,
+                                               update_data=pipeline_data,
+                                               caller=caller)
             else:
                 logger.debug(f"Creating new pipeline with name: {pipeline_data.get('name', '')}")
-                return await self.create_pipeline(pipeline_data)
+                return await self.create_pipeline(pipeline_data, caller=caller)
         except Exception as e:
             logger.error(f"Error in create_or_save_pipeline: {str(e)}")
             logger.exception(e)
             raise e
     
-    async def update_by_id(self, pipeline_id: str, update_data: Dict[str, Any]) -> Pipeline:
-        """Update a pipeline instance by ID"""
+    async def update_by_id(self, pipeline_id: str, update_data: Dict[str, Any], caller: Optional[Dict[str, Any]] = None) -> Pipeline:
+        """Update a pipeline. A changed definition creates a new draft revision that must be re-approved."""
         existing = await self.get_by_id(pipeline_id)
         if not existing:
             raise ValueError("Pipeline not found")
+        caller = caller or {}
         
-        # Update allowed fields
+        # Identity, revision and approval fields cannot be set by callers
         allowed_updates = ["name", "description", "yaml", "nodes", "edges", 
-                           "created_by", "tags", "version", 
+                           "tags", "version", 
                            "enabled", "retry_delay", "timeout", "retries"]
     
         for key, value in update_data.items():
             if key in allowed_updates:
                 existing[key] = value
         
+        new_sha256 = sha256_text(existing.get("yaml"))
+        if new_sha256 != existing.get("yaml_sha256"):
+            existing["revision"] = int(existing.get("revision") or 1) + (1 if existing.get("yaml_sha256") else 0)
+            existing["yaml_sha256"] = new_sha256
+            existing["approval_status"] = "draft"
+        existing["updated_by"] = caller.get("object_id")
+        existing["caller"] = caller or None
         existing["updated_at"] = datetime.now(timezone.utc).isoformat()
                 
+        updated = await self.update(existing)
+        return Pipeline(**updated)
+
+    async def approve_pipeline(self, pipeline_id: str, revision: int, caller: Dict[str, Any],
+                               allow_self_approval: bool = False) -> Pipeline:
+        """Approve the current revision for execution (author and approver must differ)."""
+        existing = await self.get_by_id(pipeline_id)
+        if not existing:
+            raise ApprovalError("Pipeline not found", status_code=404)
+        current = Pipeline(**existing)
+        if revision != current.revision:
+            raise ApprovalError(f"Revision {revision} is not the current revision ({current.revision})")
+        if current.yaml_sha256 != sha256_text(current.yaml):
+            raise ApprovalError("Pipeline definition changed without a revision update; save it again")
+        author = current.updated_by or current.created_by
+        if not allow_self_approval and author and author == caller.get("object_id"):
+            raise ApprovalError("Separation of duties: the author of a revision cannot approve it", status_code=403)
+
+        now = datetime.now(timezone.utc).isoformat()
+        existing.update({
+            "approval_status": "approved",
+            "approved_revision": current.revision,
+            "approved_yaml": current.yaml,
+            "approved_yaml_sha256": current.yaml_sha256,
+            "approved_by": caller.get("object_id"),
+            "approved_at": now,
+            "updated_at": now,
+        })
         updated = await self.update(existing)
         return Pipeline(**updated)
 
