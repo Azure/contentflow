@@ -67,7 +67,7 @@ pipelines:
         settings:
           max_concurrent: 2
           endpoint: "${AZURE_OPENAI_ENDPOINT}"
-          deployment_name: "gpt-4.1-mini"
+          deployment_name: "${AZURE_OPENAI_DEPLOYMENT_NAME}"
           credential_type: "default_azure_credential"
           # Summarization-specific settings
           summary_length: "short"  # Options: brief, short, medium, detailed
@@ -88,7 +88,7 @@ pipelines:
         settings:
           max_concurrent: 2
           endpoint: "${AZURE_OPENAI_ENDPOINT}"
-          deployment_name: "gpt-4.1-mini"
+          deployment_name: "${AZURE_OPENAI_DEPLOYMENT_NAME}"
           credential_type: "default_azure_credential"
           # Entity extraction-specific settings
           entity_types: 
@@ -117,7 +117,7 @@ pipelines:
         settings:
           max_concurrent: 2
           endpoint: "${AZURE_OPENAI_ENDPOINT}"
-          deployment_name: "gpt-4.1-mini"
+          deployment_name: "${AZURE_OPENAI_DEPLOYMENT_NAME}"
           credential_type: "default_azure_credential"
           pii_types: ["name", "email", "phone", "ssn", "credit_card", "address"]
           action: "detect"  # Options: "detect", "redact", "mask", "label"

@@ -16,7 +16,7 @@ Pipeline steps:
 
 Requirements:
     - AZURE_OPENAI_ENDPOINT environment variable
-    - AZURE_OPENAI_DEPLOYMENT_NAME environment variable (e.g., "gpt-4.1")
+    - AZURE_OPENAI_DEPLOYMENT_NAME environment variable (optional, defaults to "gpt-6.1-sol")
     - Azure OpenAI access with DefaultAzureCredential
 
 Usage:
@@ -159,10 +159,9 @@ async def run_ai_comparison():
     print("Sample 21: Document Set - AI Comparison (Real Files)")
     print("=" * 70)
 
-    # Check required environment variables
+    # Check required environment variables (AZURE_OPENAI_DEPLOYMENT_NAME is optional; defaults to gpt-6.1-sol)
     required_vars = {
         "AZURE_OPENAI_ENDPOINT": os.getenv("AZURE_OPENAI_ENDPOINT"),
-        "AZURE_OPENAI_DEPLOYMENT_NAME": os.getenv("AZURE_OPENAI_DEPLOYMENT_NAME"),
     }
 
     missing = [k for k, v in required_vars.items() if not v]
@@ -170,7 +169,7 @@ async def run_ai_comparison():
         print(f"\n❌ Missing environment variables: {', '.join(missing)}")
         print("\nQuick setup:")
         print("  export AZURE_OPENAI_ENDPOINT=https://your-endpoint.openai.azure.com/")
-        print("  export AZURE_OPENAI_DEPLOYMENT_NAME=gpt-4.1")
+        print("  export AZURE_OPENAI_DEPLOYMENT_NAME=gpt-6.1-sol")
         return
 
     config_path = Path(__file__).parent / "pipeline_config.yaml"
