@@ -48,7 +48,7 @@ class PIIDetectorExecutor(AzureOpenAIAgentExecutor):
             id="pii_detector",
             settings={
                 "endpoint": "https://your-endpoint/",
-                "deployment_name": "gpt-4",
+                "deployment_name": "gpt-6.1-sol",
                 "pii_types": ["name", "email", "phone", "ssn"],
                 "action": "redact",
                 "include_positions": True,

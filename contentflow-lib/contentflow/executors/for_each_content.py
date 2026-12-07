@@ -69,7 +69,7 @@ class ForEachContentExecutor(BaseExecutor):
                 type: ai_analysis
                 settings:
                   endpoint: "${AZURE_OPENAI_ENDPOINT}"
-                  deployment_name: "gpt-4.1"
+                  deployment_name: "${AZURE_OPENAI_DEPLOYMENT_NAME}"
         ```
     
     Input:

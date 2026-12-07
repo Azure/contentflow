@@ -10,6 +10,15 @@ from .ttl_cache import ttl_cache
 from .make_safe_json import make_safe_json
 from .logging import setup_logging
 from .secure_condition_evaluator import SecureConditionEvaluator, evaluate_condition
+from .ai_model_config import (
+    DEFAULT_MODEL_DEPLOYMENT_NAME,
+    get_default_model_deployment,
+    resolve_model_deployment,
+    resolve_openai_endpoint,
+    get_default_content_understanding_model_deployments,
+    resolve_content_understanding_model_deployments,
+    resolve_content_understanding_endpoint,
+)
 
 __all__ = [
     "get_azure_credential",
@@ -21,4 +30,11 @@ __all__ = [
     "setup_logging",
     "SecureConditionEvaluator",
     "evaluate_condition",
+    "DEFAULT_MODEL_DEPLOYMENT_NAME",
+    "get_default_model_deployment",
+    "resolve_model_deployment",
+    "resolve_openai_endpoint",
+    "get_default_content_understanding_model_deployments",
+    "resolve_content_understanding_model_deployments",
+    "resolve_content_understanding_endpoint",
 ]

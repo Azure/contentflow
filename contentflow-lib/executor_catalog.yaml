@@ -695,7 +695,7 @@ executor_catalog:
     class_name: AzureContentUnderstandingExtractorExecutor
     tags: [extraction, ai, azure, content-understanding, rag, analysis, fields]
     category: "extract"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema
     settings_schema:
@@ -784,10 +784,10 @@ executor_catalog:
       content_understanding_endpoint:
         type: string
         title: "Azure Content Understanding Endpoint"
-        description: "Azure Content Understanding service endpoint"
-        placeholder: "https://<foundry-resource>.services.ai.azure.com/"
-        required: true
-        default: "https://<foundry-resource>.services.ai.azure.com/"
+        description: "Content Understanding (Foundry) endpoint, e.g. https://<foundry-resource>.services.ai.azure.com/. Leave empty to use the deployment's default endpoint (AZURE_CONTENT_UNDERSTANDING_ENDPOINT)."
+        placeholder: "${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
+        required: false
+        default: null
         ui_component: "input"
 
       content_understanding_credential_type:
@@ -850,10 +850,10 @@ executor_catalog:
       content_understanding_model_mappings:
         type: string
         title: "Default Model Deployments"
-        description: "Mapping of model names to deployment IDs in JSON format, example: '{\"gpt-4.1\":\"gpt_4.1_deployment_name\",\"gpt-4.1-mini\":\"gpt_4.1_mini_deployment_name\",\"text-embedding-3-large\":\"text_embedding_3_large_deployment_name\"}'"
-        placeholder: '{"model_name":"deployment_id"}'
-        required: true
-        default: "{\"gpt-4.1\":\"gpt-4.1\",\"gpt-4.1-mini\":\"gpt-4.1-mini\",\"text-embedding-3-large\":\"text-embedding-3-large\"}"
+        description: "Optional JSON object mapping model names or prebuilt analyzer aliases to deployment names, merged over the deployment defaults. Defaults map gpt-5.2 (completion) and text-embedding-3-large (embedding), and the prebuilt-analyzer-completion, prebuilt-analyzer-completion-mini and prebuilt-analyzer-embedding aliases (configurable per deployment via AZURE_CONTENT_UNDERSTANDING_* settings). Mappings to retired models are ignored."
+        placeholder: '{"gpt-5.2":"gpt-5.2","text-embedding-3-large":"text-embedding-3-large"}'
+        required: false
+        default: null
         ui_component: "input"
       
       max_concurrent:
@@ -1984,7 +1984,7 @@ executor_catalog:
     class_name: AzureOpenAIAgentExecutor
     tags: [ai, agent, llm, azure-openai, agent-framework]
     category: "analyse"
-    version: "1.0"
+    version: "1.2"
     
     # Settings schema
     settings_schema:
@@ -2033,16 +2033,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -2090,7 +2092,7 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
         default: null
         min: 0.0
@@ -2101,9 +2103,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 400
+        default: null
         min: 16
         ui_component: "number"
 
@@ -2336,7 +2338,7 @@ executor_catalog:
     class_name: SummarizationExecutor
     tags: [ai, summarization, nlp, azure-openai, agent-framework]
     category: "analyse"
-    version: "1.0"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -2410,16 +2412,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
-        default: https://<foundry-resource>.openai.azure.com/openai/v1/
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
+        default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -2467,9 +2471,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.3
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -2478,9 +2482,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 500
+        default: null
         min: 16
         ui_component: "number"
 
@@ -2547,7 +2551,7 @@ executor_catalog:
     class_name: EntityExtractionExecutor
     tags: [ai, ner, entity-extraction, nlp, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -2620,17 +2624,19 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
-        default: "https://<foundry-resource>.openai.azure.com/openai/v1/"
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
+        default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
-        default: "gpt-4.1-mini"
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
+        default: null
         ui_component: "input"
 
       credential_type:
@@ -2677,9 +2683,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.1
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -2688,9 +2694,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -2757,7 +2763,7 @@ executor_catalog:
     class_name: SentimentAnalysisExecutor
     tags: [ai, sentiment, nlp, azure-openai, emotion-detection]
     category: "analyse"
-    version: "1.0"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -2839,16 +2845,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -2896,9 +2904,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -2907,9 +2915,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -2976,7 +2984,7 @@ executor_catalog:
     class_name: ContentClassifierExecutor
     tags: [ai, classification, categorization, nlp, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -3066,16 +3074,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -3123,9 +3133,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -3134,9 +3144,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -3203,7 +3213,7 @@ executor_catalog:
     class_name: PIIDetectorExecutor
     tags: [ai, pii, privacy, security, nlp, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -3286,16 +3296,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -3351,9 +3363,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -3362,9 +3374,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 400
+        default: null
         min: 16
         ui_component: "number"
 
@@ -3431,7 +3443,7 @@ executor_catalog:
     class_name: KeywordExtractorExecutor
     tags: [ai, keywords, nlp, information-extraction, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -3525,16 +3537,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -3582,9 +3596,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -3593,9 +3607,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -3662,7 +3676,7 @@ executor_catalog:
     class_name: LanguageDetectorExecutor
     tags: [ai, language-detection, nlp, i18n, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -3753,16 +3767,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -3810,9 +3826,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.1
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -3821,9 +3837,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -3890,7 +3906,7 @@ executor_catalog:
     class_name: TranslationExecutor
     tags: [ai, translation, i18n, localization, azure-openai]
     category: "analyse"
-    version: "1.0"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -3987,16 +4003,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI service endpoint URL"
-        required: true
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
+        placeholder: "${AZURE_OPENAI_ENDPOINT}"
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Model Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -4044,9 +4062,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.3
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -4055,9 +4073,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -5551,7 +5569,7 @@ executor_catalog:
     class_name: CrossDocumentComparisonExecutor
     tags: [document_set, cross_document, comparison, ai, azure_openai, analysis]
     category: "document_set"
-    version: "1.0"
+    version: "1.2"
 
     settings_schema:
       enabled:
@@ -5605,18 +5623,18 @@ executor_catalog:
       endpoint:
         type: string
         title: "Azure OpenAI Endpoint"
-        description: "Azure OpenAI endpoint URL"
+        description: "Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT)."
         placeholder: "${AZURE_OPENAI_ENDPOINT}"
-        required: true
+        required: false
         default: null
         ui_component: "input"
 
       deployment_name:
         type: string
         title: "Deployment Name"
-        description: "Azure OpenAI model deployment name"
-        placeholder: "gpt-4.1"
-        required: true
+        description: "Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default."
+        placeholder: "gpt-6.1-sol"
+        required: false
         default: null
         ui_component: "input"
 
@@ -5690,17 +5708,17 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         ui_component: "number"
 
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in AI response"
+        description: "Maximum tokens in AI response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 2000
+        default: null
         ui_component: "number"
 
       max_retries:

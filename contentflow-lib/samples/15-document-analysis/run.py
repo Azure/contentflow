@@ -66,7 +66,7 @@ async def run_pipeline():
     ) as pipeline:
         
         print(f"\n✓ Initialized document analysis pipeline")
-        print(f"  - AI Model: {os.getenv('AZURE_OPENAI_DEPLOYMENT')}")
+        print(f"  - AI Model: {os.getenv('AZURE_OPENAI_DEPLOYMENT_NAME', 'gpt-6.1-sol (default)')}")
         print(f"  - Summary Style: Paragraph format (medium length)")
         print(f"  - Entity Types: Person, Organization, Location, Date, Product, Event")
         print(f"  - PII Detection: Enabled")

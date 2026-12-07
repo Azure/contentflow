@@ -15,6 +15,7 @@ except ImportError:
     )
     
 from ..utils.credential_provider import get_azure_credential
+from ..utils.ai_model_config import resolve_model_deployment, resolve_openai_endpoint, get_unsupported_option
 from . import ParallelExecutor
 from ..models import Content
 
@@ -32,9 +33,11 @@ class AzureOpenAIAgentExecutor(ParallelExecutor):
         - instructions (str): System instructions for the agent
           Default: "You are a helpful AI assistant."
         - endpoint (str): Azure OpenAI endpoint URL
-          Default: None (uses environment variable AZURE_OPENAI_ENDPOINT)
+          Default: None (uses the deployment's AZURE_OPENAI_ENDPOINT)
         - deployment_name (str): Azure OpenAI model deployment name
-          Default: None (uses agent-framework default)
+          Default: None (uses the deployment's AZURE_OPENAI_DEPLOYMENT_NAME,
+          falling back to "gpt-6.1-sol"). Invalid values and retired models
+          (see contentflow.utils.ai_model_config) fall back to that default.
         - credential_type (str): Azure credential type to use
           Default: "default_azure_credential"
           Options: "default_azure_credential", "azure_key_credential"
@@ -68,7 +71,7 @@ class AzureOpenAIAgentExecutor(ParallelExecutor):
             settings={
                 "instructions": "You are a document summarizer. Provide concise summaries.",
                 "endpoint": "https://your-azure-openai-endpoint/",
-                "deployment_name": "gpt-4.1-deployment",
+                "deployment_name": "gpt-6.1-sol",
                 "credential_type": "default_azure_credential",
                 "input_field": "text",
                 "output_field": "summary"
@@ -100,8 +103,10 @@ class AzureOpenAIAgentExecutor(ParallelExecutor):
         
         # Extract configuration
         self.instructions = self.get_setting("instructions", default="You are a helpful AI assistant.")
-        self.endpoint = self.get_setting("endpoint", default=None)
-        self.deployment_name = self.get_setting("deployment_name", default=None)
+        self.endpoint = resolve_openai_endpoint(self.get_setting("endpoint", default=None))
+        self.deployment_name = resolve_model_deployment(
+            self.get_setting("deployment_name", default=None), executor_id=self.id
+        )
         self.credential_type = self.get_setting("credential_type", default="default_azure_credential")
         self.api_key = self.get_setting("api_key", default=None)
         self.input_field = self.get_setting("input_field", default="text")
@@ -124,6 +129,8 @@ class AzureOpenAIAgentExecutor(ParallelExecutor):
                 raise ValueError(f"{self.id}: api_key must be provided for azure_key_credential")
         
         self.agent: Optional[Agent] = None
+        # Options the model rejected (e.g. 'temperature' on reasoning models); omitted from requests
+        self._unsupported_options: set[str] = set()
         
         if self.debug_mode:
             logger.debug(
@@ -144,14 +151,16 @@ class AzureOpenAIAgentExecutor(ParallelExecutor):
         client = OpenAIChatClient(**client_kwargs)
         
         # Create agent
+        default_options = {
+            key: value
+            for key, value in {'temperature': self.temperature, 'max_tokens': self.max_tokens}.items()
+            if value is not None and key not in self._unsupported_options
+        }
         agent_kwargs = {
             'id': f"{self.id}_agent",
             'name': f"{self.id}_agent",
             'instructions': self.instructions,
-            'default_options': {
-                'temperature': self.temperature,
-                'max_tokens': self.max_tokens
-            },
+            'default_options': default_options,
         }
         
         self.agent: Agent = client.as_agent(**agent_kwargs)
@@ -247,6 +256,16 @@ class AzureOpenAIAgentExecutor(ParallelExecutor):
                 result = await self.agent.run(messages=query, options={"store": False})
                 break
             except Exception as e:
+                unsupported = get_unsupported_option(e)
+                if unsupported and unsupported not in self._unsupported_options:
+                    logger.warning(
+                        f"{self.id} - model deployment '{self.deployment_name}' does not support "
+                        f"'{unsupported}'; retrying without it."
+                    )
+                    self._unsupported_options.add(unsupported)
+                    self.__init_agent()
+                    continue
+
                 if retries >= self.max_retries:
                     raise
                 else:

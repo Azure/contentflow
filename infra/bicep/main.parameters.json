@@ -55,6 +55,51 @@
     },
     "existingAppInsightsId": {
       "value": "${EXISTING_APP_INSIGHTS_ID=}"
+    },
+    "aiModelName": {
+      "value": "${AI_MODEL_NAME=gpt-6.1-sol}"
+    },
+    "aiModelVersion": {
+      "value": "${AI_MODEL_VERSION=2026-09-29}"
+    },
+    "aiModelDeploymentName": {
+      "value": "${AI_MODEL_DEPLOYMENT_NAME=}"
+    },
+    "aiModelSkuName": {
+      "value": "${AI_MODEL_SKU_NAME=GlobalStandard}"
+    },
+    "aiModelCapacity": {
+      "value": "${AI_MODEL_CAPACITY=100}"
+    },
+    "cuCompletionModelName": {
+      "value": "${AI_CU_COMPLETION_MODEL_NAME=gpt-5.2}"
+    },
+    "cuCompletionModelVersion": {
+      "value": "${AI_CU_COMPLETION_MODEL_VERSION=2025-12-11}"
+    },
+    "cuCompletionModelDeploymentName": {
+      "value": "${AI_CU_COMPLETION_MODEL_DEPLOYMENT_NAME=}"
+    },
+    "cuCompletionModelSkuName": {
+      "value": "${AI_CU_COMPLETION_MODEL_SKU_NAME=GlobalStandard}"
+    },
+    "cuCompletionModelCapacity": {
+      "value": "${AI_CU_COMPLETION_MODEL_CAPACITY=100}"
+    },
+    "cuEmbeddingModelName": {
+      "value": "${AI_CU_EMBEDDING_MODEL_NAME=text-embedding-3-large}"
+    },
+    "cuEmbeddingModelVersion": {
+      "value": "${AI_CU_EMBEDDING_MODEL_VERSION=1}"
+    },
+    "cuEmbeddingModelDeploymentName": {
+      "value": "${AI_CU_EMBEDDING_MODEL_DEPLOYMENT_NAME=}"
+    },
+    "cuEmbeddingModelSkuName": {
+      "value": "${AI_CU_EMBEDDING_MODEL_SKU_NAME=GlobalStandard}"
+    },
+    "cuEmbeddingModelCapacity": {
+      "value": "${AI_CU_EMBEDDING_MODEL_CAPACITY=100}"
     }
   }
 }

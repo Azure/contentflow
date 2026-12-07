@@ -45,9 +45,11 @@ class ContentUnderstandingConnector(ConnectorBase):
                 "api_version": "2025-11-01",
                 "timeout": 60,
                 "default_model_deployments": {
-                    "gpt-4.1": "myGpt41Deployment",
-                    "gpt-4o": "myGpt4oDeployment",
-                    "text-embedding-3-large": "myTextEmbedding3LargeDeployment"
+                    "gpt-5.2": "myGpt52Deployment",
+                    "text-embedding-3-large": "myTextEmbedding3LargeDeployment",
+                    "prebuilt-analyzer-completion": "myGpt52Deployment",
+                    "prebuilt-analyzer-completion-mini": "myGpt52Deployment",
+                    "prebuilt-analyzer-embedding": "myTextEmbedding3LargeDeployment"
                 }
             }
         )
@@ -235,7 +237,7 @@ class ContentUnderstandingConnector(ConnectorBase):
 
         Returns:
             dict: A dictionary containing the default settings, including modelDeployments.
-                  Example: {"modelDeployments": {"gpt-4.1": "myGpt41Deployment", ...}}
+                  Example: {"modelDeployments": {"gpt-5.2": "myGpt52Deployment", ...}}
 
         Raises:
             aiohttp.ClientError: If the HTTP request returned an unsuccessful status code.
@@ -265,7 +267,7 @@ class ContentUnderstandingConnector(ConnectorBase):
         Args:
             model_deployments (Dict[str, Optional[str]]): A dictionary mapping model names to
                 deployment names. Set a value to None to remove that mapping.
-                Example: {"gpt-4.1": "myGpt41Deployment", "gpt-4o": "myGpt4oDeployment", "text-embedding-3-large": "myTextEmbedding3LargeDeployment"}
+                Example: {"gpt-5.2": "myGpt52Deployment", "prebuilt-analyzer-completion": "myGpt52Deployment", "text-embedding-3-large": "myTextEmbedding3LargeDeployment"}
 
         Returns:
             dict: A dictionary containing the updated default settings.
@@ -276,12 +278,12 @@ class ContentUnderstandingConnector(ConnectorBase):
         Example:
             # Update specific deployments
             await client.update_defaults({
-                "gpt-4o": "new-deployment-name",
+                "gpt-5.2": "new-deployment-name",
                 "text-embedding-3-large": "myTextEmbedding3LargeDeployment"
             })
 
             # Remove a deployment mapping
-            await client.update_defaults({"gpt-4.1": None})
+            await client.update_defaults({"gpt-5.2": None})
         """
         if not self.session:
             raise RuntimeError("Connector not initialized. Call initialize() first.")

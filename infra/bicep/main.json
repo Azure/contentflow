@@ -5,8 +5,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.38.33.27573",
-      "templateHash": "5843273097420423186"
+      "version": "0.44.1.10279",
+      "templateHash": "2627563621588384117"
     }
   },
   "parameters": {
@@ -82,6 +82,13 @@
       "defaultValue": "",
       "metadata": {
         "description": "Resource ID of existing Blob Storage Private DNS Zone (required for ailz-integrated mode)"
+      }
+    },
+    "existingQueuePrivateDnsZoneId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Resource ID of existing Queue Storage Private DNS Zone (required for ailz-integrated mode)"
       }
     },
     "existingCosmosPrivateDnsZoneId": {
@@ -210,19 +217,124 @@
       "metadata": {
         "description": "Queue name for worker tasks"
       }
+    },
+    "aiModelName": {
+      "type": "string",
+      "defaultValue": "gpt-6.1-sol",
+      "metadata": {
+        "description": "Chat model deployed for ContentFlow AI executors"
+      }
+    },
+    "aiModelVersion": {
+      "type": "string",
+      "defaultValue": "2026-09-29",
+      "metadata": {
+        "description": "Version of the chat model"
+      }
+    },
+    "aiModelDeploymentName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Deployment name for the chat model. Defaults to the model name."
+      }
+    },
+    "aiModelSkuName": {
+      "type": "string",
+      "defaultValue": "GlobalStandard",
+      "metadata": {
+        "description": "Deployment SKU for the chat model"
+      }
+    },
+    "aiModelCapacity": {
+      "type": "int",
+      "defaultValue": 100,
+      "metadata": {
+        "description": "Chat model deployment capacity (thousands of tokens per minute)"
+      }
+    },
+    "cuCompletionModelName": {
+      "type": "string",
+      "defaultValue": "gpt-5.2",
+      "metadata": {
+        "description": "Completion model deployed for Content Understanding"
+      }
+    },
+    "cuCompletionModelVersion": {
+      "type": "string",
+      "defaultValue": "2025-12-11",
+      "metadata": {
+        "description": "Version of the Content Understanding completion model"
+      }
+    },
+    "cuCompletionModelDeploymentName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Deployment name for the Content Understanding completion model. Defaults to the model name."
+      }
+    },
+    "cuCompletionModelSkuName": {
+      "type": "string",
+      "defaultValue": "GlobalStandard",
+      "metadata": {
+        "description": "Deployment SKU for the Content Understanding completion model"
+      }
+    },
+    "cuCompletionModelCapacity": {
+      "type": "int",
+      "defaultValue": 100,
+      "metadata": {
+        "description": "Content Understanding completion model capacity (thousands of tokens per minute)"
+      }
+    },
+    "cuEmbeddingModelName": {
+      "type": "string",
+      "defaultValue": "text-embedding-3-large",
+      "metadata": {
+        "description": "Embedding model deployed for Content Understanding"
+      }
+    },
+    "cuEmbeddingModelVersion": {
+      "type": "string",
+      "defaultValue": "1",
+      "metadata": {
+        "description": "Version of the Content Understanding embedding model"
+      }
+    },
+    "cuEmbeddingModelDeploymentName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Deployment name for the Content Understanding embedding model. Defaults to the model name."
+      }
+    },
+    "cuEmbeddingModelSkuName": {
+      "type": "string",
+      "defaultValue": "GlobalStandard",
+      "metadata": {
+        "description": "Deployment SKU for the Content Understanding embedding model"
+      }
+    },
+    "cuEmbeddingModelCapacity": {
+      "type": "int",
+      "defaultValue": 100,
+      "metadata": {
+        "description": "Content Understanding embedding model capacity (thousands of tokens per minute)"
+      }
     }
   },
   "variables": {
     "isBasic": "[equals(parameters('deploymentMode'), 'basic')]",
     "isAILZIntegrated": "[equals(parameters('deploymentMode'), 'ailz-integrated')]",
-    "ailzValidation": "[if(variables('isAILZIntegrated'), createObject('vnetRequired', coalesce(not(empty(parameters('existingVnetResourceId'))), fail('existingVnetResourceId is required for ailz-integrated mode')), 'peSubnetRequired', coalesce(not(empty(parameters('privateEndpointSubnetName'))), fail('privateEndpointSubnetName is required for ailz-integrated mode')), 'caSubnetRequired', coalesce(not(empty(parameters('containerAppsSubnetName'))), fail('containerAppsSubnetName is required for ailz-integrated mode')), 'cognitiveServicesPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingCognitiveServicesPrivateDnsZoneId'))), fail('existingCognitiveServicesPrivateDnsZoneId is required for ailz-integrated mode')), 'blobPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingBlobPrivateDnsZoneId'))), fail('existingBlobPrivateDnsZoneId is required for ailz-integrated mode')), 'cosmosPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingCosmosPrivateDnsZoneId'))), fail('existingCosmosPrivateDnsZoneId is required for ailz-integrated mode')), 'appConfigPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingAppConfigPrivateDnsZoneId'))), fail('existingAppConfigPrivateDnsZoneId is required for ailz-integrated mode')), 'acrPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingAcrPrivateDnsZoneId'))), fail('existingAcrPrivateDnsZoneId is required for ailz-integrated mode')), 'containerAppsEnvPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingContainerAppsEnvPrivateDnsZoneId'))), fail('existingContainerAppsEnvPrivateDnsZoneId is required for ailz-integrated mode'))), createObject())]",
+    "ailzValidation": "[if(variables('isAILZIntegrated'), createObject('vnetRequired', coalesce(not(empty(parameters('existingVnetResourceId'))), fail('existingVnetResourceId is required for ailz-integrated mode')), 'peSubnetRequired', coalesce(not(empty(parameters('privateEndpointSubnetName'))), fail('privateEndpointSubnetName is required for ailz-integrated mode')), 'caSubnetRequired', coalesce(not(empty(parameters('containerAppsSubnetName'))), fail('containerAppsSubnetName is required for ailz-integrated mode')), 'cognitiveServicesPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingCognitiveServicesPrivateDnsZoneId'))), fail('existingCognitiveServicesPrivateDnsZoneId is required for ailz-integrated mode')), 'blobPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingBlobPrivateDnsZoneId'))), fail('existingBlobPrivateDnsZoneId is required for ailz-integrated mode')), 'cosmosPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingCosmosPrivateDnsZoneId'))), fail('existingCosmosPrivateDnsZoneId is required for ailz-integrated mode')), 'appConfigPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingAppConfigPrivateDnsZoneId'))), fail('existingAppConfigPrivateDnsZoneId is required for ailz-integrated mode')), 'acrPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingAcrPrivateDnsZoneId'))), fail('existingAcrPrivateDnsZoneId is required for ailz-integrated mode')), 'containerAppsEnvPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingContainerAppsEnvPrivateDnsZoneId'))), fail('existingContainerAppsEnvPrivateDnsZoneId is required for ailz-integrated mode')), 'queuePrivateDnsZoneRequired', coalesce(not(empty(parameters('existingQueuePrivateDnsZoneId'))), fail('existingQueuePrivateDnsZoneId is required for ailz-integrated mode'))), createObject())]",
     "tags": {
       "azd-env-name": "[parameters('environmentName')]",
       "application": "contentflow",
       "deploymentMode": "[parameters('deploymentMode')]"
     },
     "resourceToken": "[uniqueString(resourceGroup().id, parameters('environmentName'), parameters('location'))]",
-    "networkConfig": "[if(variables('isAILZIntegrated'), createObject('enablePrivateEndpoints', true(), 'publicNetworkAccess', 'Disabled', 'vnetResourceId', parameters('existingVnetResourceId'), 'privateEndpointSubnetId', format('{0}/subnets/{1}', parameters('existingVnetResourceId'), parameters('privateEndpointSubnetName')), 'containerAppsSubnetId', format('{0}/subnets/{1}', parameters('existingVnetResourceId'), parameters('containerAppsSubnetName')), 'privateDnsZoneIds', createObject('cognitiveServices', parameters('existingCognitiveServicesPrivateDnsZoneId'), 'blob', parameters('existingBlobPrivateDnsZoneId'), 'cosmos', parameters('existingCosmosPrivateDnsZoneId'), 'appConfig', parameters('existingAppConfigPrivateDnsZoneId'), 'acr', parameters('existingAcrPrivateDnsZoneId'), 'keyVault', parameters('existingKeyVaultPrivateDnsZoneId'), 'containerAppsEnv', parameters('existingContainerAppsEnvPrivateDnsZoneId'))), createObject('enablePrivateEndpoints', false(), 'publicNetworkAccess', 'Enabled'))]",
+    "networkConfig": "[if(variables('isAILZIntegrated'), createObject('enablePrivateEndpoints', true(), 'publicNetworkAccess', 'Disabled', 'vnetResourceId', parameters('existingVnetResourceId'), 'privateEndpointSubnetId', format('{0}/subnets/{1}', parameters('existingVnetResourceId'), parameters('privateEndpointSubnetName')), 'containerAppsSubnetId', format('{0}/subnets/{1}', parameters('existingVnetResourceId'), parameters('containerAppsSubnetName')), 'privateDnsZoneIds', createObject('cognitiveServices', parameters('existingCognitiveServicesPrivateDnsZoneId'), 'blob', parameters('existingBlobPrivateDnsZoneId'), 'queue', parameters('existingQueuePrivateDnsZoneId'), 'cosmos', parameters('existingCosmosPrivateDnsZoneId'), 'appConfig', parameters('existingAppConfigPrivateDnsZoneId'), 'acr', parameters('existingAcrPrivateDnsZoneId'), 'keyVault', parameters('existingKeyVaultPrivateDnsZoneId'), 'containerAppsEnv', parameters('existingContainerAppsEnvPrivateDnsZoneId'))), createObject('enablePrivateEndpoints', false(), 'publicNetworkAccess', 'Enabled'))]",
     "userAssignedIdentityName": "[format('id-{0}', variables('resourceToken'))]",
     "logAnalyticsWorkspaceName": "[format('log-{0}', variables('resourceToken'))]",
     "appInsightsName": "[format('appi-{0}', variables('resourceToken'))]",
@@ -265,8 +377,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "1897219362538033607"
+              "version": "0.44.1.10279",
+              "templateHash": "16120951153030014588"
             }
           },
           "parameters": {
@@ -826,8 +938,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "1635074562357373664"
+              "version": "0.44.1.10279",
+              "templateHash": "10279504069550152842"
             }
           },
           "parameters": {
@@ -4019,8 +4131,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "7244230154190410370"
+              "version": "0.44.1.10279",
+              "templateHash": "13201826575752228692"
             }
           },
           "parameters": {
@@ -4833,6 +4945,7 @@
           },
           "privateEndpointSubnetId": "[if(variables('isAILZIntegrated'), createObject('value', variables('networkConfig').privateEndpointSubnetId), createObject('value', ''))]",
           "blobPrivateDnsZoneId": "[if(variables('isAILZIntegrated'), createObject('value', variables('networkConfig').privateDnsZoneIds.blob), createObject('value', ''))]",
+          "queuePrivateDnsZoneId": "[if(variables('isAILZIntegrated'), createObject('value', variables('networkConfig').privateDnsZoneIds.queue), createObject('value', ''))]",
           "publicNetworkAccess": "[if(variables('isAILZIntegrated'), createObject('value', 'Disabled'), createObject('value', 'Enabled'))]",
           "logAnalyticsWorkspaceId": "[if(not(empty(parameters('existingLogAnalyticsWorkspaceId'))), createObject('value', parameters('existingLogAnalyticsWorkspaceId')), if(variables('shouldCreateLogAnalytics'), createObject('value', reference('logAnalytics').outputs.resourceId.value), createObject('value', '')))]",
           "tags": {
@@ -4846,8 +4959,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "11526770419544635876"
+              "version": "0.44.1.10279",
+              "templateHash": "14817260536395683541"
             }
           },
           "parameters": {
@@ -11614,7 +11727,7 @@
             },
             "name": {
               "type": "string",
-              "value": "[format('{0}.storageAccount', deployment().name)]"
+              "value": "[reference('storageAccount').outputs.name.value]"
             },
             "primaryBlobEndpoint": {
               "type": "string",
@@ -11634,6 +11747,176 @@
       "dependsOn": [
         "logAnalytics",
         "userAssignedIdentity"
+      ]
+    },
+    "storageBlobDnsZoneGroup": {
+      "condition": "[variables('isAILZIntegrated')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('storage-blob-dns-zone-group-{0}', variables('resourceToken'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "privateEndpointName": {
+            "value": "[format('{0}-blob-pe', variables('storageAccountName'))]"
+          },
+          "privateDnsZoneId": {
+            "value": "[variables('networkConfig').privateDnsZoneIds.blob]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "10727268695130688990"
+            }
+          },
+          "parameters": {
+            "privateEndpointName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the private endpoint"
+              }
+            },
+            "privateDnsZoneId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the private DNS zone"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the deployment metadata"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+              "apiVersion": "2023-11-01",
+              "name": "[format('{0}/{1}', parameters('privateEndpointName'), 'default')]",
+              "properties": {
+                "privateDnsZoneConfigs": [
+                  {
+                    "name": "privatelink-azurecr-io",
+                    "properties": {
+                      "privateDnsZoneId": "[parameters('privateDnsZoneId')]"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "dnsZoneGroupName": {
+              "type": "string",
+              "value": "default"
+            },
+            "dnsZoneGroupId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', parameters('privateEndpointName'), 'default')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "storage"
+      ]
+    },
+    "storageQueueDnsZoneGroup": {
+      "condition": "[variables('isAILZIntegrated')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('storage-queue-dns-zone-group-{0}', variables('resourceToken'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "privateEndpointName": {
+            "value": "[format('{0}-queue-pe', variables('storageAccountName'))]"
+          },
+          "privateDnsZoneId": {
+            "value": "[variables('networkConfig').privateDnsZoneIds.queue]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "10727268695130688990"
+            }
+          },
+          "parameters": {
+            "privateEndpointName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the private endpoint"
+              }
+            },
+            "privateDnsZoneId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the private DNS zone"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the deployment metadata"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+              "apiVersion": "2023-11-01",
+              "name": "[format('{0}/{1}', parameters('privateEndpointName'), 'default')]",
+              "properties": {
+                "privateDnsZoneConfigs": [
+                  {
+                    "name": "privatelink-azurecr-io",
+                    "properties": {
+                      "privateDnsZoneId": "[parameters('privateDnsZoneId')]"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "dnsZoneGroupName": {
+              "type": "string",
+              "value": "default"
+            },
+            "dnsZoneGroupId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', parameters('privateEndpointName'), 'default')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "storage"
       ]
     },
     "cosmos": {
@@ -11679,8 +11962,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "8132754725894220244"
+              "version": "0.44.1.10279",
+              "templateHash": "14754790171441951466"
             }
           },
           "parameters": {
@@ -15757,6 +16040,91 @@
         "userAssignedIdentity"
       ]
     },
+    "cosmosDnsZoneGroup": {
+      "condition": "[variables('isAILZIntegrated')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('cosmos-dns-zone-group-{0}', variables('resourceToken'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "privateEndpointName": {
+            "value": "[format('{0}-pe', variables('cosmosAccountName'))]"
+          },
+          "privateDnsZoneId": {
+            "value": "[variables('networkConfig').privateDnsZoneIds.cosmos]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "10727268695130688990"
+            }
+          },
+          "parameters": {
+            "privateEndpointName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the private endpoint"
+              }
+            },
+            "privateDnsZoneId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the private DNS zone"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the deployment metadata"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+              "apiVersion": "2023-11-01",
+              "name": "[format('{0}/{1}', parameters('privateEndpointName'), 'default')]",
+              "properties": {
+                "privateDnsZoneConfigs": [
+                  {
+                    "name": "privatelink-azurecr-io",
+                    "properties": {
+                      "privateDnsZoneId": "[parameters('privateDnsZoneId')]"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "dnsZoneGroupName": {
+              "type": "string",
+              "value": "default"
+            },
+            "dnsZoneGroupId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', parameters('privateEndpointName'), 'default')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "cosmos"
+      ]
+    },
     "appConfigStore": {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
@@ -15795,8 +16163,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "17272555307369828428"
+              "version": "0.44.1.10279",
+              "templateHash": "13900751268210241115"
             }
           },
           "parameters": {
@@ -15914,7 +16282,7 @@
                   "dataPlaneProxy": {
                     "value": {
                       "authenticationMode": "Pass-through",
-                      "privateLinkDelegation": "Disabled"
+                      "privateLinkDelegation": "[if(parameters('enablePrivateEndpoint'), 'Enabled', 'Disabled')]"
                     }
                   },
                   "enablePurgeProtection": {
@@ -18144,7 +18512,93 @@
         "userAssignedIdentity"
       ]
     },
+    "appConfigDnsZoneGroup": {
+      "condition": "[variables('isAILZIntegrated')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('appconfig-dns-zone-group-{0}', variables('resourceToken'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "privateEndpointName": {
+            "value": "[format('{0}-pe', variables('appConfigStoreName'))]"
+          },
+          "privateDnsZoneId": {
+            "value": "[variables('networkConfig').privateDnsZoneIds.appConfig]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "10727268695130688990"
+            }
+          },
+          "parameters": {
+            "privateEndpointName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the private endpoint"
+              }
+            },
+            "privateDnsZoneId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the private DNS zone"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the deployment metadata"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+              "apiVersion": "2023-11-01",
+              "name": "[format('{0}/{1}', parameters('privateEndpointName'), 'default')]",
+              "properties": {
+                "privateDnsZoneConfigs": [
+                  {
+                    "name": "privatelink-azurecr-io",
+                    "properties": {
+                      "privateDnsZoneId": "[parameters('privateDnsZoneId')]"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "dnsZoneGroupName": {
+              "type": "string",
+              "value": "default"
+            },
+            "dnsZoneGroupId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', parameters('privateEndpointName'), 'default')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "appConfigStore"
+      ]
+    },
     "appConfigStoreKeys": {
+      "condition": "[not(variables('isAILZIntegrated'))]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[format('appConfigKeys-{0}', variables('resourceToken'))]",
@@ -18323,8 +18777,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "8518542793451662129"
+              "version": "0.44.1.10279",
+              "templateHash": "9743098084046819417"
             }
           },
           "parameters": {
@@ -18399,8 +18853,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "5338415910451274620"
+              "version": "0.44.1.10279",
+              "templateHash": "542890639493170211"
             }
           },
           "parameters": {
@@ -18574,7 +19028,7 @@
                   "roleAssignments": {
                     "value": "[concat(variables('roleAssignmentsAcrPull'), variables('roleAssignmentsAcrPush'), variables('roleAssignmentsAcrDelete'))]"
                   },
-                  "privateEndpoints": "[if(parameters('enablePrivateEndpoint'), createObject('value', createArray(createObject('name', format('{0}-pe', parameters('containerRegistryName')), 'resourceGroupResourceId', resourceGroup().id, 'subnetResourceId', parameters('privateEndpointSubnetId'), 'service', 'registry', 'privateLinkServiceConnectionName', format('{0}-acr-plsc', parameters('containerRegistryName')), 'privateDnsZoneGroups', createArray(createObject('name', 'acr-dns-zone-group', 'privateDnsZoneGroupConfigs', if(not(empty(parameters('acrPrivateDnsZoneId'))), createArray(createObject('name', 'acr-config', 'privateDnsZoneResourceId', parameters('acrPrivateDnsZoneId'))), createArray())))))), createObject('value', createArray()))]"
+                  "privateEndpoints": "[if(parameters('enablePrivateEndpoint'), createObject('value', createArray(createObject('name', format('{0}-pe', parameters('containerRegistryName')), 'resourceGroupResourceId', resourceGroup().id, 'subnetResourceId', parameters('privateEndpointSubnetId'), 'service', 'registry', 'privateLinkServiceConnectionName', format('{0}-acr-plsc', parameters('containerRegistryName'))))), createObject('value', createArray()))]"
                 },
                 "template": {
                   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -21759,6 +22213,91 @@
         "userAssignedIdentity"
       ]
     },
+    "acrDnsZoneGroup": {
+      "condition": "[variables('isAILZIntegrated')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('acr-dns-zone-group-{0}', variables('resourceToken'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "privateEndpointName": {
+            "value": "[format('{0}-pe', variables('containerRegistryName'))]"
+          },
+          "privateDnsZoneId": {
+            "value": "[variables('networkConfig').privateDnsZoneIds.acr]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "10727268695130688990"
+            }
+          },
+          "parameters": {
+            "privateEndpointName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the private endpoint"
+              }
+            },
+            "privateDnsZoneId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the private DNS zone"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the deployment metadata"
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+              "apiVersion": "2023-11-01",
+              "name": "[format('{0}/{1}', parameters('privateEndpointName'), 'default')]",
+              "properties": {
+                "privateDnsZoneConfigs": [
+                  {
+                    "name": "privatelink-azurecr-io",
+                    "properties": {
+                      "privateDnsZoneId": "[parameters('privateDnsZoneId')]"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "outputs": {
+            "dnsZoneGroupName": {
+              "type": "string",
+              "value": "default"
+            },
+            "dnsZoneGroupId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.Network/privateEndpoints/privateDnsZoneGroups', parameters('privateEndpointName'), 'default')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "containerRegistry"
+      ]
+    },
     "containerAppsEnvironment": {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
@@ -21798,8 +22337,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "12424513027333998147"
+              "version": "0.44.1.10279",
+              "templateHash": "11758636958868791273"
             }
           },
           "parameters": {
@@ -22871,6 +23410,51 @@
           "location": {
             "value": "[parameters('foundryLocation')]"
           },
+          "chatModelName": {
+            "value": "[parameters('aiModelName')]"
+          },
+          "chatModelVersion": {
+            "value": "[parameters('aiModelVersion')]"
+          },
+          "chatModelDeploymentName": {
+            "value": "[parameters('aiModelDeploymentName')]"
+          },
+          "chatModelSkuName": {
+            "value": "[parameters('aiModelSkuName')]"
+          },
+          "chatModelCapacity": {
+            "value": "[parameters('aiModelCapacity')]"
+          },
+          "cuCompletionModelName": {
+            "value": "[parameters('cuCompletionModelName')]"
+          },
+          "cuCompletionModelVersion": {
+            "value": "[parameters('cuCompletionModelVersion')]"
+          },
+          "cuCompletionModelDeploymentName": {
+            "value": "[parameters('cuCompletionModelDeploymentName')]"
+          },
+          "cuCompletionModelSkuName": {
+            "value": "[parameters('cuCompletionModelSkuName')]"
+          },
+          "cuCompletionModelCapacity": {
+            "value": "[parameters('cuCompletionModelCapacity')]"
+          },
+          "cuEmbeddingModelName": {
+            "value": "[parameters('cuEmbeddingModelName')]"
+          },
+          "cuEmbeddingModelVersion": {
+            "value": "[parameters('cuEmbeddingModelVersion')]"
+          },
+          "cuEmbeddingModelDeploymentName": {
+            "value": "[parameters('cuEmbeddingModelDeploymentName')]"
+          },
+          "cuEmbeddingModelSkuName": {
+            "value": "[parameters('cuEmbeddingModelSkuName')]"
+          },
+          "cuEmbeddingModelCapacity": {
+            "value": "[parameters('cuEmbeddingModelCapacity')]"
+          },
           "tags": {
             "value": "[variables('tags')]"
           }
@@ -22882,8 +23466,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "9713004289481792639"
+              "version": "0.44.1.10279",
+              "templateHash": "15444790026066002204"
             }
           },
           "parameters": {
@@ -22916,9 +23500,163 @@
               "metadata": {
                 "description": "Tags for resources"
               }
+            },
+            "chatModelName": {
+              "type": "string",
+              "defaultValue": "gpt-6.1-sol",
+              "minLength": 1,
+              "metadata": {
+                "description": "Chat model used by ContentFlow AI executors"
+              }
+            },
+            "chatModelVersion": {
+              "type": "string",
+              "defaultValue": "2026-09-29",
+              "minLength": 1,
+              "metadata": {
+                "description": "Version of the chat model"
+              }
+            },
+            "chatModelDeploymentName": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Deployment name for the chat model. Defaults to the model name."
+              }
+            },
+            "chatModelSkuName": {
+              "type": "string",
+              "defaultValue": "GlobalStandard",
+              "metadata": {
+                "description": "Deployment SKU for the chat model"
+              }
+            },
+            "chatModelCapacity": {
+              "type": "int",
+              "defaultValue": 100,
+              "minValue": 1,
+              "metadata": {
+                "description": "Chat model deployment capacity (thousands of tokens per minute)"
+              }
+            },
+            "cuCompletionModelName": {
+              "type": "string",
+              "defaultValue": "gpt-5.2",
+              "minLength": 1,
+              "metadata": {
+                "description": "Completion model used by Content Understanding analyzers"
+              }
+            },
+            "cuCompletionModelVersion": {
+              "type": "string",
+              "defaultValue": "2025-12-11",
+              "minLength": 1,
+              "metadata": {
+                "description": "Version of the Content Understanding completion model"
+              }
+            },
+            "cuCompletionModelDeploymentName": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Deployment name for the Content Understanding completion model. Defaults to the model name."
+              }
+            },
+            "cuCompletionModelSkuName": {
+              "type": "string",
+              "defaultValue": "GlobalStandard",
+              "metadata": {
+                "description": "Deployment SKU for the Content Understanding completion model"
+              }
+            },
+            "cuCompletionModelCapacity": {
+              "type": "int",
+              "defaultValue": 100,
+              "minValue": 1,
+              "metadata": {
+                "description": "Content Understanding completion model capacity (thousands of tokens per minute)"
+              }
+            },
+            "cuEmbeddingModelName": {
+              "type": "string",
+              "defaultValue": "text-embedding-3-large",
+              "minLength": 1,
+              "metadata": {
+                "description": "Embedding model used by Content Understanding analyzers"
+              }
+            },
+            "cuEmbeddingModelVersion": {
+              "type": "string",
+              "defaultValue": "1",
+              "minLength": 1,
+              "metadata": {
+                "description": "Version of the Content Understanding embedding model"
+              }
+            },
+            "cuEmbeddingModelDeploymentName": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Deployment name for the Content Understanding embedding model. Defaults to the model name."
+              }
+            },
+            "cuEmbeddingModelSkuName": {
+              "type": "string",
+              "defaultValue": "GlobalStandard",
+              "metadata": {
+                "description": "Deployment SKU for the Content Understanding embedding model"
+              }
+            },
+            "cuEmbeddingModelCapacity": {
+              "type": "int",
+              "defaultValue": 100,
+              "minValue": 1,
+              "metadata": {
+                "description": "Content Understanding embedding model capacity (thousands of tokens per minute)"
+              }
             }
           },
           "variables": {
+            "effectiveChatModelDeploymentName": "[if(empty(parameters('chatModelDeploymentName')), parameters('chatModelName'), parameters('chatModelDeploymentName'))]",
+            "effectiveCuCompletionDeploymentName": "[if(empty(parameters('cuCompletionModelDeploymentName')), parameters('cuCompletionModelName'), parameters('cuCompletionModelDeploymentName'))]",
+            "effectiveCuEmbeddingDeploymentName": "[if(empty(parameters('cuEmbeddingModelDeploymentName')), parameters('cuEmbeddingModelName'), parameters('cuEmbeddingModelDeploymentName'))]",
+            "chatModelDeployment": {
+              "model": {
+                "format": "OpenAI",
+                "name": "[parameters('chatModelName')]",
+                "version": "[parameters('chatModelVersion')]"
+              },
+              "name": "[variables('effectiveChatModelDeploymentName')]",
+              "sku": {
+                "capacity": "[parameters('chatModelCapacity')]",
+                "name": "[parameters('chatModelSkuName')]"
+              }
+            },
+            "cuCompletionModelDeployment": {
+              "model": {
+                "format": "OpenAI",
+                "name": "[parameters('cuCompletionModelName')]",
+                "version": "[parameters('cuCompletionModelVersion')]"
+              },
+              "name": "[variables('effectiveCuCompletionDeploymentName')]",
+              "sku": {
+                "capacity": "[parameters('cuCompletionModelCapacity')]",
+                "name": "[parameters('cuCompletionModelSkuName')]"
+              }
+            },
+            "cuEmbeddingModelDeployment": {
+              "model": {
+                "format": "OpenAI",
+                "name": "[parameters('cuEmbeddingModelName')]",
+                "version": "[parameters('cuEmbeddingModelVersion')]"
+              },
+              "name": "[variables('effectiveCuEmbeddingDeploymentName')]",
+              "sku": {
+                "capacity": "[parameters('cuEmbeddingModelCapacity')]",
+                "name": "[parameters('cuEmbeddingModelSkuName')]"
+              }
+            },
+            "modelDeployments": "[concat(createArray(variables('chatModelDeployment')), if(equals(variables('effectiveCuCompletionDeploymentName'), variables('effectiveChatModelDeploymentName')), createArray(), createArray(variables('cuCompletionModelDeployment'))), createArray(variables('cuEmbeddingModelDeployment')))]",
             "uniqueRoleAssignmentManagedIdentities": "[union(parameters('roleAssignedManagedIdentityPrincipalIds'), parameters('roleAssignedManagedIdentityPrincipalIds'))]"
           },
           "resources": {
@@ -22967,32 +23705,7 @@
                     }
                   },
                   "aiModelDeployments": {
-                    "value": [
-                      {
-                        "model": {
-                          "format": "OpenAI",
-                          "name": "gpt-4.1-mini",
-                          "version": "2025-04-14"
-                        },
-                        "name": "gpt-4.1-mini",
-                        "sku": {
-                          "capacity": 100,
-                          "name": "GlobalStandard"
-                        }
-                      },
-                      {
-                        "model": {
-                          "format": "OpenAI",
-                          "name": "gpt-4.1",
-                          "version": "2025-04-14"
-                        },
-                        "name": "gpt-4.1",
-                        "sku": {
-                          "capacity": 100,
-                          "name": "GlobalStandard"
-                        }
-                      }
-                    ]
+                    "value": "[variables('modelDeployments')]"
                   },
                   "includeAssociatedResources": {
                     "value": false
@@ -45325,6 +46038,34 @@
             "location": {
               "type": "string",
               "value": "[parameters('location')]"
+            },
+            "chatModelDeploymentName": {
+              "type": "string",
+              "value": "[variables('effectiveChatModelDeploymentName')]"
+            },
+            "openAIEndpoint": {
+              "type": "string",
+              "value": "[format('https://{0}.openai.azure.com/', reference('aiFoundry').outputs.aiServicesName.value)]"
+            },
+            "contentUnderstandingEndpoint": {
+              "type": "string",
+              "value": "[format('https://{0}.services.ai.azure.com/', reference('aiFoundry').outputs.aiServicesName.value)]"
+            },
+            "cuCompletionModelName": {
+              "type": "string",
+              "value": "[parameters('cuCompletionModelName')]"
+            },
+            "cuCompletionDeploymentName": {
+              "type": "string",
+              "value": "[variables('effectiveCuCompletionDeploymentName')]"
+            },
+            "cuEmbeddingModelName": {
+              "type": "string",
+              "value": "[parameters('cuEmbeddingModelName')]"
+            },
+            "cuEmbeddingDeploymentName": {
+              "type": "string",
+              "value": "[variables('effectiveCuEmbeddingDeploymentName')]"
             }
           }
         }
@@ -45362,7 +46103,7 @@
             "value": 8090
           },
           "externalIngress": {
-            "value": "[not(variables('isAILZIntegrated'))]"
+            "value": true
           },
           "corsEnabled": {
             "value": true
@@ -45383,20 +46124,7 @@
             "value": 2
           },
           "environmentVariables": {
-            "value": [
-              {
-                "name": "AZURE_APP_CONFIG_ENDPOINT",
-                "value": "[reference('appConfigStore').outputs.endpoint.value]"
-              },
-              {
-                "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
-                "value": "[if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))]"
-              },
-              {
-                "name": "AZURE_CLIENT_ID",
-                "value": "[reference('userAssignedIdentity').outputs.clientId.value]"
-              }
-            ]
+            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)))]"
           },
           "tags": {
             "value": "[union(variables('tags'), createObject('azd-service-name', 'api'))]"
@@ -45408,8 +46136,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "15394956397498485985"
+              "version": "0.44.1.10279",
+              "templateHash": "3238323448315768566"
             }
           },
           "parameters": {
@@ -47124,6 +47852,7 @@
         }
       },
       "dependsOn": [
+        "aiFoundry",
         "appConfigStore",
         "appInsights",
         "containerAppsEnvironment",
@@ -47160,7 +47889,7 @@
             "value": "[parameters('workerContainerAppTargetPort')]"
           },
           "externalIngress": {
-            "value": "[not(variables('isAILZIntegrated'))]"
+            "value": true
           },
           "corsEnabled": {
             "value": true
@@ -47181,20 +47910,7 @@
             "value": 3
           },
           "environmentVariables": {
-            "value": [
-              {
-                "name": "AZURE_APP_CONFIG_ENDPOINT",
-                "value": "[reference('appConfigStore').outputs.endpoint.value]"
-              },
-              {
-                "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
-                "value": "[if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))]"
-              },
-              {
-                "name": "AZURE_CLIENT_ID",
-                "value": "[reference('userAssignedIdentity').outputs.clientId.value]"
-              }
-            ]
+            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)))]"
           },
           "tags": {
             "value": "[union(variables('tags'), createObject('azd-service-name', 'worker'))]"
@@ -47206,8 +47922,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "15394956397498485985"
+              "version": "0.44.1.10279",
+              "templateHash": "3238323448315768566"
             }
           },
           "parameters": {
@@ -48922,6 +49638,7 @@
         }
       },
       "dependsOn": [
+        "aiFoundry",
         "appConfigStore",
         "appInsights",
         "containerAppsEnvironment",
@@ -48958,7 +49675,7 @@
             "value": 8080
           },
           "externalIngress": {
-            "value": "[not(variables('isAILZIntegrated'))]"
+            "value": true
           },
           "corsEnabled": {
             "value": true
@@ -48996,8 +49713,8 @@
           "metadata": {
             "_generator": {
               "name": "bicep",
-              "version": "0.38.33.27573",
-              "templateHash": "15394956397498485985"
+              "version": "0.44.1.10279",
+              "templateHash": "3238323448315768566"
             }
           },
           "parameters": {
@@ -50780,6 +51497,10 @@
       "type": "string",
       "value": "[reference('appConfigStore').outputs.endpoint.value]"
     },
+    "APP_CONFIG_NAME": {
+      "type": "string",
+      "value": "[variables('appConfigStoreName')]"
+    },
     "APPLICATIONINSIGHTS_CONNECTION_STRING": {
       "type": "string",
       "value": "[if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))]"
@@ -50804,6 +51525,26 @@
       "type": "string",
       "value": "[reference('aiFoundry').outputs.aiServicesName.value]"
     },
+    "AZURE_OPENAI_ENDPOINT": {
+      "type": "string",
+      "value": "[reference('aiFoundry').outputs.openAIEndpoint.value]"
+    },
+    "AZURE_OPENAI_DEPLOYMENT_NAME": {
+      "type": "string",
+      "value": "[reference('aiFoundry').outputs.chatModelDeploymentName.value]"
+    },
+    "AZURE_CONTENT_UNDERSTANDING_ENDPOINT": {
+      "type": "string",
+      "value": "[reference('aiFoundry').outputs.contentUnderstandingEndpoint.value]"
+    },
+    "AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT": {
+      "type": "string",
+      "value": "[reference('aiFoundry').outputs.cuCompletionDeploymentName.value]"
+    },
+    "AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT": {
+      "type": "string",
+      "value": "[reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value]"
+    },
     "VNET_RESOURCE_ID": {
       "type": "string",
       "value": "[if(variables('isAILZIntegrated'), parameters('existingVnetResourceId'), '')]"
@@ -50815,6 +51556,18 @@
     "CONTAINER_APPS_SUBNET_ID": {
       "type": "string",
       "value": "[if(variables('isAILZIntegrated'), variables('networkConfig').containerAppsSubnetId, '')]"
+    },
+    "CAE_STATIC_IP": {
+      "type": "string",
+      "value": "[reference('containerAppsEnvironment').outputs.staticIp.value]"
+    },
+    "CAE_DEFAULT_DOMAIN": {
+      "type": "string",
+      "value": "[reference('containerAppsEnvironment').outputs.defaultDomain.value]"
+    },
+    "RESOURCE_TOKEN": {
+      "type": "string",
+      "value": "[variables('resourceToken')]"
     }
   }
 }

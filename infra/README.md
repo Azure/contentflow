@@ -551,7 +551,7 @@ Each module is a reusable component:
 - **log-analytics-ws.bicep**: Log Analytics Workspace
 - **storage.bicep**: Storage Account with blob container and queue
 - **user-assigned-identity.bicep**: Managed Identity
-- **ai-foundry.bicep**: AI Foundry Hub and Project
+- **ai-foundry.bicep**: AI Foundry Hub and Project, plus the configurable chat and Content Understanding model deployments (see [AI Model Configuration](#ai-model-configuration))
 
 ## Scripts
 
@@ -709,6 +709,69 @@ The infrastructure sets these key outputs:
 - `API_ENDPOINT` - API service URL
 - `WORKER_ENDPOINT` - Worker service URL
 - `WEB_ENDPOINT` - Web application URL
+- `AZURE_OPENAI_ENDPOINT` - Azure OpenAI endpoint of the AI Foundry account
+- `AZURE_OPENAI_DEPLOYMENT_NAME` - Default chat model deployment used by AI executors
+- `AZURE_CONTENT_UNDERSTANDING_ENDPOINT` - Content Understanding endpoint of the AI Foundry account
+- `AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT` - Completion model deployment used by Content Understanding
+- `AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT` - Embedding model deployment used by Content Understanding
+
+## AI Model Configuration
+
+ContentFlow's AI executors (summarization, entity extraction, classification, PII detection, translation, cross-document comparison, etc.) use one chat model per deployment. It defaults to **`gpt-6.1-sol`** and can be changed per azd environment without code changes:
+
+| azd environment variable | Default | Description |
+|---|---|---|
+| `AI_MODEL_NAME` | `gpt-6.1-sol` | Model deployed to the AI Foundry account |
+| `AI_MODEL_VERSION` | `2026-09-29` | Model version (must match `AI_MODEL_NAME`) |
+| `AI_MODEL_DEPLOYMENT_NAME` | model name | Deployment name for the model |
+| `AI_MODEL_SKU_NAME` | `GlobalStandard` | Deployment SKU |
+| `AI_MODEL_CAPACITY` | `100` | Capacity in thousands of tokens per minute |
+
+```bash
+# Example: switch this deployment to a different model
+azd env set AI_MODEL_NAME gpt-6.2-sol
+azd env set AI_MODEL_VERSION 2026-11-17
+azd provision
+```
+
+Provisioning deploys the model and passes `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_DEPLOYMENT_NAME` to the API and worker containers. At runtime each AI executor resolves its model as follows:
+
+1. `deployment_name` set on the executor in the pipeline (optional)
+2. `AZURE_OPENAI_DEPLOYMENT_NAME` (the deployment default)
+3. `gpt-6.1-sol`
+
+Invalid names, unresolved `${...}` placeholders and deployments of retired models (`gpt-4.1-mini`, `gpt-4.1`, `gpt-4.1-nano`) fall back to the deployment default with a warning. Override the retired list with a comma-separated `AZURE_OPENAI_RETIRED_DEPLOYMENTS` container environment variable (set it to an empty string to disable the fallback). Likewise, an empty executor `endpoint` uses `AZURE_OPENAI_ENDPOINT`.
+
+### Content Understanding models
+
+Azure Content Understanding only supports specific model families, so its models are configured separately from the chat model. They default to the **GPT-5.2** family: `gpt-5.2` for completion and `text-embedding-3-large` for embeddings.
+
+| azd environment variable | Default | Description |
+|---|---|---|
+| `AI_CU_COMPLETION_MODEL_NAME` | `gpt-5.2` | Completion model used by Content Understanding analyzers |
+| `AI_CU_COMPLETION_MODEL_VERSION` | `2025-12-11` | Completion model version |
+| `AI_CU_COMPLETION_MODEL_DEPLOYMENT_NAME` | model name | Deployment name for the completion model |
+| `AI_CU_COMPLETION_MODEL_SKU_NAME` | `GlobalStandard` | Completion deployment SKU |
+| `AI_CU_COMPLETION_MODEL_CAPACITY` | `100` | Completion capacity in thousands of tokens per minute |
+| `AI_CU_EMBEDDING_MODEL_NAME` | `text-embedding-3-large` | Embedding model used by Content Understanding analyzers |
+| `AI_CU_EMBEDDING_MODEL_VERSION` | `1` | Embedding model version |
+| `AI_CU_EMBEDDING_MODEL_DEPLOYMENT_NAME` | model name | Deployment name for the embedding model |
+| `AI_CU_EMBEDDING_MODEL_SKU_NAME` | `GlobalStandard` | Embedding deployment SKU |
+| `AI_CU_EMBEDDING_MODEL_CAPACITY` | `100` | Embedding capacity in thousands of tokens per minute |
+
+Provisioning deploys these models (the completion deployment is skipped if it has the same name as the chat deployment). It also passes the following variables to the API and worker containers:
+
+- `AZURE_CONTENT_UNDERSTANDING_ENDPOINT`
+- `AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL` / `AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT`
+- `AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL` / `AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT`
+
+When the `azure_content_understanding_extractor` starts, it sets the Content Understanding resource defaults. Both the `completion_model` and `prebuilt-analyzer-completion[-mini]` aliases map to the completion deployment, and `embedding_model` and `prebuilt-analyzer-embedding` map to the embedding deployment.
+
+Entries in an executor's `content_understanding_model_mappings` override these defaults. Mappings that point at retired deployments (e.g. `gpt-4.1`, `gpt-4.1-mini`) are ignored, and an empty `content_understanding_endpoint` uses `AZURE_CONTENT_UNDERSTANDING_ENDPOINT`.
+
+If a model deployment already exists with a different SKU or capacity, set the matching `AI_CU_*` variables to its current values before running `azd provision`. Otherwise the deployment is updated to the template values.
+
+> **Note:** Changing the model only adds a new model deployment. Previously deployed models (e.g. `gpt-4.1-mini`, `gpt-4.1`) are not removed from the AI Foundry account.
 
 ## Best Practices
 

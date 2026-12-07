@@ -16,7 +16,7 @@
 # 4. Deterministic field aggregation
 # 5. AI-powered cross-document comparison (Azure OpenAI)
 #
-# Requires: AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT_NAME
+# Requires: AZURE_OPENAI_ENDPOINT (optional: AZURE_OPENAI_DEPLOYMENT_NAME, defaults to gpt-6.1-sol)
 
 pipelines:
   # Sub-pipeline: per-document processing.
