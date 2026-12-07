@@ -215,8 +215,8 @@ pipeline:
       settings:
         summary_length: "medium"
         summary_style: "bullet_points"
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "markdown"
         output_field: "summary"
         
@@ -227,8 +227,8 @@ pipeline:
       description: "Extract main entities and concepts"
       settings:
         entity_types: "person, organization, location, concept, event"
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "markdown"
         output_field: "entities"
 
@@ -341,8 +341,8 @@ pipeline:
       settings:
         entity_types: "person, organization, location, concept, event"
         include_context: true
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "markdown"
         output_field: "entities"
         
@@ -1354,8 +1354,8 @@ pipeline:
       position: { x: -250, y: 320 }
       description: "Extract cash flow, liquidity, and debt maturity highlights"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "cash_flow_liquidity"
         temperature: 0.1
@@ -1435,8 +1435,8 @@ pipeline:
       position: { x: -250, y: 460 }
       description: "Extract KPIs and periods"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "kpis"
         temperature: 0.1
@@ -1518,8 +1518,8 @@ pipeline:
       position: { x: -250, y: 600 }
       description: "Extract and rank risk factors"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "risk_factors"
         temperature: 0.1
@@ -1581,8 +1581,8 @@ pipeline:
       position: { x: -250, y: 750 }
       description: "Extract non-GAAP metrics and key adjustments"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "non_gaap_adjustments"
         temperature: 0.1
@@ -1672,8 +1672,8 @@ pipeline:
       position: { x: -250, y: 900 }
       description: "Extract critical accounting estimates and policy changes"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "accounting_estimates_changes"
         temperature: 0.1
@@ -1775,8 +1775,8 @@ pipeline:
       position: { x: 720, y: 320 }
       description: "Extract ESG and sustainability disclosures when present"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "esg_disclosures"
         temperature: 0.1
@@ -1907,8 +1907,8 @@ pipeline:
       position: { x: 720, y: 460 }
       description: "Extract capital allocation actions and stated priorities"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "capital_allocation"
         temperature: 0.1
@@ -2027,8 +2027,8 @@ pipeline:
       position: { x: 720, y: 620 }
       description: "Extract segment reporting and geographic mix"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "segments_geography"
         temperature: 0.1
@@ -2154,8 +2154,8 @@ pipeline:
       position: { x: 720, y: 780 }
       description: "Summarize key footnotes and accounting policies"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "footnotes"
         temperature: 0.1
@@ -2308,8 +2308,8 @@ pipeline:
       position: { x: 720, y: 900 }
       description: "Extract litigation, regulatory matters, commitments, and contingencies"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "legal_commitments_contingencies"
         temperature: 0.1
@@ -2452,8 +2452,8 @@ pipeline:
       position: { x: 720, y: 1050 }
       description: "Extract guidance, outlook, and strategic initiatives"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1-mini"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "guidance_outlook"
         temperature: 0.1
@@ -2577,8 +2577,8 @@ pipeline:
       position: { x: 250, y: 1080 }
       description: "Synthesize into executive brief"
       settings:
-        endpoint: "https://<foundry-resource>.openai.azure.com/openai/v1/"
-        deployment_name: "gpt-4.1"
+        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
+        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
         input_field: "text"
         output_field: "executive_brief"
         temperature: 0.1
