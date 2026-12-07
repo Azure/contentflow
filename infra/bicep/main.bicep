@@ -96,6 +96,16 @@ param workerAPIEnabled bool = true
 @description('Queue name for worker tasks')
 param workerQueueName string = 'contentflow-execution-requests'
 
+// Images deployed by azd (SERVICE_<NAME>_IMAGE_NAME); empty before the first deployment
+@description('Deployed API image')
+param apiImageName string = ''
+
+@description('Deployed worker image')
+param workerImageName string = ''
+
+@description('Deployed web image')
+param webImageName string = ''
+
 // ========== AI MODEL PARAMETERS ==========
 // Chat model used by the AI executors. Override per deployment (e.g. `azd env set AI_MODEL_NAME ...`)
 // to swap models without code changes.
@@ -825,6 +835,7 @@ module apiContainerApp 'modules/container-app.bicep' = {
     location: containerAppsEnvironment!.outputs.location
     containerAppsEnvId: containerAppsEnvironment!.outputs.resourceId
     containerRegistryServer: containerRegistry.outputs.loginServer
+    image: apiImageName
     managedIdentityId: userAssignedIdentity.outputs.resourceId
     targetPort: 8090
     // Browser clients call the API directly; in AILZ mode the environment itself is internal
@@ -868,6 +879,7 @@ module workerContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
     location: containerAppsEnvironment!.outputs.location
     containerAppsEnvId: containerAppsEnvironment!.outputs.resourceId
     containerRegistryServer: containerRegistry.outputs.loginServer
+    image: workerImageName
     managedIdentityId: userAssignedIdentity.outputs.resourceId
     targetPort: workerContainerAppTargetPort
     // Health/status endpoints are only reachable inside the Container Apps environment
@@ -907,6 +919,7 @@ module webContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
     location: containerAppsEnvironment!.outputs.location
     containerAppsEnvId: containerAppsEnvironment!.outputs.resourceId
     containerRegistryServer: containerRegistry.outputs.loginServer
+    image: webImageName
     managedIdentityId: webIdentity!.outputs.resourceId
     targetPort: 8080
     externalIngress: true

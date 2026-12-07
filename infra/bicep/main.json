@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "10803208006585141107"
+      "templateHash": "9762478451356883291"
     }
   },
   "parameters": {
@@ -216,6 +216,27 @@
       "defaultValue": "contentflow-execution-requests",
       "metadata": {
         "description": "Queue name for worker tasks"
+      }
+    },
+    "apiImageName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Deployed API image"
+      }
+    },
+    "workerImageName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Deployed worker image"
+      }
+    },
+    "webImageName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Deployed web image"
       }
     },
     "aiModelName": {
@@ -47200,6 +47221,9 @@
           "containerRegistryServer": {
             "value": "[reference('containerRegistry').outputs.loginServer.value]"
           },
+          "image": {
+            "value": "[parameters('apiImageName')]"
+          },
           "managedIdentityId": {
             "value": "[reference('userAssignedIdentity').outputs.resourceId.value]"
           },
@@ -47251,7 +47275,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "6180149916813580725"
+              "templateHash": "8437972281995718142"
             }
           },
           "parameters": {
@@ -47395,6 +47419,13 @@
               "metadata": {
                 "description": "Placeholder image to use before azd deploy replaces it"
               }
+            },
+            "image": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Currently deployed image (azd SERVICE_<NAME>_IMAGE_NAME). Keeps re-provisioning from reverting to the placeholder."
+              }
             }
           },
           "variables": {
@@ -47466,7 +47497,7 @@
                     "value": [
                       {
                         "name": "[parameters('name')]",
-                        "image": "[parameters('placeholderImage')]",
+                        "image": "[if(not(empty(parameters('image'))), parameters('image'), parameters('placeholderImage'))]",
                         "resources": {
                           "cpu": "[parameters('cpuCores')]",
                           "memory": "[parameters('memoryInGB')]"
@@ -49084,6 +49115,9 @@
           "containerRegistryServer": {
             "value": "[reference('containerRegistry').outputs.loginServer.value]"
           },
+          "image": {
+            "value": "[parameters('workerImageName')]"
+          },
           "managedIdentityId": {
             "value": "[reference('userAssignedIdentity').outputs.resourceId.value]"
           },
@@ -49126,7 +49160,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "6180149916813580725"
+              "templateHash": "8437972281995718142"
             }
           },
           "parameters": {
@@ -49270,6 +49304,13 @@
               "metadata": {
                 "description": "Placeholder image to use before azd deploy replaces it"
               }
+            },
+            "image": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Currently deployed image (azd SERVICE_<NAME>_IMAGE_NAME). Keeps re-provisioning from reverting to the placeholder."
+              }
             }
           },
           "variables": {
@@ -49341,7 +49382,7 @@
                     "value": [
                       {
                         "name": "[parameters('name')]",
-                        "image": "[parameters('placeholderImage')]",
+                        "image": "[if(not(empty(parameters('image'))), parameters('image'), parameters('placeholderImage'))]",
                         "resources": {
                           "cpu": "[parameters('cpuCores')]",
                           "memory": "[parameters('memoryInGB')]"
@@ -50959,6 +51000,9 @@
           "containerRegistryServer": {
             "value": "[reference('containerRegistry').outputs.loginServer.value]"
           },
+          "image": {
+            "value": "[parameters('webImageName')]"
+          },
           "managedIdentityId": {
             "value": "[reference('webIdentity').outputs.resourceId.value]"
           },
@@ -51022,7 +51066,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "6180149916813580725"
+              "templateHash": "8437972281995718142"
             }
           },
           "parameters": {
@@ -51166,6 +51210,13 @@
               "metadata": {
                 "description": "Placeholder image to use before azd deploy replaces it"
               }
+            },
+            "image": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Currently deployed image (azd SERVICE_<NAME>_IMAGE_NAME). Keeps re-provisioning from reverting to the placeholder."
+              }
             }
           },
           "variables": {
@@ -51237,7 +51288,7 @@
                     "value": [
                       {
                         "name": "[parameters('name')]",
-                        "image": "[parameters('placeholderImage')]",
+                        "image": "[if(not(empty(parameters('image'))), parameters('image'), parameters('placeholderImage'))]",
                         "resources": {
                           "cpu": "[parameters('cpuCores')]",
                           "memory": "[parameters('memoryInGB')]"

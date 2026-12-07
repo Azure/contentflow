@@ -65,6 +65,9 @@ param tags object = {}
 @description('Placeholder image to use before azd deploy replaces it')
 param placeholderImage string = 'mcr.microsoft.com/k8se/quickstart:latest'
 
+@description('Currently deployed image (azd SERVICE_<NAME>_IMAGE_NAME). Keeps re-provisioning from reverting to the placeholder.')
+param image string = ''
+
 var probeDefinitions = [
   {
     type: 'Startup'
@@ -121,8 +124,8 @@ module containerApp 'br:mcr.microsoft.com/bicep/avm/res/app/container-app:0.19.0
     containers: [
       {
         name: name
-        // Use placeholder image as required by azd - will be replaced during deployment
-        image: placeholderImage
+        // Keep the deployed image on re-provision; the placeholder is only used before the first azd deploy
+        image: !empty(image) ? image : placeholderImage
         resources: {
           cpu: cpuCores
           memory: memoryInGB
