@@ -10,6 +10,9 @@ RUN apt-get update && apt-get install -y \
     g++ \
     && rm -rf /var/lib/apt/lists/*
 
+# Keep packaging tools current (security fixes)
+RUN pip install --no-cache-dir --upgrade pip setuptools
+
 # Copy contentflow-lib first (shared dependency)
 COPY contentflow-lib /app/contentflow-lib
 
