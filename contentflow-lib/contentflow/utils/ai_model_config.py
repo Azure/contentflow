@@ -1,8 +1,10 @@
 """
-Deployment-level configuration for the chat model used by ContentFlow's AI executors.
+Deployment-level configuration for the models used by ContentFlow's AI executors.
 
-The model is resolved at runtime so it can be changed per deployment (for example when
-a model is retired) without code or pipeline changes:
+The models are resolved at runtime so they can be changed per deployment (for example when
+a model is retired) without code or pipeline changes.
+
+Chat model (Azure OpenAI executors):
 
 1. ``deployment_name`` set explicitly on the executor (pipeline YAML).
 2. ``AZURE_OPENAI_DEPLOYMENT_NAME`` environment variable (set per deployment by the infra).
@@ -10,12 +12,17 @@ a model is retired) without code or pipeline changes:
 
 Invalid values, unresolved ``${VAR}`` placeholders and deployments of retired models fall
 back to the deployment default with a warning.
+
+Content Understanding models (completion + embedding, default gpt-5.2 and
+text-embedding-3-large) are configured with the ``AZURE_CONTENT_UNDERSTANDING_*``
+environment variables; see ``get_default_content_understanding_model_deployments``.
 """
 
+import json
 import logging
 import os
 import re
-from typing import Optional
+from typing import Any, Dict, Optional, Union
 
 logger = logging.getLogger("contentflow.utils.ai_model_config")
 
@@ -24,6 +31,21 @@ DEFAULT_MODEL_DEPLOYMENT_NAME = "gpt-6.1-sol"
 MODEL_DEPLOYMENT_ENV_VAR = "AZURE_OPENAI_DEPLOYMENT_NAME"
 OPENAI_ENDPOINT_ENV_VAR = "AZURE_OPENAI_ENDPOINT"
 RETIRED_MODEL_DEPLOYMENTS_ENV_VAR = "AZURE_OPENAI_RETIRED_DEPLOYMENTS"
+
+# Azure Content Understanding: completion + embedding models, mapped to the service's
+# model names and to the aliases used by prebuilt analyzers. GPT-5.2 has no mini variant,
+# so it also serves the "completion-mini" alias (as recommended by the service docs).
+DEFAULT_CU_COMPLETION_MODEL = "gpt-5.2"
+DEFAULT_CU_EMBEDDING_MODEL = "text-embedding-3-large"
+
+CU_ENDPOINT_ENV_VAR = "AZURE_CONTENT_UNDERSTANDING_ENDPOINT"
+CU_COMPLETION_MODEL_ENV_VAR = "AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL"
+CU_COMPLETION_DEPLOYMENT_ENV_VAR = "AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT"
+CU_EMBEDDING_MODEL_ENV_VAR = "AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL"
+CU_EMBEDDING_DEPLOYMENT_ENV_VAR = "AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT"
+
+CU_COMPLETION_ALIASES = ("prebuilt-analyzer-completion", "prebuilt-analyzer-completion-mini")
+CU_EMBEDDING_ALIASES = ("prebuilt-analyzer-embedding",)
 
 # Deployment names of retired/legacy models that previous ContentFlow versions used by default.
 # Override with a comma-separated AZURE_OPENAI_RETIRED_DEPLOYMENTS (set it to "" to disable).
@@ -112,6 +134,96 @@ def resolve_openai_endpoint(value: Optional[str] = None) -> Optional[str]:
     ``AZURE_OPENAI_ENDPOINT``. Returns None if neither is configured.
     """
     return _clean(value) or _clean(os.getenv(OPENAI_ENDPOINT_ENV_VAR))
+
+
+def _configured_name(env_var: str, default: str) -> str:
+    value = _clean(os.getenv(env_var))
+    if value is None:
+        return default
+    if not is_valid_deployment_name(value):
+        logger.warning(f"Invalid {env_var} value '{value}'; falling back to '{default}'.")
+        return default
+    return value
+
+
+def get_default_content_understanding_model_deployments() -> Dict[str, str]:
+    """
+    Return the deployment's default Content Understanding model deployment mappings.
+
+    Maps the completion/embedding model names and the prebuilt analyzer aliases to the
+    configured deployments (default: gpt-5.2 and text-embedding-3-large).
+    """
+    completion_model = _configured_name(CU_COMPLETION_MODEL_ENV_VAR, DEFAULT_CU_COMPLETION_MODEL)
+    completion_deployment = _configured_name(CU_COMPLETION_DEPLOYMENT_ENV_VAR, completion_model)
+    embedding_model = _configured_name(CU_EMBEDDING_MODEL_ENV_VAR, DEFAULT_CU_EMBEDDING_MODEL)
+    embedding_deployment = _configured_name(CU_EMBEDDING_DEPLOYMENT_ENV_VAR, embedding_model)
+
+    mappings = {completion_model: completion_deployment, embedding_model: embedding_deployment}
+    mappings.update({alias: completion_deployment for alias in CU_COMPLETION_ALIASES})
+    mappings.update({alias: embedding_deployment for alias in CU_EMBEDDING_ALIASES})
+    return mappings
+
+
+def resolve_content_understanding_model_deployments(
+    value: Optional[Union[str, Dict[str, Any]]] = None,
+    executor_id: Optional[str] = None,
+) -> Dict[str, str]:
+    """
+    Resolve Content Understanding model deployment mappings for an executor.
+
+    The deployment defaults (see ``get_default_content_understanding_model_deployments``) are
+    always included; explicit mappings (a JSON string or dict) override or extend them.
+    Invalid JSON falls back to the defaults, and entries pointing to retired deployments
+    (see ``get_retired_model_deployments``) are dropped, with a warning.
+    """
+    mappings = get_default_content_understanding_model_deployments()
+    source = f"executor '{executor_id}'" if executor_id else "executor"
+
+    explicit: Any = value
+    if isinstance(value, str):
+        cleaned = _clean(value)
+        if cleaned is None:
+            return mappings
+        try:
+            explicit = json.loads(cleaned)
+        except json.JSONDecodeError as e:
+            logger.warning(f"{source}: invalid content_understanding_model_mappings JSON ({e}); using deployment defaults.")
+            return mappings
+
+    if explicit is None:
+        return mappings
+    if not isinstance(explicit, dict):
+        logger.warning(f"{source}: content_understanding_model_mappings must be a JSON object; using deployment defaults.")
+        return mappings
+
+    retired = get_retired_model_deployments()
+    for model, deployment in explicit.items():
+        deployment = _clean(deployment) if isinstance(deployment, str) else None
+        if not deployment or not is_valid_deployment_name(deployment):
+            logger.warning(f"{source}: ignoring invalid Content Understanding mapping '{model}': {explicit.get(model)!r}.")
+            continue
+        if deployment.lower() in retired:
+            logger.warning(
+                f"{source}: ignoring Content Understanding mapping '{model}' -> '{deployment}' (retired model); "
+                f"prebuilt analyzers use the deployment defaults."
+            )
+            continue
+        mappings[str(model)] = deployment
+    return mappings
+
+
+def resolve_content_understanding_endpoint(value: Optional[str] = None) -> Optional[str]:
+    """
+    Resolve the Content Understanding endpoint for an executor.
+
+    Uses the executor's ``content_understanding_endpoint`` setting when set, otherwise the
+    deployment's ``AZURE_CONTENT_UNDERSTANDING_ENDPOINT``. Placeholder values such as
+    ``https://<foundry-resource>...`` are treated as unset.
+    """
+    cleaned = _clean(value)
+    if cleaned and "<" in cleaned:
+        cleaned = None
+    return cleaned or _clean(os.getenv(CU_ENDPOINT_ENV_VAR))
 
 
 # Request options some models reject (e.g. reasoning models don't accept 'temperature'),

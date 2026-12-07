@@ -15,6 +15,9 @@ from .ai_model_config import (
     get_default_model_deployment,
     resolve_model_deployment,
     resolve_openai_endpoint,
+    get_default_content_understanding_model_deployments,
+    resolve_content_understanding_model_deployments,
+    resolve_content_understanding_endpoint,
 )
 
 __all__ = [
@@ -31,4 +34,7 @@ __all__ = [
     "get_default_model_deployment",
     "resolve_model_deployment",
     "resolve_openai_endpoint",
+    "get_default_content_understanding_model_deployments",
+    "resolve_content_understanding_model_deployments",
+    "resolve_content_understanding_endpoint",
 ]

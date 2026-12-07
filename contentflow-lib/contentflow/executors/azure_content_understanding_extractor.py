@@ -9,6 +9,10 @@ from agent_framework import WorkflowContext
 from . import ParallelExecutor
 from ..models import Content, ExecutorLogEntry
 from ..connectors import ContentUnderstandingConnector
+from ..utils.ai_model_config import (
+    resolve_content_understanding_endpoint,
+    resolve_content_understanding_model_deployments,
+)
 
 logger = logging.getLogger("contentflow.executors.azure_content_understanding_extractor")
 
@@ -34,7 +38,7 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
         - output_field (str): Field name for extracted data
           Default: "content_understanding_output"
         - content_understanding_endpoint (str): Content Understanding service endpoint
-          Default: None (must be provided)
+          Default: None (uses the deployment's AZURE_CONTENT_UNDERSTANDING_ENDPOINT)
         - content_understanding_credential_type (str): Credential type for service
           Default: "default_azure_credential"
           Options: "azure_key_credential", "default_azure_credential"
@@ -44,8 +48,13 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
           Default: "2025-11-01"
         - content_understanding_timeout (int): Timeout in seconds for service calls
           Default: 60
-        - content_understanding_model_mappings (str): Default model deployment mappings in Json format.
-          Default: None
+        - content_understanding_model_mappings (str): Model deployment mappings in JSON format,
+          e.g. '{"gpt-5.2": "my-gpt-52-deployment"}'. Merged over the deployment defaults,
+          which map gpt-5.2 and text-embedding-3-large (configurable through the
+          AZURE_CONTENT_UNDERSTANDING_* environment variables) and the prebuilt analyzer
+          model aliases (prebuilt-analyzer-completion, prebuilt-analyzer-completion-mini,
+          prebuilt-analyzer-embedding). Entries pointing to retired models are ignored.
+          Default: None (deployment defaults only)
         - retrieve_figures (bool): Whether to retrieve figure/image files from the analysis result.
           When True, the executor scans the analysis result for figures and downloads
           each figure's image bytes via the Content Understanding Get Result File API.
@@ -97,9 +106,14 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
         self.figures_output_field = self.get_setting("figures_output_field", default="figures")
         
         # Content Understanding connector config
-        self.content_understanding_endpoint = self.get_setting("content_understanding_endpoint", default=None, required=True)
+        self.content_understanding_endpoint = resolve_content_understanding_endpoint(
+            self.get_setting("content_understanding_endpoint", default=None)
+        )
         if not self.content_understanding_endpoint:
-            raise ValueError(f"{self.id}: Content Understanding endpoint must be provided in settings")
+            raise ValueError(
+                f"{self.id}: Content Understanding endpoint must be provided in settings "
+                f"or through the AZURE_CONTENT_UNDERSTANDING_ENDPOINT environment variable"
+            )
         
         self.content_understanding_credential_type = self.get_setting(
             "content_understanding_credential_type", 
@@ -129,18 +143,10 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
             "content_understanding_retry_backoff_factor",
             default=2.0
         )
-        self.content_understanding_model_mappings = self.get_setting(
-            "content_understanding_model_mappings",
-            default=None,
-            required=True
+        self.content_understanding_model_mappings = resolve_content_understanding_model_deployments(
+            self.get_setting("content_understanding_model_mappings", default=None),
+            executor_id=self.id,
         )
-        if not isinstance(self.content_understanding_model_mappings, str):
-            raise ValueError(f"{self.id}: 'content_understanding_model_mappings' must be a JSON string of model to deployment ID mappings.")
-        try:
-            import json
-            self.content_understanding_model_mappings = json.loads(self.content_understanding_model_mappings)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"{self.id}: Failed to parse 'content_understanding_model_mappings' JSON string: {e}")
         
         # Create connector
         connector_settings = {

@@ -10,12 +10,17 @@ from contentflow.utils.ai_model_config import (
     get_default_model_deployment,
     resolve_model_deployment,
     resolve_openai_endpoint,
+    resolve_content_understanding_endpoint,
+    resolve_content_understanding_model_deployments,
 )
 
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    for var in ("AZURE_OPENAI_DEPLOYMENT_NAME", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_RETIRED_DEPLOYMENTS"):
+    for var in ("AZURE_OPENAI_DEPLOYMENT_NAME", "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_RETIRED_DEPLOYMENTS",
+                "AZURE_CONTENT_UNDERSTANDING_ENDPOINT", "AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL",
+                "AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT", "AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL",
+                "AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT"):
         monkeypatch.delenv(var, raising=False)
 
 
@@ -154,3 +159,69 @@ async def test_agent_executor_drops_option_rejected_by_model(monkeypatch):
     assert len(requests) == 2
     assert requests[0]["temperature"] == 0.2 and "temperature" not in requests[1]
     assert requests[1]["model"] == "gpt-6.1-sol" and requests[1]["max_output_tokens"] == 600
+
+
+CU_DEFAULTS = {
+    "gpt-5.2": "gpt-5.2",
+    "text-embedding-3-large": "text-embedding-3-large",
+    "prebuilt-analyzer-completion": "gpt-5.2",
+    "prebuilt-analyzer-completion-mini": "gpt-5.2",
+    "prebuilt-analyzer-embedding": "text-embedding-3-large",
+}
+
+
+@pytest.mark.parametrize("value", [None, "", "${CU_MAPPINGS}"])
+def test_content_understanding_defaults_to_gpt_5_2(value):
+    assert resolve_content_understanding_model_deployments(value) == CU_DEFAULTS
+
+
+def test_content_understanding_defaults_are_configurable(monkeypatch):
+    monkeypatch.setenv("AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT", "cu-completion")
+    monkeypatch.setenv("AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL", "text-embedding-3-small")
+    assert resolve_content_understanding_model_deployments(None) == {
+        "gpt-5.2": "cu-completion",
+        "text-embedding-3-small": "text-embedding-3-small",
+        "prebuilt-analyzer-completion": "cu-completion",
+        "prebuilt-analyzer-completion-mini": "cu-completion",
+        "prebuilt-analyzer-embedding": "text-embedding-3-small",
+    }
+
+
+def test_content_understanding_explicit_mappings_override_defaults():
+    mappings = resolve_content_understanding_model_deployments(
+        '{"gpt-5.2": "my-52", "prebuilt-analyzer-completion-mini": "my-52-fast", "custom-model": "custom"}'
+    )
+    assert mappings["gpt-5.2"] == "my-52"
+    assert mappings["prebuilt-analyzer-completion-mini"] == "my-52-fast"
+    assert mappings["prebuilt-analyzer-completion"] == "gpt-5.2"
+    assert mappings["custom-model"] == "custom"
+
+
+def test_content_understanding_legacy_gpt_4_1_mappings_use_gpt_5_2_defaults():
+    legacy = '{"gpt-4.1":"gpt-4.1","gpt-4.1-mini":"gpt-4.1-mini","text-embedding-3-large":"text-embedding-3-large"}'
+    assert resolve_content_understanding_model_deployments(legacy) == CU_DEFAULTS
+
+
+def test_content_understanding_invalid_mappings_fall_back_to_defaults():
+    assert resolve_content_understanding_model_deployments("{not json") == CU_DEFAULTS
+    assert resolve_content_understanding_model_deployments('["gpt-5.2"]') == CU_DEFAULTS
+
+
+def test_content_understanding_endpoint_resolution(monkeypatch):
+    assert resolve_content_understanding_endpoint("https://<foundry-resource>.services.ai.azure.com/") is None
+    monkeypatch.setenv("AZURE_CONTENT_UNDERSTANDING_ENDPOINT", "https://env.services.ai.azure.com/")
+    assert resolve_content_understanding_endpoint("https://<foundry-resource>.services.ai.azure.com/") == "https://env.services.ai.azure.com/"
+    assert resolve_content_understanding_endpoint(None) == "https://env.services.ai.azure.com/"
+    assert resolve_content_understanding_endpoint("https://explicit.services.ai.azure.com/") == "https://explicit.services.ai.azure.com/"
+
+
+def test_content_understanding_executor_uses_deployment_configuration(monkeypatch):
+    from contentflow.executors.azure_content_understanding_extractor import AzureContentUnderstandingExtractorExecutor
+
+    with pytest.raises(ValueError, match="AZURE_CONTENT_UNDERSTANDING_ENDPOINT"):
+        AzureContentUnderstandingExtractorExecutor(id="cu", settings={})
+
+    monkeypatch.setenv("AZURE_CONTENT_UNDERSTANDING_ENDPOINT", "https://env.services.ai.azure.com/")
+    executor = AzureContentUnderstandingExtractorExecutor(id="cu", settings={})
+    assert executor.content_understanding_endpoint == "https://env.services.ai.azure.com/"
+    assert executor.content_understanding_model_mappings == CU_DEFAULTS
