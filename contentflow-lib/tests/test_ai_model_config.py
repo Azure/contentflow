@@ -6,6 +6,7 @@ from contentflow.executors.azure_openai_agent_executor import AzureOpenAIAgentEx
 from contentflow.executors.cross_document_comparison import CrossDocumentComparisonExecutor
 from contentflow.utils.ai_model_config import (
     DEFAULT_MODEL_DEPLOYMENT_NAME,
+    get_unsupported_option,
     get_default_model_deployment,
     resolve_model_deployment,
     resolve_openai_endpoint,
@@ -96,3 +97,60 @@ def test_agent_executor_uses_deployment_configuration(monkeypatch):
 def test_cross_document_comparison_no_longer_requires_deployment_name():
     executor = CrossDocumentComparisonExecutor(id="compare", settings={})
     assert executor.deployment_name == "gpt-6.1-sol"
+
+
+def test_get_unsupported_option_parses_service_errors():
+    assert get_unsupported_option(Exception("Error code: 400 - Unsupported parameter: 'temperature' is not supported with this model.")) == "temperature"
+    assert get_unsupported_option(Exception("Unsupported value: 'top_p' does not support 0.5 with this model.")) == "top_p"
+    assert get_unsupported_option(Exception("Unsupported parameter: 'max_output_tokens' ...")) == "max_tokens"
+    assert get_unsupported_option(Exception("Error code: 429 - Rate limit")) is None
+
+    try:
+        try:
+            raise ValueError("Unsupported parameter: 'temperature' is not supported with this model.")
+        except ValueError as inner:
+            raise RuntimeError("service failed to complete the prompt") from inner
+    except RuntimeError as outer:
+        assert get_unsupported_option(outer) == "temperature"
+
+
+async def test_agent_executor_drops_option_rejected_by_model(monkeypatch):
+    from aiohttp import web
+
+    requests = []
+
+    async def responses(request):
+        body = await request.json()
+        requests.append(body)
+        if "temperature" in body:
+            return web.json_response(status=400, data={"error": {
+                "message": "Unsupported parameter: 'temperature' is not supported with this model.",
+                "type": "invalid_request_error", "param": "temperature", "code": "unsupported_parameter"}})
+        return web.json_response({
+            "id": "resp_1", "object": "response", "created_at": 0, "status": "completed", "model": body["model"],
+            "output": [{"type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
+                        "content": [{"type": "output_text", "text": "positive", "annotations": []}]}],
+            "parallel_tool_calls": False, "tool_choice": "auto", "tools": [],
+            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
+                      "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}})
+
+    app = web.Application()
+    app.router.add_post("/{tail:.*}", responses)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        executor = AzureOpenAIAgentExecutor(id="agent", settings={
+            "endpoint": f"http://127.0.0.1:{port}/", "credential_type": "azure_key_credential", "api_key": "k",
+            "temperature": 0.2, "max_tokens": 600, "max_retries": 0,
+        })
+        text, _ = await executor._run_agent("hello")
+    finally:
+        await runner.cleanup()
+
+    assert text == "positive"
+    assert len(requests) == 2
+    assert requests[0]["temperature"] == 0.2 and "temperature" not in requests[1]
+    assert requests[1]["model"] == "gpt-6.1-sol" and requests[1]["max_output_tokens"] == 600

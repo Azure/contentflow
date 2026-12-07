@@ -20,7 +20,7 @@ from agent_framework import WorkflowContext
 from .cross_document_executor import CrossDocumentExecutor
 from ..models import Content
 from ..utils.credential_provider import get_azure_credential
-from ..utils.ai_model_config import resolve_model_deployment, resolve_openai_endpoint
+from ..utils.ai_model_config import resolve_model_deployment, resolve_openai_endpoint, get_unsupported_option
 
 logger = logging.getLogger("contentflow.executors.cross_document_comparison")
 
@@ -132,6 +132,8 @@ class CrossDocumentComparisonExecutor(CrossDocumentExecutor):
             raise ValueError(f"{self.id}: api_key must be provided for azure_key_credential")
         
         self.agent: Optional[Agent] = None
+        # Options the model rejected (e.g. 'temperature' on reasoning models); omitted from requests
+        self._unsupported_options: set[str] = set()
         
         if self.debug_mode:
             logger.debug(
@@ -159,8 +161,9 @@ class CrossDocumentComparisonExecutor(CrossDocumentExecutor):
             'name': f"{self.id}_agent",
             'instructions': instructions,
             'default_options': {
-                'temperature': self.temperature,
-                'max_tokens': self.max_tokens
+                key: value
+                for key, value in {'temperature': self.temperature, 'max_tokens': self.max_tokens}.items()
+                if value is not None and key not in self._unsupported_options
             },
         }
         
@@ -320,6 +323,16 @@ class CrossDocumentComparisonExecutor(CrossDocumentExecutor):
                 response_text = result.text if hasattr(result, 'text') else str(result)
                 return response_text
             except Exception as e:
+                unsupported = get_unsupported_option(e)
+                if unsupported and unsupported not in self._unsupported_options:
+                    logger.warning(
+                        f"{self.id}: model deployment '{self.deployment_name}' does not support "
+                        f"'{unsupported}'; retrying without it."
+                    )
+                    self._unsupported_options.add(unsupported)
+                    self._init_agent()
+                    continue
+
                 if retries >= self.max_retries:
                     raise
                 logger.warning(

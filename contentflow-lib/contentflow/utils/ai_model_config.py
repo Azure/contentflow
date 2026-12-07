@@ -112,3 +112,28 @@ def resolve_openai_endpoint(value: Optional[str] = None) -> Optional[str]:
     ``AZURE_OPENAI_ENDPOINT``. Returns None if neither is configured.
     """
     return _clean(value) or _clean(os.getenv(OPENAI_ENDPOINT_ENV_VAR))
+
+
+# Request options some models reject (e.g. reasoning models don't accept 'temperature'),
+# mapped from the service's parameter name to the executor option name.
+_UNSUPPORTED_OPTION_PATTERN = re.compile(r"Unsupported (?:parameter|value): '([A-Za-z_]+)'")
+_OPTION_NAMES = {
+    "temperature": "temperature",
+    "top_p": "top_p",
+    "max_tokens": "max_tokens",
+    "max_output_tokens": "max_tokens",
+    "max_completion_tokens": "max_tokens",
+}
+
+
+def get_unsupported_option(error: BaseException) -> Optional[str]:
+    """Return the agent option the model rejected, if ``error`` (or its cause chain) reports one."""
+    seen = set()
+    current: Optional[BaseException] = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        match = _UNSUPPORTED_OPTION_PATTERN.search(str(current))
+        if match:
+            return _OPTION_NAMES.get(match.group(1))
+        current = current.__cause__ or current.__context__
+    return None
