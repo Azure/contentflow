@@ -58,12 +58,14 @@ if [ "$DEPLOYMENT_MODE" = "ailz-integrated" ]; then
   # API keys
   az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.API_ENABLED" --value "True" --auth-mode login --yes --only-show-errors
   az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.DEBUG" --value "False" --auth-mode login --yes --only-show-errors
-  az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.LOG_LEVEL" --value "DEBUG" --auth-mode login --yes --only-show-errors
+  az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.LOG_LEVEL" --value "INFO" --auth-mode login --yes --only-show-errors
   az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.API_SERVER_HOST" --value "0.0.0.0" --auth-mode login --yes --only-show-errors
   az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.API_SERVER_PORT" --value "8090" --auth-mode login --yes --only-show-errors
   az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.API_SERVER_WORKERS" --value "1" --auth-mode login --yes --only-show-errors
-  az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.CORS_ALLOW_CREDENTIALS" --value "true" --auth-mode login --yes --only-show-errors
-  az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.CORS_ALLOW_ORIGINS" --value "*" --auth-mode login --yes --only-show-errors
+  # CORS: explicit allowlist (the web app origin), never a wildcard, no credentials
+  API_CORS_ALLOWED_ORIGINS=$(azd env get-value API_CORS_ALLOWED_ORIGINS)
+  az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.CORS_ALLOW_CREDENTIALS" --value "false" --auth-mode login --yes --only-show-errors
+  az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.CORS_ALLOW_ORIGINS" --value "$API_CORS_ALLOWED_ORIGINS" --auth-mode login --yes --only-show-errors
   az appconfig kv set --name "$APP_CONFIG_NAME" --key "contentflow.api.WORKER_ENGINE_API_ENDPOINT" --value "https://$WORKER_FQDN" --auth-mode login --yes --only-show-errors
   
   # Worker keys

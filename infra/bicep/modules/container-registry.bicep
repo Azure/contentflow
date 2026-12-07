@@ -50,34 +50,19 @@ var roleAssignmentsAcrPull = [
     }
   ]
 
-var roleAssignmentsAcrPush = [
-    for principalId in roleAssignedManagedIdentityPrincipalIds: {
-      principalId: principalId
-      principalType: 'ServicePrincipal'
-      roleDefinitionIdOrName: 'AcrPush'        
-    }
-  ]
-
-var roleAssignmentsAcrDelete = [
-    for principalId in roleAssignedManagedIdentityPrincipalIds: {
-      principalId: principalId
-      principalType: 'ServicePrincipal'
-      roleDefinitionIdOrName: 'AcrDelete'        
-    }
-  ]
-
 // Use Azure Verified Module for Container Registry
 module containerRegistry 'br:mcr.microsoft.com/bicep/avm/res/container-registry/registry:0.9.3' = {
   params: {
     name: containerRegistryName
     location: location
     tags: tags
-    acrSku: enablePrivateEndpoint ? 'Premium' : sku
+    acrSku: enablePrivateEndpoint || zoneRedundancy == 'Enabled' ? 'Premium' : sku
     acrAdminUserEnabled: adminUserEnabled
     publicNetworkAccess: publicNetworkAccess
     zoneRedundancy: zoneRedundancy
     networkRuleBypassOptions: networkRuleBypassOptions
-    roleAssignments: concat(roleAssignmentsAcrPull, roleAssignmentsAcrPush, roleAssignmentsAcrDelete)
+    // Workload identities only pull images; pushes are performed by the deploying identity
+    roleAssignments: roleAssignmentsAcrPull
     privateEndpoints: enablePrivateEndpoint ? [
       {
         name: '${containerRegistryName}-pe'

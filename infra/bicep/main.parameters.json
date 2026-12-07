@@ -100,6 +100,45 @@
     },
     "cuEmbeddingModelCapacity": {
       "value": "${AI_CU_EMBEDDING_MODEL_CAPACITY=100}"
+    },
+    "entraTenantId": {
+      "value": "${ENTRA_TENANT_ID}"
+    },
+    "entraApiClientId": {
+      "value": "${ENTRA_API_CLIENT_ID}"
+    },
+    "entraWebClientId": {
+      "value": "${ENTRA_WEB_CLIENT_ID=}"
+    },
+    "authAllowedClientAppIds": {
+      "value": "${AUTH_ALLOWED_CLIENT_APP_IDS=}"
+    },
+    "apiAdditionalCorsOrigins": {
+      "value": "${API_ADDITIONAL_CORS_ORIGINS=}"
+    },
+    "pipelineApprovalRequired": {
+      "value": "${PIPELINE_APPROVAL_REQUIRED=true}"
+    },
+    "pipelineAllowSelfApproval": {
+      "value": "${PIPELINE_ALLOW_SELF_APPROVAL=false}"
+    },
+    "pipelineAuthoringEnabled": {
+      "value": "${PIPELINE_AUTHORING_ENABLED=true}"
+    },
+    "deploymentProfile": {
+      "value": "${DEPLOYMENT_PROFILE=full}"
+    },
+    "enableZoneRedundancy": {
+      "value": "${ENABLE_ZONE_REDUNDANCY=false}"
+    },
+    "executionRetentionDays": {
+      "value": "${EXECUTION_RETENTION_DAYS=90}"
+    },
+    "alertEmail": {
+      "value": "${ALERT_EMAIL=}"
+    },
+    "keyVaultEnablePurgeProtection": {
+      "value": "${KEY_VAULT_ENABLE_PURGE_PROTECTION=true}"
     }
   }
 }

@@ -84,6 +84,7 @@ module cosmosAccount 'br:mcr.microsoft.com/bicep/avm/res/document-db/database-ac
             name: container.name
             paths: [container.partitionKey]
             kind: 'Hash'
+            defaultTtl: container.?defaultTtl
           }
         ]
       }

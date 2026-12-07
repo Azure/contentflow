@@ -43,16 +43,12 @@ param publicNetworkAccess string = 'Disabled'
 @description('Log Analytics Workspace ID for diagnostic settings')
 param logAnalyticsWorkspaceId string = ''
 
+@description('Lifecycle management rules (e.g. retention of execution result artifacts)')
+param managementPolicyRules array = []
+
 @description('Tags for resources')
 param tags object = {}
 
-
-var accountRoleAssignments array = [for principalId in roleAssignedManagedIdentityPrincipalIds: {
-          principalId: principalId
-          principalType: 'ServicePrincipal'
-          roleDefinitionIdOrName: 'Contributor'        
-        }
-      ]
 
 var blobRoleAssignments array = [for principalId in roleAssignedManagedIdentityPrincipalIds: {
           principalId: principalId
@@ -161,6 +157,7 @@ module storageAccount 'br/public:avm/res/storage/storage-account:0.27.1' = {
         }
       ]
     }
+    managementPolicyRules: empty(managementPolicyRules) ? null : managementPolicyRules
     queueServices: {
       queues: [
         {
@@ -169,8 +166,8 @@ module storageAccount 'br/public:avm/res/storage/storage-account:0.27.1' = {
         }
       ]
     }
+    // Data-plane roles only: the workload identity has no management-plane access to the account
     roleAssignments: concat(
-      accountRoleAssignments,
       blobRoleAssignments,
       queueRoleAssignments,
       deployerRoleAssignments

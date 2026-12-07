@@ -28,6 +28,9 @@ param privateEndpointSubnetId string = ''
 param publicNetworkAccess string = 'Enabled'
 
 
+@description('Enable zone redundancy. Requires VNet integration (AILZ integrated mode).')
+param zoneRedundant bool = false
+
 @description('Tags for resources')
 param tags object = {}
 
@@ -38,7 +41,7 @@ module containerAppsEnvironment 'br:mcr.microsoft.com/bicep/avm/res/app/managed-
     name: containerAppsEnvironmentName
     location: location
     tags: tags
-    zoneRedundant: false
+    zoneRedundant: zoneRedundant && enablePrivateEndpoint
     appLogsConfiguration: {
       destination: 'log-analytics'
       logAnalyticsConfiguration: {

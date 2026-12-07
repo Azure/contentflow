@@ -145,8 +145,51 @@ param cuEmbeddingModelSkuName string = 'GlobalStandard'
 @description('Content Understanding embedding model capacity (thousands of tokens per minute)')
 param cuEmbeddingModelCapacity int = 100
 
+// ========== SECURITY AND GOVERNANCE PARAMETERS ==========
+// App registrations are created by the azd preprovision hook (infra/scripts/entra_app_registrations.py).
+@description('Microsoft Entra tenant that issues tokens for the API. Defaults to the deployment tenant.')
+param entraTenantId string = tenant().tenantId
+
+@description('Client (application) ID of the ContentFlow API app registration')
+@minLength(1)
+param entraApiClientId string
+
+@description('Client (application) ID of the ContentFlow web single-page app registration')
+param entraWebClientId string = ''
+
+@description('Additional client application IDs approved to call the API (e.g. calling workloads), comma-separated')
+param authAllowedClientAppIds string = ''
+
+@description('Additional browser origins allowed to call the API, comma-separated (the web app origin is always allowed)')
+param apiAdditionalCorsOrigins string = ''
+
+@description('Require an approved pipeline revision before execution')
+param pipelineApprovalRequired bool = true
+
+@description('Allow the author of a pipeline revision to approve it (disables separation of duties)')
+param pipelineAllowSelfApproval bool = false
+
+@description('Allow pipeline authoring (create, update, approve, delete) through the API')
+param pipelineAuthoringEnabled bool = true
+
+@description('Deployment profile: full (API, worker, web, vaults) or api-only (execute-only API surface)')
+@allowed(['full', 'api-only'])
+param deploymentProfile string = 'full'
+
+@description('Enable zone redundancy for Cosmos DB, Storage and the Container Registry (and the Container Apps environment in AILZ mode)')
+param enableZoneRedundancy bool = false
+
+@description('Days to retain execution records and result artifacts (0 keeps them indefinitely)')
+@minValue(0)
+param executionRetentionDays int = 90
+
+@description('Email address that receives operational alerts (optional)')
+param alertEmail string = ''
+
+@description('Enable Key Vault purge protection')
+param keyVaultEnablePurgeProtection bool = true
+
 // ========== DEPLOYMENT MODE VALIDATION ==========
-var isBasic = deploymentMode == 'basic'
 var isAILZIntegrated = deploymentMode == 'ailz-integrated'
 
 // Validate required parameters for ailz-integrated mode
@@ -207,6 +250,12 @@ var containerAppsEnvironmentName = 'cae-${resourceToken}'
 var apiContainerAppName = 'api-${resourceToken}'
 var workerContainerAppName = 'worker-${resourceToken}'
 var webContainerAppName = 'web-${resourceToken}'
+var webIdentityName = 'id-web-${resourceToken}'
+var keyVaultName = 'kv-${resourceToken}'
+
+var isFullProfile = deploymentProfile == 'full'
+var executionArtifactsPrefix = 'executions'
+var deployerPrincipalType = empty(deployer().?userPrincipalName ?? '') ? 'ServicePrincipal' : 'User'
 
 // ========== MODULES DEPLOYMENT =========
 // ***************************************
@@ -221,26 +270,37 @@ module userAssignedIdentity 'modules/user-assigned-identity.bicep' = {
   }
 }
 
-// ========== OBSERVABILITY ==========
-// Use existing Log Analytics if provided, otherwise create new (only in basic mode)
-var shouldCreateLogAnalytics = isBasic && empty(existingLogAnalyticsWorkspaceId)
-
-module logAnalytics 'modules/log-analytics-ws.bicep' = if (shouldCreateLogAnalytics) {
-  name: 'logAnalytics-${resourceToken}'
+// Dedicated identity for the web front end: it only pulls its image (no data-plane access)
+module webIdentity 'modules/user-assigned-identity.bicep' = if (isFullProfile) {
+  name: 'webIdentity-${resourceToken}'
   params: {
-    logAnalyticsWorkspaceName: logAnalyticsWorkspaceName
-    roleAssignedManagedIdentityPrincipalIds: [userAssignedIdentity.outputs.principalId]
+    userAssignedIdentityName: webIdentityName
     location: location
     tags: tags
   }
 }
 
-var logAnalyticsWorkspaceId = !empty(existingLogAnalyticsWorkspaceId) 
-  ? existingLogAnalyticsWorkspaceId 
-  : (shouldCreateLogAnalytics ? logAnalytics!.outputs.resourceId : '')
+// ========== OBSERVABILITY ==========
+// Use the existing Log Analytics workspace if provided, otherwise create one (both deployment modes)
+var shouldCreateLogAnalytics = empty(existingLogAnalyticsWorkspaceId)
 
-// Use existing Application Insights if provided, otherwise create new (only in basic mode)
-var shouldCreateAppInsights = isBasic && empty(existingAppInsightsId)
+module logAnalytics 'modules/log-analytics-ws.bicep' = if (shouldCreateLogAnalytics) {
+  name: 'logAnalytics-${resourceToken}'
+  params: {
+    logAnalyticsWorkspaceName: logAnalyticsWorkspaceName
+    location: location
+    tags: tags
+  }
+}
+
+// Workspace ARM resource ID (used by Application Insights, diagnostics, alerts and the Container Apps environment)
+var logAnalyticsWorkspaceResourceId = shouldCreateLogAnalytics
+  ? resourceId('Microsoft.OperationalInsights/workspaces', logAnalyticsWorkspaceName)
+  : existingLogAnalyticsWorkspaceId
+var logAnalyticsWorkspaceId = shouldCreateLogAnalytics ? logAnalytics!.outputs.resourceId : existingLogAnalyticsWorkspaceId
+
+// Use existing Application Insights if provided, otherwise create one (both deployment modes)
+var shouldCreateAppInsights = empty(existingAppInsightsId)
 
 module appInsights 'modules/app-insights.bicep' = if (shouldCreateAppInsights) {
   name: 'appInsights-${resourceToken}'
@@ -275,6 +335,27 @@ module storage 'modules/storage.bicep' = {
     queuePrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.queue : ''
     publicNetworkAccess: isAILZIntegrated ? 'Disabled' : 'Enabled'
     logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
+    skuName: enableZoneRedundancy ? 'Standard_ZRS' : 'Standard_LRS'
+    managementPolicyRules: executionRetentionDays > 0 ? [
+      {
+        name: 'expire-execution-artifacts'
+        enabled: true
+        type: 'Lifecycle'
+        definition: {
+          filters: {
+            blobTypes: ['blockBlob']
+            prefixMatch: ['${docsContainerName}/${executionArtifactsPrefix}/']
+          }
+          actions: {
+            baseBlob: {
+              delete: {
+                daysAfterModificationGreaterThan: executionRetentionDays
+              }
+            }
+          }
+        }
+      }
+    ] : []
     tags: tags
   }
 }
@@ -318,9 +399,10 @@ module cosmos 'modules/cosmos.bicep' = {
     location: location
     cosmosAccountName: cosmosAccountName
     cosmosDbName: cosmosDbName
-    cosmosDBContainerNames: cosmosDBContainerNames
+    cosmosDBContainerNames: [for container in cosmosDBContainerNames: union(container,
+      container.name == 'pipeline_executions' && executionRetentionDays > 0 ? { defaultTtl: executionRetentionDays * 86400 } : {})]
     cosmosDBDataContributorPrincipalIds: !empty(principalId) ? [userAssignedIdentity.outputs.principalId, principalId] : [userAssignedIdentity.outputs.principalId]
-    zoneRedundant: false
+    zoneRedundant: enableZoneRedundancy
     enablePrivateEndpoint: isAILZIntegrated
     privateEndpointSubnetId: isAILZIntegrated ? networkConfig.privateEndpointSubnetId : ''
     cosmosPrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.cosmos : ''
@@ -432,7 +514,7 @@ module appConfigStoreKeys 'modules/app-config-store-keys.bicep' = if (!isAILZInt
       {
         contentType: 'text/plain'
         name: 'contentflow.api.LOG_LEVEL'
-        value: 'DEBUG'
+        value: 'INFO'
       }
       {
         contentType: 'text/plain'
@@ -452,17 +534,17 @@ module appConfigStoreKeys 'modules/app-config-store-keys.bicep' = if (!isAILZInt
       {
         contentType: 'text/plain'
         name: 'contentflow.api.CORS_ALLOW_CREDENTIALS'
-        value: 'true'
+        value: 'false'
       }
       {
         contentType: 'text/plain'
         name: 'contentflow.api.CORS_ALLOW_ORIGINS'
-        value: '*'
+        value: join(apiCorsAllowedOrigins, ',')
       }
       {
         contentType: 'text/plain'
         name: 'contentflow.api.WORKER_ENGINE_API_ENDPOINT'
-        value: 'https://${workerContainerApp.outputs.fqdn}'
+        value: isFullProfile ? 'https://${workerContainerApp!.outputs.fqdn}' : ''
       }
       // Worker settings
       {
@@ -559,7 +641,10 @@ module containerRegistry 'modules/container-registry.bicep' = {
   params: {
     containerRegistryName: containerRegistryName
     location: location
-    roleAssignedManagedIdentityPrincipalIds: [userAssignedIdentity.outputs.principalId]
+    roleAssignedManagedIdentityPrincipalIds: isFullProfile
+      ? [userAssignedIdentity.outputs.principalId, webIdentity!.outputs.principalId]
+      : [userAssignedIdentity.outputs.principalId]
+    zoneRedundancy: enableZoneRedundancy ? 'Enabled' : 'Disabled'
     enablePrivateEndpoint: isAILZIntegrated
     privateEndpointSubnetId: isAILZIntegrated ? networkConfig.privateEndpointSubnetId : ''
     acrPrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.acr : ''
@@ -593,16 +678,21 @@ module containerAppsEnvironment 'modules/container-apps-environment.bicep' = {
   name: 'cae-la-${resourceToken}'
   params: {
     containerAppsEnvironmentName: containerAppsEnvironmentName
-    logAnalyticsWorkspaceId: !empty(existingLogAnalyticsWorkspaceId) ? reference(existingLogAnalyticsWorkspaceId, '2021-12-01-preview').customerId : logAnalytics!.outputs.logAnalyticsWorkspaceId
-    logAnalyticsPrimarySharedKey: !empty(existingLogAnalyticsWorkspaceId) ? listKeys(existingLogAnalyticsWorkspaceId, '2021-12-01-preview').primarySharedKey : logAnalytics.outputs.primarySharedKey
+    // Customer ID and key are read from the workspace resource in both modes (created or existing)
+    logAnalyticsWorkspaceId: reference(logAnalyticsWorkspaceResourceId, '2023-09-01').customerId
+    logAnalyticsPrimarySharedKey: listKeys(logAnalyticsWorkspaceResourceId, '2023-09-01').primarySharedKey
     userAssignedResourceIds: [userAssignedIdentity.outputs.resourceId]
     location: location
     enablePrivateEndpoint: isAILZIntegrated
     privateEndpointSubnetId: isAILZIntegrated ? networkConfig.containerAppsSubnetId : null
     // caePrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.existingContainerAppsEnvPrivateDnsZoneId : ''
     publicNetworkAccess: isAILZIntegrated ? 'Disabled' : 'Enabled'
+    zoneRedundant: enableZoneRedundancy
     tags: tags
   }
+  dependsOn: [
+    logAnalytics
+  ]
 }
 
 // ========== AI FOUNDRY HUB AND PROJECT ==========
@@ -631,9 +721,72 @@ module aiFoundry 'modules/ai-foundry.bicep' = {
   }
 }
 
+// ========== KEY VAULT (pipeline secrets) ==========
+module keyVault 'modules/key-vault.bicep' = {
+  name: 'keyVault-${resourceToken}'
+  params: {
+    keyVaultName: keyVaultName
+    location: location
+    vaultReaderPrincipalIds: [userAssignedIdentity.outputs.principalId]
+    vaultAdminPrincipalId: deployer().objectId
+    vaultAdminPrincipalType: deployerPrincipalType
+    enablePurgeProtection: keyVaultEnablePurgeProtection
+    publicNetworkAccess: isAILZIntegrated ? 'Disabled' : 'Enabled'
+    enablePrivateEndpoint: isAILZIntegrated
+    privateEndpointSubnetId: isAILZIntegrated ? networkConfig.privateEndpointSubnetId : ''
+    privateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.keyVault : ''
+    logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
+    tags: tags
+  }
+}
+
+// ========== ALERTS ==========
+module alerts 'modules/alerts.bicep' = {
+  name: 'alerts-${resourceToken}'
+  params: {
+    location: location
+    logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
+    namePrefix: 'contentflow-${resourceToken}'
+    alertEmail: alertEmail
+    tags: tags
+  }
+}
+
+// ========== ACCESS CONTROL SETTINGS ==========
+// The web app origin is derived from the environment's default domain (no dependency on the web app)
+var webOrigin = 'https://${webContainerAppName}.${containerAppsEnvironment.outputs.defaultDomain}'
+var apiCorsAllowedOrigins = concat(
+  isFullProfile ? [webOrigin] : [],
+  map(filter(split(apiAdditionalCorsOrigins, ','), origin => !empty(trim(origin))), origin => trim(origin))
+)
+var apiAllowedClientAppIds = join(
+  map(filter(concat([entraWebClientId], split(authAllowedClientAppIds, ',')), id => !empty(trim(id))), id => trim(id)),
+  ','
+)
+var entraApiScope = 'api://${entraApiClientId}/user_impersonation'
+
+var apiSecurityEnvironmentVariables = [
+  { name: 'ENVIRONMENT', value: 'production' }
+  { name: 'AUTH_ENABLED', value: 'true' }
+  { name: 'AUTH_TENANT_ID', value: entraTenantId }
+  { name: 'AUTH_API_CLIENT_ID', value: entraApiClientId }
+  { name: 'AUTH_ALLOWED_CLIENT_APP_IDS', value: apiAllowedClientAppIds }
+  { name: 'CORS_ALLOW_ORIGINS', value: join(apiCorsAllowedOrigins, ',') }
+  { name: 'PIPELINE_APPROVAL_REQUIRED', value: string(pipelineApprovalRequired) }
+  { name: 'PIPELINE_ALLOW_SELF_APPROVAL', value: string(pipelineAllowSelfApproval) }
+  { name: 'FEATURE_VAULTS_ENABLED', value: string(isFullProfile) }
+  { name: 'FEATURE_PIPELINE_AUTHORING_ENABLED', value: string(pipelineAuthoringEnabled) }
+  { name: 'EXECUTION_RESULT_PREFIX', value: executionArtifactsPrefix }
+  { name: 'EXECUTION_DRAIN_SECONDS', value: '240' }
+]
+
 // ========== AI MODEL SETTINGS FOR API AND WORKER ==========
 // Deployment-level model configuration read by the AI executors at runtime
 var aiModelEnvironmentVariables = [
+  {
+    name: 'AZURE_KEY_VAULT_URL'
+    value: keyVault.outputs.vaultUri
+  }
   {
     name: 'AZURE_OPENAI_ENDPOINT'
     value: aiFoundry.outputs.openAIEndpoint
@@ -674,9 +827,14 @@ module apiContainerApp 'modules/container-app.bicep' = {
     containerRegistryServer: containerRegistry.outputs.loginServer
     managedIdentityId: userAssignedIdentity.outputs.resourceId
     targetPort: 8090
+    // Browser clients call the API directly; in AILZ mode the environment itself is internal
     externalIngress: true
-    corsEnabled: true
-    livenessProbePath: '/'
+    corsAllowedOrigins: apiCorsAllowedOrigins
+    livenessProbePath: '/healthz'
+    readinessProbePath: '/readyz'
+    startupProbePath: '/healthz'
+    // Graceful drain of in-flight executions on scale-in and revision changes (EXECUTION_DRAIN_SECONDS)
+    terminationGracePeriodSeconds: 300
     cpuCores: 2
     memoryInGB: '4Gi'
     minReplicas: 1
@@ -694,7 +852,7 @@ module apiContainerApp 'modules/container-app.bicep' = {
         name: 'AZURE_CLIENT_ID'
         value: userAssignedIdentity.outputs.clientId
       }
-    ], aiModelEnvironmentVariables)
+    ], aiModelEnvironmentVariables, apiSecurityEnvironmentVariables)
     tags: union(tags, { 'azd-service-name': 'api' })
   }
   dependsOn: [
@@ -703,7 +861,7 @@ module apiContainerApp 'modules/container-app.bicep' = {
 }
 
 // ========== WORKER CONTAINER APP ==========
-module workerContainerApp 'modules/container-app.bicep' = {
+module workerContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
   name: 'ca-worker-${resourceToken}'
   params: {
     name: workerContainerAppName
@@ -712,9 +870,10 @@ module workerContainerApp 'modules/container-app.bicep' = {
     containerRegistryServer: containerRegistry.outputs.loginServer
     managedIdentityId: userAssignedIdentity.outputs.resourceId
     targetPort: workerContainerAppTargetPort
-    externalIngress: true
-    corsEnabled: true
-    livenessProbePath: '/'
+    // Health/status endpoints are only reachable inside the Container Apps environment
+    externalIngress: false
+    livenessProbePath: '/health'
+    terminationGracePeriodSeconds: 120
     cpuCores: 2
     memoryInGB: '4Gi'
     minReplicas: 1
@@ -740,28 +899,30 @@ module workerContainerApp 'modules/container-app.bicep' = {
   ]
 }
 
-// ========== API CONTAINER APP ==========
-module webContainerApp 'modules/container-app.bicep' = {
+// ========== WEB CONTAINER APP ==========
+module webContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
   name: 'ca-web-${resourceToken}'
   params: {
     name: webContainerAppName
     location: containerAppsEnvironment!.outputs.location
     containerAppsEnvId: containerAppsEnvironment!.outputs.resourceId
     containerRegistryServer: containerRegistry.outputs.loginServer
-    managedIdentityId: userAssignedIdentity.outputs.resourceId
+    managedIdentityId: webIdentity!.outputs.resourceId
     targetPort: 8080
     externalIngress: true
-    corsEnabled: true
     livenessProbePath: '/'
+    readinessProbePath: '/'
     cpuCores: 1
     memoryInGB: '2Gi'
     minReplicas: 1
     maxReplicas: 1
+    // Rendered into /config.js and the nginx Content-Security-Policy at container start
     environmentVariables: [
-      {
-        name: 'VITE_API_BASE_URL'
-        value: 'https://${apiContainerApp.outputs.fqdn}/api/'
-      }
+      { name: 'API_BASE_URL', value: 'https://${apiContainerApp.outputs.fqdn}/api/' }
+      { name: 'AUTH_ENABLED', value: 'true' }
+      { name: 'ENTRA_TENANT_ID', value: entraTenantId }
+      { name: 'ENTRA_CLIENT_ID', value: entraWebClientId }
+      { name: 'ENTRA_API_SCOPE', value: entraApiScope }
     ]
     tags: union(tags, { 'azd-service-name': 'web' })
   }
@@ -782,8 +943,15 @@ output AZURE_CONTAINER_REGISTRY_NAME string = containerRegistry.outputs.name
 
 // Service endpoints
 output API_ENDPOINT string = 'https://${apiContainerApp.outputs.fqdn}'
-output WORKER_ENDPOINT string = 'https://${workerContainerApp.outputs.fqdn}'
-output WEB_ENDPOINT string = 'https://${webContainerApp.outputs.fqdn}'
+output WORKER_ENDPOINT string = isFullProfile ? 'https://${workerContainerApp!.outputs.fqdn}' : ''
+output WEB_ENDPOINT string = isFullProfile ? 'https://${webContainerApp!.outputs.fqdn}' : ''
+output API_CORS_ALLOWED_ORIGINS string = join(apiCorsAllowedOrigins, ',')
+output DEPLOYMENT_PROFILE string = deploymentProfile
+
+// Security outputs
+output AZURE_KEY_VAULT_NAME string = keyVault.outputs.name
+output AZURE_KEY_VAULT_URL string = keyVault.outputs.vaultUri
+output ENTRA_API_SCOPE string = entraApiScope
 
 // Resource outputs
 output COSMOS_DB_ENDPOINT string = cosmos.outputs.cosmosEndpoint

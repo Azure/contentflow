@@ -532,9 +532,11 @@ Main infrastructure template that provisions:
 - Cosmos DB with all required containers
 - App Configuration Store
 - AI Foundry Hub & Project
-- Log Analytics & Application Insights
-- Container Apps (api, worker, web)
-- All necessary role assignments
+- Log Analytics & Application Insights (created in both modes unless existing ones are supplied)
+- Key Vault for pipeline secrets (RBAC, soft delete, purge protection)
+- Operational alert rules (failed, abandoned and recovered executions, API errors, auth failures)
+- Container Apps (api; plus worker and web in the `full` deployment profile)
+- Least-privilege role assignments (see [Authentication, authorization and enterprise controls](#authentication-authorization-and-enterprise-controls))
 
 **Scope**: Resource Group-level deployment  
 **Compatible**: Azure Developer CLI (azd)
@@ -551,13 +553,19 @@ Each module is a reusable component:
 - **log-analytics-ws.bicep**: Log Analytics Workspace
 - **storage.bicep**: Storage Account with blob container and queue
 - **user-assigned-identity.bicep**: Managed Identity
+- **key-vault.bicep**: Key Vault for `${keyvault:<secret-name>}` references in executor settings
+- **alerts.bicep**: Scheduled query alert rules and an optional e-mail action group
 - **ai-foundry.bicep**: AI Foundry Hub and Project, plus the configurable chat and Content Understanding model deployments (see [AI Model Configuration](#ai-model-configuration))
 
 ## Scripts
 
-All scripts are bash scripts designed to run as azd hooks.
+Scripts are designed to run as azd hooks.
 
 ### Hook Execution Order
+
+0. **entra_app_registrations.py preprovision / postprovision** (wired in `azure.yaml`) - Creates or
+   updates the Microsoft Entra app registrations before provisioning, and registers the web app origin
+   as a sign-in redirect URI afterwards. See [Authentication, authorization and enterprise controls](#authentication-authorization-and-enterprise-controls).
 
 1. **pre-provision.sh** - Before infrastructure provisioning
    - Checks for required tools (az, azd)
@@ -773,14 +781,108 @@ If a model deployment already exists with a different SKU or capacity, set the m
 
 > **Note:** Changing the model only adds a new model deployment. Previously deployed models (e.g. `gpt-4.1-mini`, `gpt-4.1`) are not removed from the AI Foundry account.
 
+## Authentication, authorization and enterprise controls
+
+### Microsoft Entra ID
+
+Every API endpoint (except the anonymous `/healthz` and `/readyz` probes) requires a Microsoft Entra
+access token for the ContentFlow API, and the web app requires sign-in. The `preprovision` hook
+(`infra/scripts/entra_app_registrations.py`) creates or updates, idempotently:
+
+| App registration | Purpose |
+|---|---|
+| `contentflow-api-<env>` | Exposes the `user_impersonation` scope (`api://<api-client-id>/user_impersonation`) and the app roles below. Its service principal requires role assignment, so only assigned users and workloads can obtain tokens. |
+| `contentflow-web-<env>` | Single-page app used by the web UI. Pre-authorized for the API scope (no consent prompt). Its redirect URI is set to the web app origin after provisioning. |
+
+The signed-in deploying user is assigned `ContentFlow.Admin` (override with
+`azd env set ENTRA_DEPLOYER_ROLES "ContentFlow.Author,ContentFlow.Operator"`). The hook needs permission
+to create app registrations; to use registrations managed elsewhere instead:
+
+```bash
+azd env set ENTRA_SETUP false
+azd env set ENTRA_API_CLIENT_ID <api-app-client-id>
+azd env set ENTRA_WEB_CLIENT_ID <web-spa-client-id>
+```
+
+The API validates the token signature (tenant signing keys), issuer, tenant (`tid`), audience, expiry,
+scope (delegated tokens) or app role (application tokens), and that the calling client application is
+approved (`AUTH_ALLOWED_CLIENT_APP_IDS`: the web app plus `AUTH_ALLOWED_CLIENT_APP_IDS` from the azd
+environment). The caller's identity is recorded on pipelines and executions and in audit events.
+
+| App role | Grants |
+|---|---|
+| `ContentFlow.Reader` | Read pipelines (credentials redacted), the executor catalog, vaults and all executions |
+| `ContentFlow.Operator` | Execute approved pipelines; read and cancel **own** executions |
+| `ContentFlow.Author` | Create and update pipelines and vaults |
+| `ContentFlow.Approver` | Approve the current revision of a pipeline (not one they authored) |
+| `ContentFlow.Admin` | Everything, including delete |
+
+Assign roles to users or groups in **Entra ID > Enterprise applications > contentflow-api-&lt;env&gt; >
+Users and groups**. For a calling workload (managed identity or service principal), assign an app role
+and approve its client id:
+
+```bash
+API_SP_ID=$(az ad sp list --filter "appId eq '$(azd env get-value ENTRA_API_CLIENT_ID)'" --query "[0].id" -o tsv)
+OPERATOR_ROLE_ID=58e0c369-22f9-450b-8276-0f4bb420d269   # ContentFlow.Operator
+az rest --method POST --url "https://graph.microsoft.com/v1.0/servicePrincipals/$API_SP_ID/appRoleAssignedTo" \
+  --body "{\"principalId\": \"<workload-sp-object-id>\", \"resourceId\": \"$API_SP_ID\", \"appRoleId\": \"$OPERATOR_ROLE_ID\"}"
+azd env set AUTH_ALLOWED_CLIENT_APP_IDS <workload-client-id>
+azd provision
+```
+
+The workload then requests a token for `api://<api-client-id>/.default`.
+
+### Security and governance settings
+
+| azd environment variable | Default | Description |
+|---|---|---|
+| `ENTRA_SETUP` | `true` | Create/update app registrations in the `preprovision` hook |
+| `ENTRA_TENANT_ID` / `ENTRA_API_CLIENT_ID` / `ENTRA_WEB_CLIENT_ID` | set by the hook | App registration identifiers |
+| `AUTH_ALLOWED_CLIENT_APP_IDS` | *(empty)* | Additional approved client applications (comma-separated) |
+| `API_ADDITIONAL_CORS_ORIGINS` | *(empty)* | Additional browser origins allowed to call the API (the web app origin is always allowed) |
+| `PIPELINE_APPROVAL_REQUIRED` | `true` | Only an approved pipeline revision can be executed |
+| `PIPELINE_ALLOW_SELF_APPROVAL` | `false` | Allow authors to approve their own revisions |
+| `PIPELINE_AUTHORING_ENABLED` | `true` | Allow pipeline create/update/approve/delete through the API |
+| `DEPLOYMENT_PROFILE` | `full` | `full` (API, worker, web, vaults) or `api-only` (execute-only API; deploy with `azd deploy api`) |
+| `EXECUTION_RETENTION_DAYS` | `90` | Execution records (Cosmos DB TTL) and result artifacts (blob lifecycle) retention; `0` keeps them |
+| `ENABLE_ZONE_REDUNDANCY` | `false` | Zone-redundant Cosmos DB, Storage (ZRS) and Container Registry (Premium); the Container Apps environment too in AILZ mode. Confirm against your availability requirement. Converting existing LRS storage requires a separate migration. |
+| `ALERT_EMAIL` | *(empty)* | E-mail address for operational alerts |
+| `KEY_VAULT_ENABLE_PURGE_PROTECTION` | `true` | Key Vault purge protection |
+
+### Secrets
+
+Executor settings that hold credentials (`api_key`, `*_account_key`, `password`, `sas_token`, ...) must
+reference a secret rather than contain it: `${keyvault:<secret-name>}` (resolved from the provisioned Key
+Vault with the workload identity) or `${ENV_VAR}`. The API rejects pipelines with literal credentials and
+redacts legacy literal values on read. Add secrets with:
+
+```bash
+az keyvault secret set --vault-name $(azd env get-value AZURE_KEY_VAULT_NAME) --name search-api-key --value "<value>"
+```
+
+### Network and identity
+
+- API: external ingress in `basic` mode (browsers call it directly); private in `ailz-integrated` mode.
+  CORS is an explicit allowlist (web origin), without credentials, at both the Container Apps ingress and
+  the application.
+- Worker: internal ingress only. Web: external, with its own identity that can only pull images.
+- The workload identity has data-plane roles only: Storage Blob/Queue Data Contributor, Cosmos DB data
+  contributor, App Configuration Data Reader, Key Vault Secrets User, AcrPull and Azure AI User. It no
+  longer has storage `Contributor`, `AcrPush`/`AcrDelete` or `Log Analytics Contributor`. Role assignments
+  removed from the template are **not** deleted from existing deployments by `azd provision`; remove them
+  with `az role assignment delete`.
+- Durable execution: the API keeps at least one replica, drains in-flight executions for up to 240 s on
+  scale-in or revision changes (termination grace period 300 s), and recovers executions whose replica
+  disappeared once their lease expires.
+
 ## Best Practices
 
 1. **Naming**: Resources use uniqueString() for unique names
-2. **Security**: All services use managed identities
-3. **Monitoring**: Log Analytics and Application Insights enabled
-4. **Scaling**: Container Apps auto-scale based on HTTP traffic
+2. **Security**: Entra ID authentication and app roles on every API call; managed identities with least privilege
+3. **Monitoring**: Log Analytics, Application Insights, audit events and alert rules
+4. **Scaling**: Container Apps auto-scale based on HTTP traffic; executions are durable across scale-in
 5. **Configuration**: Centralized in App Configuration
-6. **Secrets**: Use Azure Key Vault (optional, configured)
+6. **Secrets**: Azure Key Vault references (`${keyvault:<name>}`); literal credentials are rejected
 
 ## Troubleshooting
 

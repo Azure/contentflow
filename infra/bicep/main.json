@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "2627563621588384117"
+      "templateHash": "10803208006585141107"
     }
   },
   "parameters": {
@@ -322,10 +322,105 @@
       "metadata": {
         "description": "Content Understanding embedding model capacity (thousands of tokens per minute)"
       }
+    },
+    "entraTenantId": {
+      "type": "string",
+      "defaultValue": "[tenant().tenantId]",
+      "metadata": {
+        "description": "Microsoft Entra tenant that issues tokens for the API. Defaults to the deployment tenant."
+      }
+    },
+    "entraApiClientId": {
+      "type": "string",
+      "minLength": 1,
+      "metadata": {
+        "description": "Client (application) ID of the ContentFlow API app registration"
+      }
+    },
+    "entraWebClientId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Client (application) ID of the ContentFlow web single-page app registration"
+      }
+    },
+    "authAllowedClientAppIds": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Additional client application IDs approved to call the API (e.g. calling workloads), comma-separated"
+      }
+    },
+    "apiAdditionalCorsOrigins": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Additional browser origins allowed to call the API, comma-separated (the web app origin is always allowed)"
+      }
+    },
+    "pipelineApprovalRequired": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Require an approved pipeline revision before execution"
+      }
+    },
+    "pipelineAllowSelfApproval": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Allow the author of a pipeline revision to approve it (disables separation of duties)"
+      }
+    },
+    "pipelineAuthoringEnabled": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Allow pipeline authoring (create, update, approve, delete) through the API"
+      }
+    },
+    "deploymentProfile": {
+      "type": "string",
+      "defaultValue": "full",
+      "allowedValues": [
+        "full",
+        "api-only"
+      ],
+      "metadata": {
+        "description": "Deployment profile: full (API, worker, web, vaults) or api-only (execute-only API surface)"
+      }
+    },
+    "enableZoneRedundancy": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Enable zone redundancy for Cosmos DB, Storage and the Container Registry (and the Container Apps environment in AILZ mode)"
+      }
+    },
+    "executionRetentionDays": {
+      "type": "int",
+      "defaultValue": 90,
+      "minValue": 0,
+      "metadata": {
+        "description": "Days to retain execution records and result artifacts (0 keeps them indefinitely)"
+      }
+    },
+    "alertEmail": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Email address that receives operational alerts (optional)"
+      }
+    },
+    "keyVaultEnablePurgeProtection": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Enable Key Vault purge protection"
+      }
     }
   },
   "variables": {
-    "isBasic": "[equals(parameters('deploymentMode'), 'basic')]",
     "isAILZIntegrated": "[equals(parameters('deploymentMode'), 'ailz-integrated')]",
     "ailzValidation": "[if(variables('isAILZIntegrated'), createObject('vnetRequired', coalesce(not(empty(parameters('existingVnetResourceId'))), fail('existingVnetResourceId is required for ailz-integrated mode')), 'peSubnetRequired', coalesce(not(empty(parameters('privateEndpointSubnetName'))), fail('privateEndpointSubnetName is required for ailz-integrated mode')), 'caSubnetRequired', coalesce(not(empty(parameters('containerAppsSubnetName'))), fail('containerAppsSubnetName is required for ailz-integrated mode')), 'cognitiveServicesPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingCognitiveServicesPrivateDnsZoneId'))), fail('existingCognitiveServicesPrivateDnsZoneId is required for ailz-integrated mode')), 'blobPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingBlobPrivateDnsZoneId'))), fail('existingBlobPrivateDnsZoneId is required for ailz-integrated mode')), 'cosmosPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingCosmosPrivateDnsZoneId'))), fail('existingCosmosPrivateDnsZoneId is required for ailz-integrated mode')), 'appConfigPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingAppConfigPrivateDnsZoneId'))), fail('existingAppConfigPrivateDnsZoneId is required for ailz-integrated mode')), 'acrPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingAcrPrivateDnsZoneId'))), fail('existingAcrPrivateDnsZoneId is required for ailz-integrated mode')), 'containerAppsEnvPrivateDnsZoneRequired', coalesce(not(empty(parameters('existingContainerAppsEnvPrivateDnsZoneId'))), fail('existingContainerAppsEnvPrivateDnsZoneId is required for ailz-integrated mode')), 'queuePrivateDnsZoneRequired', coalesce(not(empty(parameters('existingQueuePrivateDnsZoneId'))), fail('existingQueuePrivateDnsZoneId is required for ailz-integrated mode'))), createObject())]",
     "tags": {
@@ -346,8 +441,16 @@
     "apiContainerAppName": "[format('api-{0}', variables('resourceToken'))]",
     "workerContainerAppName": "[format('worker-{0}', variables('resourceToken'))]",
     "webContainerAppName": "[format('web-{0}', variables('resourceToken'))]",
-    "shouldCreateLogAnalytics": "[and(variables('isBasic'), empty(parameters('existingLogAnalyticsWorkspaceId')))]",
-    "shouldCreateAppInsights": "[and(variables('isBasic'), empty(parameters('existingAppInsightsId')))]"
+    "webIdentityName": "[format('id-web-{0}', variables('resourceToken'))]",
+    "keyVaultName": "[format('kv-{0}', variables('resourceToken'))]",
+    "isFullProfile": "[equals(parameters('deploymentProfile'), 'full')]",
+    "executionArtifactsPrefix": "executions",
+    "deployerPrincipalType": "[if(empty(coalesce(tryGet(deployer(), 'userPrincipalName'), '')), 'ServicePrincipal', 'User')]",
+    "shouldCreateLogAnalytics": "[empty(parameters('existingLogAnalyticsWorkspaceId'))]",
+    "logAnalyticsWorkspaceResourceId": "[if(variables('shouldCreateLogAnalytics'), resourceId('Microsoft.OperationalInsights/workspaces', variables('logAnalyticsWorkspaceName')), parameters('existingLogAnalyticsWorkspaceId'))]",
+    "shouldCreateAppInsights": "[empty(parameters('existingAppInsightsId'))]",
+    "apiAllowedClientAppIds": "[join(map(filter(concat(createArray(parameters('entraWebClientId')), split(parameters('authAllowedClientAppIds'), ',')), lambda('id', not(empty(trim(lambdaVariables('id')))))), lambda('id', trim(lambdaVariables('id')))), ',')]",
+    "entraApiScope": "[format('api://{0}/user_impersonation', parameters('entraApiClientId'))]"
   },
   "resources": {
     "userAssignedIdentity": {
@@ -905,24 +1008,19 @@
         }
       }
     },
-    "logAnalytics": {
-      "condition": "[variables('shouldCreateLogAnalytics')]",
+    "webIdentity": {
+      "condition": "[variables('isFullProfile')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
-      "name": "[format('logAnalytics-{0}', variables('resourceToken'))]",
+      "name": "[format('webIdentity-{0}', variables('resourceToken'))]",
       "properties": {
         "expressionEvaluationOptions": {
           "scope": "inner"
         },
         "mode": "Incremental",
         "parameters": {
-          "logAnalyticsWorkspaceName": {
-            "value": "[variables('logAnalyticsWorkspaceName')]"
-          },
-          "roleAssignedManagedIdentityPrincipalIds": {
-            "value": [
-              "[reference('userAssignedIdentity').outputs.principalId.value]"
-            ]
+          "userAssignedIdentityName": {
+            "value": "[variables('webIdentityName')]"
           },
           "location": {
             "value": "[parameters('location')]"
@@ -939,7 +1037,563 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "10279504069550152842"
+              "templateHash": "16120951153030014588"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Optional: Location for all resources. Default is the resource group location"
+              }
+            },
+            "userAssignedIdentityName": {
+              "type": "string",
+              "metadata": {
+                "description": "Required: User Assigned Identity name"
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Optional: Tags for resources"
+              }
+            }
+          },
+          "resources": {
+            "userAssignedIdentity": {
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "[format('userAssignedIdentity-{0}', uniqueString('userAssignedIdentity', deployment().name))]",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "name": {
+                    "value": "[parameters('userAssignedIdentityName')]"
+                  },
+                  "location": {
+                    "value": "[parameters('location')]"
+                  },
+                  "tags": {
+                    "value": "[parameters('tags')]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "languageVersion": "2.0",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.34.44.8038",
+                      "templateHash": "16707109626832623586"
+                    },
+                    "name": "User Assigned Identities",
+                    "description": "This module deploys a User Assigned Identity."
+                  },
+                  "definitions": {
+                    "federatedIdentityCredentialType": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "metadata": {
+                            "description": "Required. The name of the federated identity credential."
+                          }
+                        },
+                        "audiences": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "metadata": {
+                            "description": "Required. The list of audiences that can appear in the issued token."
+                          }
+                        },
+                        "issuer": {
+                          "type": "string",
+                          "metadata": {
+                            "description": "Required. The URL of the issuer to be trusted."
+                          }
+                        },
+                        "subject": {
+                          "type": "string",
+                          "metadata": {
+                            "description": "Required. The identifier of the external identity."
+                          }
+                        }
+                      },
+                      "metadata": {
+                        "__bicep_export!": true,
+                        "description": "The type for the federated identity credential."
+                      }
+                    },
+                    "lockType": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "nullable": true,
+                          "metadata": {
+                            "description": "Optional. Specify the name of lock."
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "allowedValues": [
+                            "CanNotDelete",
+                            "None",
+                            "ReadOnly"
+                          ],
+                          "nullable": true,
+                          "metadata": {
+                            "description": "Optional. Specify the type of lock."
+                          }
+                        }
+                      },
+                      "metadata": {
+                        "description": "An AVM-aligned type for a lock.",
+                        "__bicep_imported_from!": {
+                          "sourceTemplate": "br:mcr.microsoft.com/bicep/avm/utl/types/avm-common-types:0.5.1"
+                        }
+                      }
+                    },
+                    "roleAssignmentType": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "nullable": true,
+                          "metadata": {
+                            "description": "Optional. The name (as GUID) of the role assignment. If not provided, a GUID will be generated."
+                          }
+                        },
+                        "roleDefinitionIdOrName": {
+                          "type": "string",
+                          "metadata": {
+                            "description": "Required. The role to assign. You can provide either the display name of the role definition, the role definition GUID, or its fully qualified ID in the following format: '/providers/Microsoft.Authorization/roleDefinitions/c2f4ef07-c644-48eb-af81-4b1b4947fb11'."
+                          }
+                        },
+                        "principalId": {
+                          "type": "string",
+                          "metadata": {
+                            "description": "Required. The principal ID of the principal (user/group/identity) to assign the role to."
+                          }
+                        },
+                        "principalType": {
+                          "type": "string",
+                          "allowedValues": [
+                            "Device",
+                            "ForeignGroup",
+                            "Group",
+                            "ServicePrincipal",
+                            "User"
+                          ],
+                          "nullable": true,
+                          "metadata": {
+                            "description": "Optional. The principal type of the assigned principal ID."
+                          }
+                        },
+                        "description": {
+                          "type": "string",
+                          "nullable": true,
+                          "metadata": {
+                            "description": "Optional. The description of the role assignment."
+                          }
+                        },
+                        "condition": {
+                          "type": "string",
+                          "nullable": true,
+                          "metadata": {
+                            "description": "Optional. The conditions on the role assignment. This limits the resources it can be assigned to. e.g.: @Resource[Microsoft.Storage/storageAccounts/blobServices/containers:ContainerName] StringEqualsIgnoreCase \"foo_storage_container\"."
+                          }
+                        },
+                        "conditionVersion": {
+                          "type": "string",
+                          "allowedValues": [
+                            "2.0"
+                          ],
+                          "nullable": true,
+                          "metadata": {
+                            "description": "Optional. Version of the condition."
+                          }
+                        },
+                        "delegatedManagedIdentityResourceId": {
+                          "type": "string",
+                          "nullable": true,
+                          "metadata": {
+                            "description": "Optional. The Resource Id of the delegated managed identity resource."
+                          }
+                        }
+                      },
+                      "metadata": {
+                        "description": "An AVM-aligned type for a role assignment.",
+                        "__bicep_imported_from!": {
+                          "sourceTemplate": "br:mcr.microsoft.com/bicep/avm/utl/types/avm-common-types:0.5.1"
+                        }
+                      }
+                    }
+                  },
+                  "parameters": {
+                    "name": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Required. Name of the User Assigned Identity."
+                      }
+                    },
+                    "location": {
+                      "type": "string",
+                      "defaultValue": "[resourceGroup().location]",
+                      "metadata": {
+                        "description": "Optional. Location for all resources."
+                      }
+                    },
+                    "federatedIdentityCredentials": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/definitions/federatedIdentityCredentialType"
+                      },
+                      "nullable": true,
+                      "metadata": {
+                        "description": "Optional. The federated identity credentials list to indicate which token from the external IdP should be trusted by your application. Federated identity credentials are supported on applications only. A maximum of 20 federated identity credentials can be added per application object."
+                      }
+                    },
+                    "lock": {
+                      "$ref": "#/definitions/lockType",
+                      "nullable": true,
+                      "metadata": {
+                        "description": "Optional. The lock settings of the service."
+                      }
+                    },
+                    "roleAssignments": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/definitions/roleAssignmentType"
+                      },
+                      "nullable": true,
+                      "metadata": {
+                        "description": "Optional. Array of role assignments to create."
+                      }
+                    },
+                    "tags": {
+                      "type": "object",
+                      "nullable": true,
+                      "metadata": {
+                        "description": "Optional. Tags of the resource."
+                      }
+                    },
+                    "enableTelemetry": {
+                      "type": "bool",
+                      "defaultValue": true,
+                      "metadata": {
+                        "description": "Optional. Enable/Disable usage telemetry for module."
+                      }
+                    }
+                  },
+                  "variables": {
+                    "copy": [
+                      {
+                        "name": "formattedRoleAssignments",
+                        "count": "[length(coalesce(parameters('roleAssignments'), createArray()))]",
+                        "input": "[union(coalesce(parameters('roleAssignments'), createArray())[copyIndex('formattedRoleAssignments')], createObject('roleDefinitionId', coalesce(tryGet(variables('builtInRoleNames'), coalesce(parameters('roleAssignments'), createArray())[copyIndex('formattedRoleAssignments')].roleDefinitionIdOrName), if(contains(coalesce(parameters('roleAssignments'), createArray())[copyIndex('formattedRoleAssignments')].roleDefinitionIdOrName, '/providers/Microsoft.Authorization/roleDefinitions/'), coalesce(parameters('roleAssignments'), createArray())[copyIndex('formattedRoleAssignments')].roleDefinitionIdOrName, subscriptionResourceId('Microsoft.Authorization/roleDefinitions', coalesce(parameters('roleAssignments'), createArray())[copyIndex('formattedRoleAssignments')].roleDefinitionIdOrName)))))]"
+                      }
+                    ],
+                    "builtInRoleNames": {
+                      "Contributor": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b24988ac-6180-42a0-ab88-20f7382dd24c')]",
+                      "Managed Identity Contributor": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'e40ec5ca-96e0-45a2-b4ff-59039f2c2b59')]",
+                      "Managed Identity Operator": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f1a07417-d97a-45cb-824c-7a7467783830')]",
+                      "Owner": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '8e3af657-a8ff-443c-a75c-2fe8c4bcb635')]",
+                      "Reader": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'acdd72a7-3385-48ef-bd42-f606fba81ae7')]",
+                      "Role Based Access Control Administrator": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f58310d9-a9f6-439a-9e8d-f62e7b41a168')]",
+                      "User Access Administrator": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '18d7d88d-d35e-4fb5-a5c3-7773c20a72d9')]"
+                    }
+                  },
+                  "resources": {
+                    "avmTelemetry": {
+                      "condition": "[parameters('enableTelemetry')]",
+                      "type": "Microsoft.Resources/deployments",
+                      "apiVersion": "2024-03-01",
+                      "name": "[format('46d3xbcp.res.managedidentity-userassignedidentity.{0}.{1}', replace('0.4.1', '.', '-'), substring(uniqueString(deployment().name, parameters('location')), 0, 4))]",
+                      "properties": {
+                        "mode": "Incremental",
+                        "template": {
+                          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                          "contentVersion": "1.0.0.0",
+                          "resources": [],
+                          "outputs": {
+                            "telemetry": {
+                              "type": "String",
+                              "value": "For more information, see https://aka.ms/avm/TelemetryInfo"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "userAssignedIdentity": {
+                      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+                      "apiVersion": "2024-11-30",
+                      "name": "[parameters('name')]",
+                      "location": "[parameters('location')]",
+                      "tags": "[parameters('tags')]"
+                    },
+                    "userAssignedIdentity_lock": {
+                      "condition": "[and(not(empty(coalesce(parameters('lock'), createObject()))), not(equals(tryGet(parameters('lock'), 'kind'), 'None')))]",
+                      "type": "Microsoft.Authorization/locks",
+                      "apiVersion": "2020-05-01",
+                      "scope": "[format('Microsoft.ManagedIdentity/userAssignedIdentities/{0}', parameters('name'))]",
+                      "name": "[coalesce(tryGet(parameters('lock'), 'name'), format('lock-{0}', parameters('name')))]",
+                      "properties": {
+                        "level": "[coalesce(tryGet(parameters('lock'), 'kind'), '')]",
+                        "notes": "[if(equals(tryGet(parameters('lock'), 'kind'), 'CanNotDelete'), 'Cannot delete resource or child resources.', 'Cannot delete or modify the resource or child resources.')]"
+                      },
+                      "dependsOn": [
+                        "userAssignedIdentity"
+                      ]
+                    },
+                    "userAssignedIdentity_roleAssignments": {
+                      "copy": {
+                        "name": "userAssignedIdentity_roleAssignments",
+                        "count": "[length(coalesce(variables('formattedRoleAssignments'), createArray()))]"
+                      },
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[format('Microsoft.ManagedIdentity/userAssignedIdentities/{0}', parameters('name'))]",
+                      "name": "[coalesce(tryGet(coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()], 'name'), guid(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name')), coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()].principalId, coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()].roleDefinitionId))]",
+                      "properties": {
+                        "roleDefinitionId": "[coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()].roleDefinitionId]",
+                        "principalId": "[coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()].principalId]",
+                        "description": "[tryGet(coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()], 'description')]",
+                        "principalType": "[tryGet(coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()], 'principalType')]",
+                        "condition": "[tryGet(coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()], 'condition')]",
+                        "conditionVersion": "[if(not(empty(tryGet(coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()], 'condition'))), coalesce(tryGet(coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()], 'conditionVersion'), '2.0'), null())]",
+                        "delegatedManagedIdentityResourceId": "[tryGet(coalesce(variables('formattedRoleAssignments'), createArray())[copyIndex()], 'delegatedManagedIdentityResourceId')]"
+                      },
+                      "dependsOn": [
+                        "userAssignedIdentity"
+                      ]
+                    },
+                    "userAssignedIdentity_federatedIdentityCredentials": {
+                      "copy": {
+                        "name": "userAssignedIdentity_federatedIdentityCredentials",
+                        "count": "[length(coalesce(parameters('federatedIdentityCredentials'), createArray()))]",
+                        "mode": "serial",
+                        "batchSize": 1
+                      },
+                      "type": "Microsoft.Resources/deployments",
+                      "apiVersion": "2022-09-01",
+                      "name": "[format('{0}-UserMSI-FederatedIdentityCred-{1}', uniqueString(deployment().name, parameters('location')), copyIndex())]",
+                      "properties": {
+                        "expressionEvaluationOptions": {
+                          "scope": "inner"
+                        },
+                        "mode": "Incremental",
+                        "parameters": {
+                          "name": {
+                            "value": "[coalesce(parameters('federatedIdentityCredentials'), createArray())[copyIndex()].name]"
+                          },
+                          "userAssignedIdentityName": {
+                            "value": "[parameters('name')]"
+                          },
+                          "audiences": {
+                            "value": "[coalesce(parameters('federatedIdentityCredentials'), createArray())[copyIndex()].audiences]"
+                          },
+                          "issuer": {
+                            "value": "[coalesce(parameters('federatedIdentityCredentials'), createArray())[copyIndex()].issuer]"
+                          },
+                          "subject": {
+                            "value": "[coalesce(parameters('federatedIdentityCredentials'), createArray())[copyIndex()].subject]"
+                          }
+                        },
+                        "template": {
+                          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                          "contentVersion": "1.0.0.0",
+                          "metadata": {
+                            "_generator": {
+                              "name": "bicep",
+                              "version": "0.34.44.8038",
+                              "templateHash": "13656021764446440473"
+                            },
+                            "name": "User Assigned Identity Federated Identity Credential",
+                            "description": "This module deploys a User Assigned Identity Federated Identity Credential."
+                          },
+                          "parameters": {
+                            "userAssignedIdentityName": {
+                              "type": "string",
+                              "metadata": {
+                                "description": "Conditional. The name of the parent user assigned identity. Required if the template is used in a standalone deployment."
+                              }
+                            },
+                            "name": {
+                              "type": "string",
+                              "metadata": {
+                                "description": "Required. The name of the secret."
+                              }
+                            },
+                            "audiences": {
+                              "type": "array",
+                              "metadata": {
+                                "description": "Required. The list of audiences that can appear in the issued token. Should be set to api://AzureADTokenExchange for Azure AD. It says what Microsoft identity platform should accept in the aud claim in the incoming token. This value represents Azure AD in your external identity provider and has no fixed value across identity providers - you might need to create a new application registration in your IdP to serve as the audience of this token."
+                              }
+                            },
+                            "issuer": {
+                              "type": "string",
+                              "metadata": {
+                                "description": "Required. The URL of the issuer to be trusted. Must match the issuer claim of the external token being exchanged."
+                              }
+                            },
+                            "subject": {
+                              "type": "string",
+                              "metadata": {
+                                "description": "Required. The identifier of the external software workload within the external identity provider. Like the audience value, it has no fixed format, as each IdP uses their own - sometimes a GUID, sometimes a colon delimited identifier, sometimes arbitrary strings. The value here must match the sub claim within the token presented to Azure AD."
+                              }
+                            }
+                          },
+                          "resources": [
+                            {
+                              "type": "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials",
+                              "apiVersion": "2024-11-30",
+                              "name": "[format('{0}/{1}', parameters('userAssignedIdentityName'), parameters('name'))]",
+                              "properties": {
+                                "audiences": "[parameters('audiences')]",
+                                "issuer": "[parameters('issuer')]",
+                                "subject": "[parameters('subject')]"
+                              }
+                            }
+                          ],
+                          "outputs": {
+                            "name": {
+                              "type": "string",
+                              "metadata": {
+                                "description": "The name of the federated identity credential."
+                              },
+                              "value": "[parameters('name')]"
+                            },
+                            "resourceId": {
+                              "type": "string",
+                              "metadata": {
+                                "description": "The resource ID of the federated identity credential."
+                              },
+                              "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials', parameters('userAssignedIdentityName'), parameters('name'))]"
+                            },
+                            "resourceGroupName": {
+                              "type": "string",
+                              "metadata": {
+                                "description": "The name of the resource group the federated identity credential was created in."
+                              },
+                              "value": "[resourceGroup().name]"
+                            }
+                          }
+                        }
+                      },
+                      "dependsOn": [
+                        "userAssignedIdentity"
+                      ]
+                    }
+                  },
+                  "outputs": {
+                    "name": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "The name of the user assigned identity."
+                      },
+                      "value": "[parameters('name')]"
+                    },
+                    "resourceId": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "The resource ID of the user assigned identity."
+                      },
+                      "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', parameters('name'))]"
+                    },
+                    "principalId": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "The principal ID (object ID) of the user assigned identity."
+                      },
+                      "value": "[reference('userAssignedIdentity').principalId]"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "The client ID (application ID) of the user assigned identity."
+                      },
+                      "value": "[reference('userAssignedIdentity').clientId]"
+                    },
+                    "resourceGroupName": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "The resource group the user assigned identity was deployed into."
+                      },
+                      "value": "[resourceGroup().name]"
+                    },
+                    "location": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "The location the resource was deployed into."
+                      },
+                      "value": "[reference('userAssignedIdentity', '2024-11-30', 'full').location]"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "outputs": {
+            "name": {
+              "type": "string",
+              "value": "[reference('userAssignedIdentity').outputs.name.value]"
+            },
+            "resourceId": {
+              "type": "string",
+              "value": "[reference('userAssignedIdentity').outputs.resourceId.value]"
+            },
+            "principalId": {
+              "type": "string",
+              "value": "[reference('userAssignedIdentity').outputs.principalId.value]"
+            },
+            "clientId": {
+              "type": "string",
+              "value": "[reference('userAssignedIdentity').outputs.clientId.value]"
+            }
+          }
+        }
+      }
+    },
+    "logAnalytics": {
+      "condition": "[variables('shouldCreateLogAnalytics')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('logAnalytics-{0}', variables('resourceToken'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "logAnalyticsWorkspaceName": {
+            "value": "[variables('logAnalyticsWorkspaceName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "12341882450627141437"
             }
           },
           "parameters": {
@@ -954,15 +1608,6 @@
               "type": "string",
               "metadata": {
                 "description": "Log Analytics workspace name"
-              }
-            },
-            "roleAssignedManagedIdentityPrincipalIds": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "metadata": {
-                "description": "User Assigned Identity that be given access to the Log Analytics Workspace"
               }
             },
             "tags": {
@@ -998,15 +1643,6 @@
                   },
                   "dataRetention": {
                     "value": 30
-                  },
-                  "roleAssignments": {
-                    "copy": [
-                      {
-                        "name": "value",
-                        "count": "[length(parameters('roleAssignedManagedIdentityPrincipalIds'))]",
-                        "input": "[createObject('principalId', parameters('roleAssignedManagedIdentityPrincipalIds')[copyIndex('value')], 'principalType', 'ServicePrincipal', 'roleDefinitionIdOrName', 'Log Analytics Contributor')]"
-                      }
-                    ]
                   }
                 },
                 "template": {
@@ -4092,10 +4728,7 @@
             }
           }
         }
-      },
-      "dependsOn": [
-        "userAssignedIdentity"
-      ]
+      }
     },
     "appInsights": {
       "condition": "[variables('shouldCreateAppInsights')]",
@@ -4114,7 +4747,7 @@
           "location": {
             "value": "[parameters('location')]"
           },
-          "logAnalyticsResourceId": "[if(not(empty(parameters('existingLogAnalyticsWorkspaceId'))), createObject('value', parameters('existingLogAnalyticsWorkspaceId')), if(variables('shouldCreateLogAnalytics'), createObject('value', reference('logAnalytics').outputs.resourceId.value), createObject('value', '')))]",
+          "logAnalyticsResourceId": "[if(variables('shouldCreateLogAnalytics'), createObject('value', reference('logAnalytics').outputs.resourceId.value), createObject('value', parameters('existingLogAnalyticsWorkspaceId')))]",
           "roleAssignedManagedIdentityPrincipalIds": {
             "value": [
               "[reference('userAssignedIdentity').outputs.principalId.value]"
@@ -4947,7 +5580,9 @@
           "blobPrivateDnsZoneId": "[if(variables('isAILZIntegrated'), createObject('value', variables('networkConfig').privateDnsZoneIds.blob), createObject('value', ''))]",
           "queuePrivateDnsZoneId": "[if(variables('isAILZIntegrated'), createObject('value', variables('networkConfig').privateDnsZoneIds.queue), createObject('value', ''))]",
           "publicNetworkAccess": "[if(variables('isAILZIntegrated'), createObject('value', 'Disabled'), createObject('value', 'Enabled'))]",
-          "logAnalyticsWorkspaceId": "[if(not(empty(parameters('existingLogAnalyticsWorkspaceId'))), createObject('value', parameters('existingLogAnalyticsWorkspaceId')), if(variables('shouldCreateLogAnalytics'), createObject('value', reference('logAnalytics').outputs.resourceId.value), createObject('value', '')))]",
+          "logAnalyticsWorkspaceId": "[if(variables('shouldCreateLogAnalytics'), createObject('value', reference('logAnalytics').outputs.resourceId.value), createObject('value', parameters('existingLogAnalyticsWorkspaceId')))]",
+          "skuName": "[if(parameters('enableZoneRedundancy'), createObject('value', 'Standard_ZRS'), createObject('value', 'Standard_LRS'))]",
+          "managementPolicyRules": "[if(greater(parameters('executionRetentionDays'), 0), createObject('value', createArray(createObject('name', 'expire-execution-artifacts', 'enabled', true(), 'type', 'Lifecycle', 'definition', createObject('filters', createObject('blobTypes', createArray('blockBlob'), 'prefixMatch', createArray(format('{0}/{1}/', parameters('docsContainerName'), variables('executionArtifactsPrefix')))), 'actions', createObject('baseBlob', createObject('delete', createObject('daysAfterModificationGreaterThan', parameters('executionRetentionDays')))))))), createObject('value', createArray()))]",
           "tags": {
             "value": "[variables('tags')]"
           }
@@ -4960,7 +5595,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "14817260536395683541"
+              "templateHash": "6828776573071666502"
             }
           },
           "parameters": {
@@ -5050,6 +5685,13 @@
                 "description": "Log Analytics Workspace ID for diagnostic settings"
               }
             },
+            "managementPolicyRules": {
+              "type": "array",
+              "defaultValue": [],
+              "metadata": {
+                "description": "Lifecycle management rules (e.g. retention of execution result artifacts)"
+              }
+            },
             "tags": {
               "type": "object",
               "defaultValue": {},
@@ -5060,15 +5702,6 @@
           },
           "variables": {
             "copy": [
-              {
-                "name": "accountRoleAssignments",
-                "count": "[length(parameters('roleAssignedManagedIdentityPrincipalIds'))]",
-                "input": {
-                  "principalId": "[parameters('roleAssignedManagedIdentityPrincipalIds')[copyIndex('accountRoleAssignments')]]",
-                  "principalType": "ServicePrincipal",
-                  "roleDefinitionIdOrName": "Contributor"
-                }
-              },
               {
                 "name": "blobRoleAssignments",
                 "count": "[length(parameters('roleAssignedManagedIdentityPrincipalIds'))]",
@@ -5160,6 +5793,7 @@
                       ]
                     }
                   },
+                  "managementPolicyRules": "[if(empty(parameters('managementPolicyRules')), createObject('value', null()), createObject('value', parameters('managementPolicyRules')))]",
                   "queueServices": {
                     "value": {
                       "queues": [
@@ -5171,7 +5805,7 @@
                     }
                   },
                   "roleAssignments": {
-                    "value": "[concat(variables('accountRoleAssignments'), variables('blobRoleAssignments'), variables('queueRoleAssignments'), variables('deployerRoleAssignments'))]"
+                    "value": "[concat(variables('blobRoleAssignments'), variables('queueRoleAssignments'), variables('deployerRoleAssignments'))]"
                   },
                   "tags": {
                     "value": "[parameters('tags')]"
@@ -11939,11 +12573,17 @@
             "value": "[parameters('cosmosDbName')]"
           },
           "cosmosDBContainerNames": {
-            "value": "[parameters('cosmosDBContainerNames')]"
+            "copy": [
+              {
+                "name": "value",
+                "count": "[length(parameters('cosmosDBContainerNames'))]",
+                "input": "[union(parameters('cosmosDBContainerNames')[copyIndex('value')], if(and(equals(parameters('cosmosDBContainerNames')[copyIndex('value')].name, 'pipeline_executions'), greater(parameters('executionRetentionDays'), 0)), createObject('defaultTtl', mul(parameters('executionRetentionDays'), 86400)), createObject()))]"
+              }
+            ]
           },
           "cosmosDBDataContributorPrincipalIds": "[if(not(empty(parameters('principalId'))), createObject('value', createArray(reference('userAssignedIdentity').outputs.principalId.value, parameters('principalId'))), createObject('value', createArray(reference('userAssignedIdentity').outputs.principalId.value)))]",
           "zoneRedundant": {
-            "value": false
+            "value": "[parameters('enableZoneRedundancy')]"
           },
           "enablePrivateEndpoint": {
             "value": "[variables('isAILZIntegrated')]"
@@ -11963,7 +12603,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "14754790171441951466"
+              "templateHash": "12488573535573238794"
             }
           },
           "parameters": {
@@ -12113,7 +12753,8 @@
                               "paths": [
                                 "[parameters('cosmosDBContainerNames')[copyIndex('containers')].partitionKey]"
                               ],
-                              "kind": "Hash"
+                              "kind": "Hash",
+                              "defaultTtl": "[tryGet(parameters('cosmosDBContainerNames')[copyIndex('containers')], 'defaultTtl')]"
                             }
                           }
                         ],
@@ -18656,7 +19297,7 @@
               {
                 "contentType": "text/plain",
                 "name": "contentflow.api.LOG_LEVEL",
-                "value": "DEBUG"
+                "value": "INFO"
               },
               {
                 "contentType": "text/plain",
@@ -18676,17 +19317,17 @@
               {
                 "contentType": "text/plain",
                 "name": "contentflow.api.CORS_ALLOW_CREDENTIALS",
-                "value": "true"
+                "value": "false"
               },
               {
                 "contentType": "text/plain",
                 "name": "contentflow.api.CORS_ALLOW_ORIGINS",
-                "value": "*"
+                "value": "[join(concat(if(variables('isFullProfile'), createArray(format('https://{0}.{1}', variables('webContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value)), createArray()), map(filter(split(parameters('apiAdditionalCorsOrigins'), ','), lambda('origin', not(empty(trim(lambdaVariables('origin')))))), lambda('origin', trim(lambdaVariables('origin'))))), ',')]"
               },
               {
                 "contentType": "text/plain",
                 "name": "contentflow.api.WORKER_ENGINE_API_ENDPOINT",
-                "value": "[format('https://{0}', reference('workerContainerApp').outputs.fqdn.value)]"
+                "value": "[if(variables('isFullProfile'), format('https://{0}', reference('workerContainerApp').outputs.fqdn.value), '')]"
               },
               {
                 "contentType": "text/plain",
@@ -18807,6 +19448,7 @@
         }
       },
       "dependsOn": [
+        "containerAppsEnvironment",
         "cosmos",
         "storage",
         "workerContainerApp"
@@ -18828,11 +19470,8 @@
           "location": {
             "value": "[parameters('location')]"
           },
-          "roleAssignedManagedIdentityPrincipalIds": {
-            "value": [
-              "[reference('userAssignedIdentity').outputs.principalId.value]"
-            ]
-          },
+          "roleAssignedManagedIdentityPrincipalIds": "[if(variables('isFullProfile'), createObject('value', createArray(reference('userAssignedIdentity').outputs.principalId.value, reference('webIdentity').outputs.principalId.value)), createObject('value', createArray(reference('userAssignedIdentity').outputs.principalId.value)))]",
+          "zoneRedundancy": "[if(parameters('enableZoneRedundancy'), createObject('value', 'Enabled'), createObject('value', 'Disabled'))]",
           "enablePrivateEndpoint": {
             "value": "[variables('isAILZIntegrated')]"
           },
@@ -18854,7 +19493,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "542890639493170211"
+              "templateHash": "623683249046062188"
             }
           },
           "parameters": {
@@ -18971,24 +19610,6 @@
                   "principalType": "ServicePrincipal",
                   "roleDefinitionIdOrName": "AcrPull"
                 }
-              },
-              {
-                "name": "roleAssignmentsAcrPush",
-                "count": "[length(parameters('roleAssignedManagedIdentityPrincipalIds'))]",
-                "input": {
-                  "principalId": "[parameters('roleAssignedManagedIdentityPrincipalIds')[copyIndex('roleAssignmentsAcrPush')]]",
-                  "principalType": "ServicePrincipal",
-                  "roleDefinitionIdOrName": "AcrPush"
-                }
-              },
-              {
-                "name": "roleAssignmentsAcrDelete",
-                "count": "[length(parameters('roleAssignedManagedIdentityPrincipalIds'))]",
-                "input": {
-                  "principalId": "[parameters('roleAssignedManagedIdentityPrincipalIds')[copyIndex('roleAssignmentsAcrDelete')]]",
-                  "principalType": "ServicePrincipal",
-                  "roleDefinitionIdOrName": "AcrDelete"
-                }
               }
             ]
           },
@@ -19012,7 +19633,7 @@
                   "tags": {
                     "value": "[parameters('tags')]"
                   },
-                  "acrSku": "[if(parameters('enablePrivateEndpoint'), createObject('value', 'Premium'), createObject('value', parameters('sku')))]",
+                  "acrSku": "[if(or(parameters('enablePrivateEndpoint'), equals(parameters('zoneRedundancy'), 'Enabled')), createObject('value', 'Premium'), createObject('value', parameters('sku')))]",
                   "acrAdminUserEnabled": {
                     "value": "[parameters('adminUserEnabled')]"
                   },
@@ -19026,7 +19647,7 @@
                     "value": "[parameters('networkRuleBypassOptions')]"
                   },
                   "roleAssignments": {
-                    "value": "[concat(variables('roleAssignmentsAcrPull'), variables('roleAssignmentsAcrPush'), variables('roleAssignmentsAcrDelete'))]"
+                    "value": "[variables('roleAssignmentsAcrPull')]"
                   },
                   "privateEndpoints": "[if(parameters('enablePrivateEndpoint'), createObject('value', createArray(createObject('name', format('{0}-pe', parameters('containerRegistryName')), 'resourceGroupResourceId', resourceGroup().id, 'subnetResourceId', parameters('privateEndpointSubnetId'), 'service', 'registry', 'privateLinkServiceConnectionName', format('{0}-acr-plsc', parameters('containerRegistryName'))))), createObject('value', createArray()))]"
                 },
@@ -22210,7 +22831,8 @@
         }
       },
       "dependsOn": [
-        "userAssignedIdentity"
+        "userAssignedIdentity",
+        "webIdentity"
       ]
     },
     "acrDnsZoneGroup": {
@@ -22311,8 +22933,12 @@
           "containerAppsEnvironmentName": {
             "value": "[variables('containerAppsEnvironmentName')]"
           },
-          "logAnalyticsWorkspaceId": "[if(not(empty(parameters('existingLogAnalyticsWorkspaceId'))), createObject('value', reference(parameters('existingLogAnalyticsWorkspaceId'), '2021-12-01-preview').customerId), createObject('value', reference('logAnalytics').outputs.logAnalyticsWorkspaceId.value))]",
-          "logAnalyticsPrimarySharedKey": "[if(not(empty(parameters('existingLogAnalyticsWorkspaceId'))), createObject('value', listKeys(parameters('existingLogAnalyticsWorkspaceId'), '2021-12-01-preview').primarySharedKey), createObject('value', listOutputsWithSecureValues('logAnalytics', '2025-04-01').primarySharedKey))]",
+          "logAnalyticsWorkspaceId": {
+            "value": "[reference(variables('logAnalyticsWorkspaceResourceId'), '2023-09-01').customerId]"
+          },
+          "logAnalyticsPrimarySharedKey": {
+            "value": "[listKeys(variables('logAnalyticsWorkspaceResourceId'), '2023-09-01').primarySharedKey]"
+          },
           "userAssignedResourceIds": {
             "value": [
               "[reference('userAssignedIdentity').outputs.resourceId.value]"
@@ -22326,6 +22952,9 @@
           },
           "privateEndpointSubnetId": "[if(variables('isAILZIntegrated'), createObject('value', variables('networkConfig').containerAppsSubnetId), createObject('value', null()))]",
           "publicNetworkAccess": "[if(variables('isAILZIntegrated'), createObject('value', 'Disabled'), createObject('value', 'Enabled'))]",
+          "zoneRedundant": {
+            "value": "[parameters('enableZoneRedundancy')]"
+          },
           "tags": {
             "value": "[variables('tags')]"
           }
@@ -22338,7 +22967,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "11758636958868791273"
+              "templateHash": "12400035947081983954"
             }
           },
           "parameters": {
@@ -22401,6 +23030,13 @@
                 "description": "Public network access setting for the Azure Container Registry"
               }
             },
+            "zoneRedundant": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Enable zone redundancy. Requires VNet integration (AILZ integrated mode)."
+              }
+            },
             "tags": {
               "type": "object",
               "defaultValue": {},
@@ -22430,7 +23066,7 @@
                     "value": "[parameters('tags')]"
                   },
                   "zoneRedundant": {
-                    "value": false
+                    "value": "[and(parameters('zoneRedundant'), parameters('enablePrivateEndpoint'))]"
                   },
                   "appLogsConfiguration": {
                     "value": {
@@ -46074,6 +46710,474 @@
         "userAssignedIdentity"
       ]
     },
+    "keyVault": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('keyVault-{0}', variables('resourceToken'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "keyVaultName": {
+            "value": "[variables('keyVaultName')]"
+          },
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "vaultReaderPrincipalIds": {
+            "value": [
+              "[reference('userAssignedIdentity').outputs.principalId.value]"
+            ]
+          },
+          "vaultAdminPrincipalId": {
+            "value": "[deployer().objectId]"
+          },
+          "vaultAdminPrincipalType": {
+            "value": "[variables('deployerPrincipalType')]"
+          },
+          "enablePurgeProtection": {
+            "value": "[parameters('keyVaultEnablePurgeProtection')]"
+          },
+          "publicNetworkAccess": "[if(variables('isAILZIntegrated'), createObject('value', 'Disabled'), createObject('value', 'Enabled'))]",
+          "enablePrivateEndpoint": {
+            "value": "[variables('isAILZIntegrated')]"
+          },
+          "privateEndpointSubnetId": "[if(variables('isAILZIntegrated'), createObject('value', variables('networkConfig').privateEndpointSubnetId), createObject('value', ''))]",
+          "privateDnsZoneId": "[if(variables('isAILZIntegrated'), createObject('value', variables('networkConfig').privateDnsZoneIds.keyVault), createObject('value', ''))]",
+          "logAnalyticsWorkspaceId": "[if(variables('shouldCreateLogAnalytics'), createObject('value', reference('logAnalytics').outputs.resourceId.value), createObject('value', parameters('existingLogAnalyticsWorkspaceId')))]",
+          "tags": {
+            "value": "[variables('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "8848026676824229440"
+            }
+          },
+          "parameters": {
+            "keyVaultName": {
+              "type": "string",
+              "metadata": {
+                "description": "Key Vault name"
+              }
+            },
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the Key Vault"
+              }
+            },
+            "vaultReaderPrincipalIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "defaultValue": [],
+              "metadata": {
+                "description": "Principal IDs of workload identities that read secrets (Key Vault Secrets User)"
+              }
+            },
+            "vaultAdminPrincipalId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Principal ID of the deploying user or service principal (Key Vault Secrets Officer). Empty to skip."
+              }
+            },
+            "vaultAdminPrincipalType": {
+              "type": "string",
+              "defaultValue": "User",
+              "allowedValues": [
+                "User",
+                "ServicePrincipal"
+              ],
+              "metadata": {
+                "description": "Principal type of vaultAdminPrincipalId"
+              }
+            },
+            "enablePurgeProtection": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "Enable purge protection (recommended for production; prevents purging deleted vaults for the retention period)"
+              }
+            },
+            "publicNetworkAccess": {
+              "type": "string",
+              "defaultValue": "Enabled",
+              "allowedValues": [
+                "Enabled",
+                "Disabled"
+              ],
+              "metadata": {
+                "description": "Public network access"
+              }
+            },
+            "enablePrivateEndpoint": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Create a private endpoint (AILZ integrated mode)"
+              }
+            },
+            "privateEndpointSubnetId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Subnet for the private endpoint"
+              }
+            },
+            "privateDnsZoneId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Key Vault private DNS zone (privatelink.vaultcore.azure.net)"
+              }
+            },
+            "logAnalyticsWorkspaceId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Log Analytics workspace resource ID for audit logs"
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags for resources"
+              }
+            }
+          },
+          "variables": {
+            "keyVaultSecretsUserRoleId": "4633458b-17de-408a-b874-0445c86b69e6",
+            "keyVaultSecretsOfficerRoleId": "b86a8fe4-44ce-4948-aee5-eccb2c155cd7"
+          },
+          "resources": {
+            "keyVault": {
+              "type": "Microsoft.KeyVault/vaults",
+              "apiVersion": "2024-11-01",
+              "name": "[parameters('keyVaultName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "tenantId": "[tenant().tenantId]",
+                "sku": {
+                  "family": "A",
+                  "name": "standard"
+                },
+                "enableRbacAuthorization": true,
+                "enableSoftDelete": true,
+                "softDeleteRetentionInDays": 90,
+                "enablePurgeProtection": "[if(parameters('enablePurgeProtection'), true(), null())]",
+                "publicNetworkAccess": "[parameters('publicNetworkAccess')]",
+                "networkAcls": {
+                  "bypass": "AzureServices",
+                  "defaultAction": "[if(equals(parameters('publicNetworkAccess'), 'Disabled'), 'Deny', 'Allow')]"
+                }
+              }
+            },
+            "vaultReaders": {
+              "copy": {
+                "name": "vaultReaders",
+                "count": "[length(parameters('vaultReaderPrincipalIds'))]"
+              },
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
+              "name": "[guid(resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName')), parameters('vaultReaderPrincipalIds')[copyIndex()], variables('keyVaultSecretsUserRoleId'))]",
+              "properties": {
+                "principalId": "[parameters('vaultReaderPrincipalIds')[copyIndex()]]",
+                "principalType": "ServicePrincipal",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('keyVaultSecretsUserRoleId'))]"
+              },
+              "dependsOn": [
+                "keyVault"
+              ]
+            },
+            "vaultAdmin": {
+              "condition": "[not(empty(parameters('vaultAdminPrincipalId')))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
+              "name": "[guid(resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName')), parameters('vaultAdminPrincipalId'), variables('keyVaultSecretsOfficerRoleId'))]",
+              "properties": {
+                "principalId": "[parameters('vaultAdminPrincipalId')]",
+                "principalType": "[parameters('vaultAdminPrincipalType')]",
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('keyVaultSecretsOfficerRoleId'))]"
+              },
+              "dependsOn": [
+                "keyVault"
+              ]
+            },
+            "privateEndpoint": {
+              "condition": "[parameters('enablePrivateEndpoint')]",
+              "type": "Microsoft.Network/privateEndpoints",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}-pe', parameters('keyVaultName'))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "subnet": {
+                  "id": "[parameters('privateEndpointSubnetId')]"
+                },
+                "privateLinkServiceConnections": [
+                  {
+                    "name": "[format('{0}-plsc', parameters('keyVaultName'))]",
+                    "properties": {
+                      "privateLinkServiceId": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
+                      "groupIds": [
+                        "vault"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "keyVault"
+              ]
+            },
+            "privateDnsZoneGroup": {
+              "condition": "[and(parameters('enablePrivateEndpoint'), not(empty(parameters('privateDnsZoneId'))))]",
+              "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+              "apiVersion": "2024-05-01",
+              "name": "[format('{0}/{1}', format('{0}-pe', parameters('keyVaultName')), 'vault-dns-zone-group')]",
+              "properties": {
+                "privateDnsZoneConfigs": [
+                  {
+                    "name": "vault-config",
+                    "properties": {
+                      "privateDnsZoneId": "[parameters('privateDnsZoneId')]"
+                    }
+                  }
+                ]
+              },
+              "dependsOn": [
+                "privateEndpoint"
+              ]
+            },
+            "diagnostics": {
+              "condition": "[not(empty(parameters('logAnalyticsWorkspaceId')))]",
+              "type": "Microsoft.Insights/diagnosticSettings",
+              "apiVersion": "2021-05-01-preview",
+              "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
+              "name": "audit",
+              "properties": {
+                "workspaceId": "[parameters('logAnalyticsWorkspaceId')]",
+                "logs": [
+                  {
+                    "categoryGroup": "audit",
+                    "enabled": true
+                  }
+                ]
+              },
+              "dependsOn": [
+                "keyVault"
+              ]
+            }
+          },
+          "outputs": {
+            "name": {
+              "type": "string",
+              "value": "[parameters('keyVaultName')]"
+            },
+            "resourceId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]"
+            },
+            "vaultUri": {
+              "type": "string",
+              "value": "[reference('keyVault').vaultUri]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "logAnalytics",
+        "userAssignedIdentity"
+      ]
+    },
+    "alerts": {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[format('alerts-{0}', variables('resourceToken'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "logAnalyticsWorkspaceId": "[if(variables('shouldCreateLogAnalytics'), createObject('value', reference('logAnalytics').outputs.resourceId.value), createObject('value', parameters('existingLogAnalyticsWorkspaceId')))]",
+          "namePrefix": {
+            "value": "[format('contentflow-{0}', variables('resourceToken'))]"
+          },
+          "alertEmail": {
+            "value": "[parameters('alertEmail')]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.44.1.10279",
+              "templateHash": "2642724888130993906"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "defaultValue": "[resourceGroup().location]",
+              "metadata": {
+                "description": "Location for the alert rules"
+              }
+            },
+            "logAnalyticsWorkspaceId": {
+              "type": "string",
+              "metadata": {
+                "description": "Log Analytics workspace resource ID that receives Application Insights telemetry"
+              }
+            },
+            "namePrefix": {
+              "type": "string",
+              "metadata": {
+                "description": "Name prefix for alert resources"
+              }
+            },
+            "alertEmail": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Email address notified by the action group. Empty creates the rules without notifications."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Tags for resources"
+              }
+            }
+          },
+          "variables": {
+            "rules": [
+              {
+                "name": "execution-failures",
+                "description": "ContentFlow executions failed or were abandoned after their maximum attempts.",
+                "severity": 2,
+                "threshold": 0,
+                "query": "AppTraces | where tostring(Properties.audit_action) in (\"execution.failed\", \"execution.abandoned\") | summarize Count = count()"
+              },
+              {
+                "name": "execution-recoveries",
+                "description": "Executions were recovered from an expired lease (replica terminated during work).",
+                "severity": 3,
+                "threshold": 0,
+                "query": "AppTraces | where tostring(Properties.audit_action) == \"execution.recovered\" | summarize Count = count()"
+              },
+              {
+                "name": "api-server-errors",
+                "description": "The ContentFlow API returned server errors.",
+                "severity": 2,
+                "threshold": 5,
+                "query": "AppRequests | where ResultCode startswith \"5\" | summarize Count = count()"
+              },
+              {
+                "name": "authentication-failures",
+                "description": "Spike in rejected tokens or authorization denials.",
+                "severity": 2,
+                "threshold": 50,
+                "query": "AppTraces | where tostring(Properties.audit_action) in (\"authentication.failed\", \"authorization.denied\") | summarize Count = count()"
+              }
+            ]
+          },
+          "resources": [
+            {
+              "condition": "[not(empty(parameters('alertEmail')))]",
+              "type": "Microsoft.Insights/actionGroups",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}-ops', parameters('namePrefix'))]",
+              "location": "global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "groupShortName": "cfops",
+                "enabled": true,
+                "emailReceivers": [
+                  {
+                    "name": "operations",
+                    "emailAddress": "[parameters('alertEmail')]",
+                    "useCommonAlertSchema": true
+                  }
+                ]
+              }
+            },
+            {
+              "copy": {
+                "name": "alertRules",
+                "count": "[length(variables('rules'))]"
+              },
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "[format('{0}-{1}', parameters('namePrefix'), variables('rules')[copyIndex()].name)]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "displayName": "[format('{0} {1}', parameters('namePrefix'), variables('rules')[copyIndex()].name)]",
+                "description": "[variables('rules')[copyIndex()].description]",
+                "severity": "[variables('rules')[copyIndex()].severity]",
+                "enabled": true,
+                "scopes": [
+                  "[parameters('logAnalyticsWorkspaceId')]"
+                ],
+                "evaluationFrequency": "PT15M",
+                "windowSize": "PT15M",
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('rules')[copyIndex()].query]",
+                      "timeAggregation": "Total",
+                      "metricMeasureColumn": "Count",
+                      "operator": "GreaterThan",
+                      "threshold": "[variables('rules')[copyIndex()].threshold]",
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "autoMitigate": true,
+                "actions": {
+                  "actionGroups": "[if(empty(parameters('alertEmail')), createArray(), createArray(resourceId('Microsoft.Insights/actionGroups', format('{0}-ops', parameters('namePrefix')))))]"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Insights/actionGroups', format('{0}-ops', parameters('namePrefix')))]"
+              ]
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "logAnalytics"
+      ]
+    },
     "apiContainerApp": {
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
@@ -46105,11 +47209,20 @@
           "externalIngress": {
             "value": true
           },
-          "corsEnabled": {
-            "value": true
+          "corsAllowedOrigins": {
+            "value": "[concat(if(variables('isFullProfile'), createArray(format('https://{0}.{1}', variables('webContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value)), createArray()), map(filter(split(parameters('apiAdditionalCorsOrigins'), ','), lambda('origin', not(empty(trim(lambdaVariables('origin')))))), lambda('origin', trim(lambdaVariables('origin')))))]"
           },
           "livenessProbePath": {
-            "value": "/"
+            "value": "/healthz"
+          },
+          "readinessProbePath": {
+            "value": "/readyz"
+          },
+          "startupProbePath": {
+            "value": "/healthz"
+          },
+          "terminationGracePeriodSeconds": {
+            "value": 300
           },
           "cpuCores": {
             "value": 2
@@ -46124,7 +47237,7 @@
             "value": 2
           },
           "environmentVariables": {
-            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)))]"
+            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_KEY_VAULT_URL', 'value', reference('keyVault').outputs.vaultUri.value), createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)), createArray(createObject('name', 'ENVIRONMENT', 'value', 'production'), createObject('name', 'AUTH_ENABLED', 'value', 'true'), createObject('name', 'AUTH_TENANT_ID', 'value', parameters('entraTenantId')), createObject('name', 'AUTH_API_CLIENT_ID', 'value', parameters('entraApiClientId')), createObject('name', 'AUTH_ALLOWED_CLIENT_APP_IDS', 'value', variables('apiAllowedClientAppIds')), createObject('name', 'CORS_ALLOW_ORIGINS', 'value', join(concat(if(variables('isFullProfile'), createArray(format('https://{0}.{1}', variables('webContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value)), createArray()), map(filter(split(parameters('apiAdditionalCorsOrigins'), ','), lambda('origin', not(empty(trim(lambdaVariables('origin')))))), lambda('origin', trim(lambdaVariables('origin'))))), ',')), createObject('name', 'PIPELINE_APPROVAL_REQUIRED', 'value', string(parameters('pipelineApprovalRequired'))), createObject('name', 'PIPELINE_ALLOW_SELF_APPROVAL', 'value', string(parameters('pipelineAllowSelfApproval'))), createObject('name', 'FEATURE_VAULTS_ENABLED', 'value', string(variables('isFullProfile'))), createObject('name', 'FEATURE_PIPELINE_AUTHORING_ENABLED', 'value', string(parameters('pipelineAuthoringEnabled'))), createObject('name', 'EXECUTION_RESULT_PREFIX', 'value', variables('executionArtifactsPrefix')), createObject('name', 'EXECUTION_DRAIN_SECONDS', 'value', '240')))]"
           },
           "tags": {
             "value": "[union(variables('tags'), createObject('azd-service-name', 'api'))]"
@@ -46132,12 +47245,13 @@
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
           "contentVersion": "1.0.0.0",
           "metadata": {
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "3238323448315768566"
+              "templateHash": "6180149916813580725"
             }
           },
           "parameters": {
@@ -46179,16 +47293,19 @@
             },
             "externalIngress": {
               "type": "bool",
-              "defaultValue": true,
+              "defaultValue": false,
               "metadata": {
-                "description": "Enable external ingress. Defaults to true."
+                "description": "Enable external ingress (reachable from outside the Container Apps environment). Defaults to false."
               }
             },
-            "corsEnabled": {
-              "type": "bool",
-              "defaultValue": true,
+            "corsAllowedOrigins": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "defaultValue": [],
               "metadata": {
-                "description": "Enable CORS. Defaults to true."
+                "description": "Browser origins allowed to call this app (CORS). Empty disables CORS. Wildcards are not supported."
               }
             },
             "cpuCores": {
@@ -46209,21 +47326,53 @@
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Liveness probe path. Leave empty to disable liveness probe. Defaults to /health."
+                "description": "Liveness probe path. Leave empty to disable the liveness probe."
+              }
+            },
+            "readinessProbePath": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Readiness probe path. Leave empty to disable the readiness probe."
+              }
+            },
+            "startupProbePath": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Startup probe path. Leave empty to disable the startup probe."
+              }
+            },
+            "terminationGracePeriodSeconds": {
+              "type": "int",
+              "defaultValue": 30,
+              "minValue": 0,
+              "maxValue": 600,
+              "metadata": {
+                "description": "Seconds the platform waits after SIGTERM before killing the container (drain window)."
               }
             },
             "minReplicas": {
               "type": "int",
               "defaultValue": 1,
+              "minValue": 0,
               "metadata": {
-                "description": "Minimum number of replicas for scaling. Defaults to 1."
+                "description": "Minimum number of replicas. Use at least 1 for apps that run background work."
               }
             },
             "maxReplicas": {
               "type": "int",
               "defaultValue": 2,
+              "minValue": 1,
               "metadata": {
-                "description": "Maximum number of replicas for scaling. Defaults to 2."
+                "description": "Maximum number of replicas."
+              }
+            },
+            "authConfig": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Optional Container Apps authentication (authConfig) settings. Empty disables platform authentication."
               }
             },
             "environmentVariables": {
@@ -46248,8 +47397,49 @@
               }
             }
           },
-          "resources": [
-            {
+          "variables": {
+            "copy": [
+              {
+                "name": "probes",
+                "count": "[length(filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path)))))]",
+                "input": {
+                  "type": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].type]",
+                  "httpGet": {
+                    "path": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].path]",
+                    "port": "[parameters('targetPort')]"
+                  },
+                  "initialDelaySeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].initialDelaySeconds]",
+                  "periodSeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].periodSeconds]",
+                  "failureThreshold": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].failureThreshold]"
+                }
+              }
+            ],
+            "probeDefinitions": [
+              {
+                "type": "Startup",
+                "path": "[parameters('startupProbePath')]",
+                "initialDelaySeconds": 5,
+                "periodSeconds": 5,
+                "failureThreshold": 30
+              },
+              {
+                "type": "Liveness",
+                "path": "[parameters('livenessProbePath')]",
+                "initialDelaySeconds": 10,
+                "periodSeconds": 30,
+                "failureThreshold": 3
+              },
+              {
+                "type": "Readiness",
+                "path": "[parameters('readinessProbePath')]",
+                "initialDelaySeconds": 5,
+                "periodSeconds": 15,
+                "failureThreshold": 3
+              }
+            ]
+          },
+          "resources": {
+            "containerApp": {
               "type": "Microsoft.Resources/deployments",
               "apiVersion": "2025-04-01",
               "name": "[format('{0}.containerApp', deployment().name)]",
@@ -46271,7 +47461,7 @@
                   "environmentResourceId": {
                     "value": "[parameters('containerAppsEnvId')]"
                   },
-                  "corsPolicy": "[if(parameters('corsEnabled'), createObject('value', createObject('allowedOrigins', createArray('*'), 'allowedMethods', createArray('GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'), 'allowedHeaders', createArray('*'), 'exposeHeaders', createArray('*'), 'maxAge', 3600, 'allowCredentials', true())), createObject('value', null()))]",
+                  "corsPolicy": "[if(empty(parameters('corsAllowedOrigins')), createObject('value', null()), createObject('value', createObject('allowedOrigins', parameters('corsAllowedOrigins'), 'allowedMethods', createArray('GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'), 'allowedHeaders', createArray('authorization', 'content-type', 'idempotency-key', 'x-request-id'), 'exposeHeaders', createArray('location', 'retry-after', 'x-correlation-id'), 'maxAge', 600, 'allowCredentials', false())))]",
                   "containers": {
                     "value": [
                       {
@@ -46282,7 +47472,7 @@
                           "memory": "[parameters('memoryInGB')]"
                         },
                         "env": "[parameters('environmentVariables')]",
-                        "probes": "[if(not(empty(parameters('livenessProbePath'))), createArray(createObject('type', 'Liveness', 'httpGet', createObject('path', parameters('livenessProbePath'), 'port', parameters('targetPort')), 'initialDelaySeconds', 5, 'periodSeconds', 60)), createArray())]"
+                        "probes": "[variables('probes')]"
                       }
                     ]
                   },
@@ -46301,6 +47491,10 @@
                   "activeRevisionsMode": {
                     "value": "Single"
                   },
+                  "terminationGracePeriodSeconds": {
+                    "value": "[parameters('terminationGracePeriodSeconds')]"
+                  },
+                  "authConfig": "[if(empty(parameters('authConfig')), createObject('value', null()), createObject('value', parameters('authConfig')))]",
                   "managedIdentities": {
                     "value": {
                       "userAssignedResourceIds": [
@@ -46316,7 +47510,13 @@
                       }
                     ]
                   },
-                  "scaleSettings": "[if(greater(parameters('maxReplicas'), 1), createObject('value', createObject('minReplicas', parameters('minReplicas'), 'maxReplicas', parameters('maxReplicas'), 'rules', createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))))), createObject('value', null()))]"
+                  "scaleSettings": {
+                    "value": {
+                      "minReplicas": "[parameters('minReplicas')]",
+                      "maxReplicas": "[parameters('maxReplicas')]",
+                      "rules": "[if(greater(parameters('maxReplicas'), parameters('minReplicas')), createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))), createArray())]"
+                    }
+                  }
                 },
                 "template": {
                   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -47834,19 +49034,19 @@
                 }
               }
             }
-          ],
+          },
           "outputs": {
             "resourceId": {
               "type": "string",
-              "value": "[reference(resourceId('Microsoft.Resources/deployments', format('{0}.containerApp', deployment().name)), '2025-04-01').outputs.resourceId.value]"
+              "value": "[reference('containerApp').outputs.resourceId.value]"
             },
             "name": {
               "type": "string",
-              "value": "[format('{0}.containerApp', deployment().name)]"
+              "value": "[reference('containerApp').outputs.name.value]"
             },
             "fqdn": {
               "type": "string",
-              "value": "[reference(resourceId('Microsoft.Resources/deployments', format('{0}.containerApp', deployment().name)), '2025-04-01').outputs.fqdn.value]"
+              "value": "[reference('containerApp').outputs.fqdn.value]"
             }
           }
         }
@@ -47857,10 +49057,12 @@
         "appInsights",
         "containerAppsEnvironment",
         "containerRegistry",
+        "keyVault",
         "userAssignedIdentity"
       ]
     },
     "workerContainerApp": {
+      "condition": "[variables('isFullProfile')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[format('ca-worker-{0}', variables('resourceToken'))]",
@@ -47889,13 +49091,13 @@
             "value": "[parameters('workerContainerAppTargetPort')]"
           },
           "externalIngress": {
-            "value": true
-          },
-          "corsEnabled": {
-            "value": true
+            "value": false
           },
           "livenessProbePath": {
-            "value": "/"
+            "value": "/health"
+          },
+          "terminationGracePeriodSeconds": {
+            "value": 120
           },
           "cpuCores": {
             "value": 2
@@ -47910,7 +49112,7 @@
             "value": 3
           },
           "environmentVariables": {
-            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)))]"
+            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_KEY_VAULT_URL', 'value', reference('keyVault').outputs.vaultUri.value), createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)))]"
           },
           "tags": {
             "value": "[union(variables('tags'), createObject('azd-service-name', 'worker'))]"
@@ -47918,12 +49120,13 @@
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
           "contentVersion": "1.0.0.0",
           "metadata": {
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "3238323448315768566"
+              "templateHash": "6180149916813580725"
             }
           },
           "parameters": {
@@ -47965,16 +49168,19 @@
             },
             "externalIngress": {
               "type": "bool",
-              "defaultValue": true,
+              "defaultValue": false,
               "metadata": {
-                "description": "Enable external ingress. Defaults to true."
+                "description": "Enable external ingress (reachable from outside the Container Apps environment). Defaults to false."
               }
             },
-            "corsEnabled": {
-              "type": "bool",
-              "defaultValue": true,
+            "corsAllowedOrigins": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "defaultValue": [],
               "metadata": {
-                "description": "Enable CORS. Defaults to true."
+                "description": "Browser origins allowed to call this app (CORS). Empty disables CORS. Wildcards are not supported."
               }
             },
             "cpuCores": {
@@ -47995,21 +49201,53 @@
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Liveness probe path. Leave empty to disable liveness probe. Defaults to /health."
+                "description": "Liveness probe path. Leave empty to disable the liveness probe."
+              }
+            },
+            "readinessProbePath": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Readiness probe path. Leave empty to disable the readiness probe."
+              }
+            },
+            "startupProbePath": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Startup probe path. Leave empty to disable the startup probe."
+              }
+            },
+            "terminationGracePeriodSeconds": {
+              "type": "int",
+              "defaultValue": 30,
+              "minValue": 0,
+              "maxValue": 600,
+              "metadata": {
+                "description": "Seconds the platform waits after SIGTERM before killing the container (drain window)."
               }
             },
             "minReplicas": {
               "type": "int",
               "defaultValue": 1,
+              "minValue": 0,
               "metadata": {
-                "description": "Minimum number of replicas for scaling. Defaults to 1."
+                "description": "Minimum number of replicas. Use at least 1 for apps that run background work."
               }
             },
             "maxReplicas": {
               "type": "int",
               "defaultValue": 2,
+              "minValue": 1,
               "metadata": {
-                "description": "Maximum number of replicas for scaling. Defaults to 2."
+                "description": "Maximum number of replicas."
+              }
+            },
+            "authConfig": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Optional Container Apps authentication (authConfig) settings. Empty disables platform authentication."
               }
             },
             "environmentVariables": {
@@ -48034,8 +49272,49 @@
               }
             }
           },
-          "resources": [
-            {
+          "variables": {
+            "copy": [
+              {
+                "name": "probes",
+                "count": "[length(filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path)))))]",
+                "input": {
+                  "type": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].type]",
+                  "httpGet": {
+                    "path": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].path]",
+                    "port": "[parameters('targetPort')]"
+                  },
+                  "initialDelaySeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].initialDelaySeconds]",
+                  "periodSeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].periodSeconds]",
+                  "failureThreshold": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].failureThreshold]"
+                }
+              }
+            ],
+            "probeDefinitions": [
+              {
+                "type": "Startup",
+                "path": "[parameters('startupProbePath')]",
+                "initialDelaySeconds": 5,
+                "periodSeconds": 5,
+                "failureThreshold": 30
+              },
+              {
+                "type": "Liveness",
+                "path": "[parameters('livenessProbePath')]",
+                "initialDelaySeconds": 10,
+                "periodSeconds": 30,
+                "failureThreshold": 3
+              },
+              {
+                "type": "Readiness",
+                "path": "[parameters('readinessProbePath')]",
+                "initialDelaySeconds": 5,
+                "periodSeconds": 15,
+                "failureThreshold": 3
+              }
+            ]
+          },
+          "resources": {
+            "containerApp": {
               "type": "Microsoft.Resources/deployments",
               "apiVersion": "2025-04-01",
               "name": "[format('{0}.containerApp', deployment().name)]",
@@ -48057,7 +49336,7 @@
                   "environmentResourceId": {
                     "value": "[parameters('containerAppsEnvId')]"
                   },
-                  "corsPolicy": "[if(parameters('corsEnabled'), createObject('value', createObject('allowedOrigins', createArray('*'), 'allowedMethods', createArray('GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'), 'allowedHeaders', createArray('*'), 'exposeHeaders', createArray('*'), 'maxAge', 3600, 'allowCredentials', true())), createObject('value', null()))]",
+                  "corsPolicy": "[if(empty(parameters('corsAllowedOrigins')), createObject('value', null()), createObject('value', createObject('allowedOrigins', parameters('corsAllowedOrigins'), 'allowedMethods', createArray('GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'), 'allowedHeaders', createArray('authorization', 'content-type', 'idempotency-key', 'x-request-id'), 'exposeHeaders', createArray('location', 'retry-after', 'x-correlation-id'), 'maxAge', 600, 'allowCredentials', false())))]",
                   "containers": {
                     "value": [
                       {
@@ -48068,7 +49347,7 @@
                           "memory": "[parameters('memoryInGB')]"
                         },
                         "env": "[parameters('environmentVariables')]",
-                        "probes": "[if(not(empty(parameters('livenessProbePath'))), createArray(createObject('type', 'Liveness', 'httpGet', createObject('path', parameters('livenessProbePath'), 'port', parameters('targetPort')), 'initialDelaySeconds', 5, 'periodSeconds', 60)), createArray())]"
+                        "probes": "[variables('probes')]"
                       }
                     ]
                   },
@@ -48087,6 +49366,10 @@
                   "activeRevisionsMode": {
                     "value": "Single"
                   },
+                  "terminationGracePeriodSeconds": {
+                    "value": "[parameters('terminationGracePeriodSeconds')]"
+                  },
+                  "authConfig": "[if(empty(parameters('authConfig')), createObject('value', null()), createObject('value', parameters('authConfig')))]",
                   "managedIdentities": {
                     "value": {
                       "userAssignedResourceIds": [
@@ -48102,7 +49385,13 @@
                       }
                     ]
                   },
-                  "scaleSettings": "[if(greater(parameters('maxReplicas'), 1), createObject('value', createObject('minReplicas', parameters('minReplicas'), 'maxReplicas', parameters('maxReplicas'), 'rules', createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))))), createObject('value', null()))]"
+                  "scaleSettings": {
+                    "value": {
+                      "minReplicas": "[parameters('minReplicas')]",
+                      "maxReplicas": "[parameters('maxReplicas')]",
+                      "rules": "[if(greater(parameters('maxReplicas'), parameters('minReplicas')), createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))), createArray())]"
+                    }
+                  }
                 },
                 "template": {
                   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -49620,19 +50909,19 @@
                 }
               }
             }
-          ],
+          },
           "outputs": {
             "resourceId": {
               "type": "string",
-              "value": "[reference(resourceId('Microsoft.Resources/deployments', format('{0}.containerApp', deployment().name)), '2025-04-01').outputs.resourceId.value]"
+              "value": "[reference('containerApp').outputs.resourceId.value]"
             },
             "name": {
               "type": "string",
-              "value": "[format('{0}.containerApp', deployment().name)]"
+              "value": "[reference('containerApp').outputs.name.value]"
             },
             "fqdn": {
               "type": "string",
-              "value": "[reference(resourceId('Microsoft.Resources/deployments', format('{0}.containerApp', deployment().name)), '2025-04-01').outputs.fqdn.value]"
+              "value": "[reference('containerApp').outputs.fqdn.value]"
             }
           }
         }
@@ -49643,10 +50932,12 @@
         "appInsights",
         "containerAppsEnvironment",
         "containerRegistry",
+        "keyVault",
         "userAssignedIdentity"
       ]
     },
     "webContainerApp": {
+      "condition": "[variables('isFullProfile')]",
       "type": "Microsoft.Resources/deployments",
       "apiVersion": "2025-04-01",
       "name": "[format('ca-web-{0}', variables('resourceToken'))]",
@@ -49669,7 +50960,7 @@
             "value": "[reference('containerRegistry').outputs.loginServer.value]"
           },
           "managedIdentityId": {
-            "value": "[reference('userAssignedIdentity').outputs.resourceId.value]"
+            "value": "[reference('webIdentity').outputs.resourceId.value]"
           },
           "targetPort": {
             "value": 8080
@@ -49677,10 +50968,10 @@
           "externalIngress": {
             "value": true
           },
-          "corsEnabled": {
-            "value": true
-          },
           "livenessProbePath": {
+            "value": "/"
+          },
+          "readinessProbePath": {
             "value": "/"
           },
           "cpuCores": {
@@ -49698,8 +50989,24 @@
           "environmentVariables": {
             "value": [
               {
-                "name": "VITE_API_BASE_URL",
+                "name": "API_BASE_URL",
                 "value": "[format('https://{0}/api/', reference('apiContainerApp').outputs.fqdn.value)]"
+              },
+              {
+                "name": "AUTH_ENABLED",
+                "value": "true"
+              },
+              {
+                "name": "ENTRA_TENANT_ID",
+                "value": "[parameters('entraTenantId')]"
+              },
+              {
+                "name": "ENTRA_CLIENT_ID",
+                "value": "[parameters('entraWebClientId')]"
+              },
+              {
+                "name": "ENTRA_API_SCOPE",
+                "value": "[variables('entraApiScope')]"
               }
             ]
           },
@@ -49709,12 +51016,13 @@
         },
         "template": {
           "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "languageVersion": "2.0",
           "contentVersion": "1.0.0.0",
           "metadata": {
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "3238323448315768566"
+              "templateHash": "6180149916813580725"
             }
           },
           "parameters": {
@@ -49756,16 +51064,19 @@
             },
             "externalIngress": {
               "type": "bool",
-              "defaultValue": true,
+              "defaultValue": false,
               "metadata": {
-                "description": "Enable external ingress. Defaults to true."
+                "description": "Enable external ingress (reachable from outside the Container Apps environment). Defaults to false."
               }
             },
-            "corsEnabled": {
-              "type": "bool",
-              "defaultValue": true,
+            "corsAllowedOrigins": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "defaultValue": [],
               "metadata": {
-                "description": "Enable CORS. Defaults to true."
+                "description": "Browser origins allowed to call this app (CORS). Empty disables CORS. Wildcards are not supported."
               }
             },
             "cpuCores": {
@@ -49786,21 +51097,53 @@
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Liveness probe path. Leave empty to disable liveness probe. Defaults to /health."
+                "description": "Liveness probe path. Leave empty to disable the liveness probe."
+              }
+            },
+            "readinessProbePath": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Readiness probe path. Leave empty to disable the readiness probe."
+              }
+            },
+            "startupProbePath": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Startup probe path. Leave empty to disable the startup probe."
+              }
+            },
+            "terminationGracePeriodSeconds": {
+              "type": "int",
+              "defaultValue": 30,
+              "minValue": 0,
+              "maxValue": 600,
+              "metadata": {
+                "description": "Seconds the platform waits after SIGTERM before killing the container (drain window)."
               }
             },
             "minReplicas": {
               "type": "int",
               "defaultValue": 1,
+              "minValue": 0,
               "metadata": {
-                "description": "Minimum number of replicas for scaling. Defaults to 1."
+                "description": "Minimum number of replicas. Use at least 1 for apps that run background work."
               }
             },
             "maxReplicas": {
               "type": "int",
               "defaultValue": 2,
+              "minValue": 1,
               "metadata": {
-                "description": "Maximum number of replicas for scaling. Defaults to 2."
+                "description": "Maximum number of replicas."
+              }
+            },
+            "authConfig": {
+              "type": "object",
+              "defaultValue": {},
+              "metadata": {
+                "description": "Optional Container Apps authentication (authConfig) settings. Empty disables platform authentication."
               }
             },
             "environmentVariables": {
@@ -49825,8 +51168,49 @@
               }
             }
           },
-          "resources": [
-            {
+          "variables": {
+            "copy": [
+              {
+                "name": "probes",
+                "count": "[length(filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path)))))]",
+                "input": {
+                  "type": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].type]",
+                  "httpGet": {
+                    "path": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].path]",
+                    "port": "[parameters('targetPort')]"
+                  },
+                  "initialDelaySeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].initialDelaySeconds]",
+                  "periodSeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].periodSeconds]",
+                  "failureThreshold": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].failureThreshold]"
+                }
+              }
+            ],
+            "probeDefinitions": [
+              {
+                "type": "Startup",
+                "path": "[parameters('startupProbePath')]",
+                "initialDelaySeconds": 5,
+                "periodSeconds": 5,
+                "failureThreshold": 30
+              },
+              {
+                "type": "Liveness",
+                "path": "[parameters('livenessProbePath')]",
+                "initialDelaySeconds": 10,
+                "periodSeconds": 30,
+                "failureThreshold": 3
+              },
+              {
+                "type": "Readiness",
+                "path": "[parameters('readinessProbePath')]",
+                "initialDelaySeconds": 5,
+                "periodSeconds": 15,
+                "failureThreshold": 3
+              }
+            ]
+          },
+          "resources": {
+            "containerApp": {
               "type": "Microsoft.Resources/deployments",
               "apiVersion": "2025-04-01",
               "name": "[format('{0}.containerApp', deployment().name)]",
@@ -49848,7 +51232,7 @@
                   "environmentResourceId": {
                     "value": "[parameters('containerAppsEnvId')]"
                   },
-                  "corsPolicy": "[if(parameters('corsEnabled'), createObject('value', createObject('allowedOrigins', createArray('*'), 'allowedMethods', createArray('GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'), 'allowedHeaders', createArray('*'), 'exposeHeaders', createArray('*'), 'maxAge', 3600, 'allowCredentials', true())), createObject('value', null()))]",
+                  "corsPolicy": "[if(empty(parameters('corsAllowedOrigins')), createObject('value', null()), createObject('value', createObject('allowedOrigins', parameters('corsAllowedOrigins'), 'allowedMethods', createArray('GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'), 'allowedHeaders', createArray('authorization', 'content-type', 'idempotency-key', 'x-request-id'), 'exposeHeaders', createArray('location', 'retry-after', 'x-correlation-id'), 'maxAge', 600, 'allowCredentials', false())))]",
                   "containers": {
                     "value": [
                       {
@@ -49859,7 +51243,7 @@
                           "memory": "[parameters('memoryInGB')]"
                         },
                         "env": "[parameters('environmentVariables')]",
-                        "probes": "[if(not(empty(parameters('livenessProbePath'))), createArray(createObject('type', 'Liveness', 'httpGet', createObject('path', parameters('livenessProbePath'), 'port', parameters('targetPort')), 'initialDelaySeconds', 5, 'periodSeconds', 60)), createArray())]"
+                        "probes": "[variables('probes')]"
                       }
                     ]
                   },
@@ -49878,6 +51262,10 @@
                   "activeRevisionsMode": {
                     "value": "Single"
                   },
+                  "terminationGracePeriodSeconds": {
+                    "value": "[parameters('terminationGracePeriodSeconds')]"
+                  },
+                  "authConfig": "[if(empty(parameters('authConfig')), createObject('value', null()), createObject('value', parameters('authConfig')))]",
                   "managedIdentities": {
                     "value": {
                       "userAssignedResourceIds": [
@@ -49893,7 +51281,13 @@
                       }
                     ]
                   },
-                  "scaleSettings": "[if(greater(parameters('maxReplicas'), 1), createObject('value', createObject('minReplicas', parameters('minReplicas'), 'maxReplicas', parameters('maxReplicas'), 'rules', createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))))), createObject('value', null()))]"
+                  "scaleSettings": {
+                    "value": {
+                      "minReplicas": "[parameters('minReplicas')]",
+                      "maxReplicas": "[parameters('maxReplicas')]",
+                      "rules": "[if(greater(parameters('maxReplicas'), parameters('minReplicas')), createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))), createArray())]"
+                    }
+                  }
                 },
                 "template": {
                   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -51411,19 +52805,19 @@
                 }
               }
             }
-          ],
+          },
           "outputs": {
             "resourceId": {
               "type": "string",
-              "value": "[reference(resourceId('Microsoft.Resources/deployments', format('{0}.containerApp', deployment().name)), '2025-04-01').outputs.resourceId.value]"
+              "value": "[reference('containerApp').outputs.resourceId.value]"
             },
             "name": {
               "type": "string",
-              "value": "[format('{0}.containerApp', deployment().name)]"
+              "value": "[reference('containerApp').outputs.name.value]"
             },
             "fqdn": {
               "type": "string",
-              "value": "[reference(resourceId('Microsoft.Resources/deployments', format('{0}.containerApp', deployment().name)), '2025-04-01').outputs.fqdn.value]"
+              "value": "[reference('containerApp').outputs.fqdn.value]"
             }
           }
         }
@@ -51432,7 +52826,7 @@
         "apiContainerApp",
         "containerAppsEnvironment",
         "containerRegistry",
-        "userAssignedIdentity"
+        "webIdentity"
       ]
     }
   },
@@ -51467,11 +52861,31 @@
     },
     "WORKER_ENDPOINT": {
       "type": "string",
-      "value": "[format('https://{0}', reference('workerContainerApp').outputs.fqdn.value)]"
+      "value": "[if(variables('isFullProfile'), format('https://{0}', reference('workerContainerApp').outputs.fqdn.value), '')]"
     },
     "WEB_ENDPOINT": {
       "type": "string",
-      "value": "[format('https://{0}', reference('webContainerApp').outputs.fqdn.value)]"
+      "value": "[if(variables('isFullProfile'), format('https://{0}', reference('webContainerApp').outputs.fqdn.value), '')]"
+    },
+    "API_CORS_ALLOWED_ORIGINS": {
+      "type": "string",
+      "value": "[join(concat(if(variables('isFullProfile'), createArray(format('https://{0}.{1}', variables('webContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value)), createArray()), map(filter(split(parameters('apiAdditionalCorsOrigins'), ','), lambda('origin', not(empty(trim(lambdaVariables('origin')))))), lambda('origin', trim(lambdaVariables('origin'))))), ',')]"
+    },
+    "DEPLOYMENT_PROFILE": {
+      "type": "string",
+      "value": "[parameters('deploymentProfile')]"
+    },
+    "AZURE_KEY_VAULT_NAME": {
+      "type": "string",
+      "value": "[reference('keyVault').outputs.name.value]"
+    },
+    "AZURE_KEY_VAULT_URL": {
+      "type": "string",
+      "value": "[reference('keyVault').outputs.vaultUri.value]"
+    },
+    "ENTRA_API_SCOPE": {
+      "type": "string",
+      "value": "[variables('entraApiScope')]"
     },
     "COSMOS_DB_ENDPOINT": {
       "type": "string",
