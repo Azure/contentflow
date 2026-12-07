@@ -70,7 +70,8 @@ Create or update `samples/.env` with the following:
 ```bash
 # Azure OpenAI
 AZURE_OPENAI_ENDPOINT=https://your-openai.openai.azure.com/
-AZURE_OPENAI_DEPLOYMENT=gpt-4
+# Optional: chat model deployment (defaults to gpt-6.1-sol)
+AZURE_OPENAI_DEPLOYMENT_NAME=gpt-6.1-sol
 ```
 
 ### Pipeline Configuration
@@ -142,7 +143,7 @@ Article Summarization Pipeline
 ================================================================================
 
 ✓ Initialized article summarization pipeline
-  - AI Model: gpt-4
+  - AI Model: gpt-6.1-sol
   - Summary Style: Paragraph format (medium length)
   - Entity Types: Person, Organization, Location, Date, Product, Event
 
