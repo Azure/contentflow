@@ -43,7 +43,7 @@ class ContentClassifierExecutor(AzureOpenAIAgentExecutor):
             id="classifier",
             settings={
                 "endpoint": "https://your-endpoint/",
-                "deployment_name": "gpt-4",
+                "deployment_name": "gpt-6.1-sol",
                 "categories": ["Technology", "Business", "Sports", "Entertainment"],
                 "multi_label": False,
                 "include_confidence": True,

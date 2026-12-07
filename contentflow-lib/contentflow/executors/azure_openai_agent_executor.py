@@ -15,6 +15,7 @@ except ImportError:
     )
     
 from ..utils.credential_provider import get_azure_credential
+from ..utils.ai_model_config import resolve_model_deployment, resolve_openai_endpoint
 from . import ParallelExecutor
 from ..models import Content
 
@@ -32,9 +33,11 @@ class AzureOpenAIAgentExecutor(ParallelExecutor):
         - instructions (str): System instructions for the agent
           Default: "You are a helpful AI assistant."
         - endpoint (str): Azure OpenAI endpoint URL
-          Default: None (uses environment variable AZURE_OPENAI_ENDPOINT)
+          Default: None (uses the deployment's AZURE_OPENAI_ENDPOINT)
         - deployment_name (str): Azure OpenAI model deployment name
-          Default: None (uses agent-framework default)
+          Default: None (uses the deployment's AZURE_OPENAI_DEPLOYMENT_NAME,
+          falling back to "gpt-6.1-sol"). Invalid values and retired models
+          (see contentflow.utils.ai_model_config) fall back to that default.
         - credential_type (str): Azure credential type to use
           Default: "default_azure_credential"
           Options: "default_azure_credential", "azure_key_credential"
@@ -68,7 +71,7 @@ class AzureOpenAIAgentExecutor(ParallelExecutor):
             settings={
                 "instructions": "You are a document summarizer. Provide concise summaries.",
                 "endpoint": "https://your-azure-openai-endpoint/",
-                "deployment_name": "gpt-4.1-deployment",
+                "deployment_name": "gpt-6.1-sol",
                 "credential_type": "default_azure_credential",
                 "input_field": "text",
                 "output_field": "summary"
@@ -100,8 +103,10 @@ class AzureOpenAIAgentExecutor(ParallelExecutor):
         
         # Extract configuration
         self.instructions = self.get_setting("instructions", default="You are a helpful AI assistant.")
-        self.endpoint = self.get_setting("endpoint", default=None)
-        self.deployment_name = self.get_setting("deployment_name", default=None)
+        self.endpoint = resolve_openai_endpoint(self.get_setting("endpoint", default=None))
+        self.deployment_name = resolve_model_deployment(
+            self.get_setting("deployment_name", default=None), executor_id=self.id
+        )
         self.credential_type = self.get_setting("credential_type", default="default_azure_credential")
         self.api_key = self.get_setting("api_key", default=None)
         self.input_field = self.get_setting("input_field", default="text")

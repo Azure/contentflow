@@ -45,7 +45,7 @@ class TranslationExecutor(AzureOpenAIAgentExecutor):
             id="translator",
             settings={
                 "endpoint": "https://your-endpoint/",
-                "deployment_name": "gpt-4",
+                "deployment_name": "gpt-6.1-sol",
                 "target_language": "Spanish",
                 "source_language": "English",
                 "translation_style": "formal",

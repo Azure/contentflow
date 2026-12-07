@@ -43,7 +43,7 @@ class EntityExtractionExecutor(AzureOpenAIAgentExecutor):
             id="entity_extractor",
             settings={
                 "endpoint": "https://your-endpoint/",
-                "deployment_name": "gpt-4.1",
+                "deployment_name": "gpt-6.1-sol",
                 "entity_types": ["person", "organization", "location"],
                 "output_format": "structured",
                 "input_field": "text",

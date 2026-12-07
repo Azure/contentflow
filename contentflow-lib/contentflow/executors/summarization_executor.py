@@ -42,7 +42,7 @@ class SummarizationExecutor(AzureOpenAIAgentExecutor):
             id="summarizer",
             settings={
                 "endpoint": "https://your-endpoint/",
-                "deployment_name": "gpt-4",
+                "deployment_name": "gpt-6.1-sol",
                 "summary_length": "short",
                 "summary_style": "paragraph",
                 "input_field": "text",

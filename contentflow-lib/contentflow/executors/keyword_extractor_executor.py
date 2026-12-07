@@ -47,7 +47,7 @@ class KeywordExtractorExecutor(AzureOpenAIAgentExecutor):
             id="keyword_extractor",
             settings={
                 "endpoint": "https://your-endpoint/",
-                "deployment_name": "gpt-4",
+                "deployment_name": "gpt-6.1-sol",
                 "max_keywords": 15,
                 "keyword_type": "both",
                 "include_score": True,

@@ -44,7 +44,7 @@ class SentimentAnalysisExecutor(AzureOpenAIAgentExecutor):
             id="sentiment_analyzer",
             settings={
                 "endpoint": "https://your-endpoint/",
-                "deployment_name": "gpt-4",
+                "deployment_name": "gpt-6.1-sol",
                 "granularity": "document",
                 "include_confidence": True,
                 "include_emotions": True,

@@ -20,6 +20,7 @@ from agent_framework import WorkflowContext
 from .cross_document_executor import CrossDocumentExecutor
 from ..models import Content
 from ..utils.credential_provider import get_azure_credential
+from ..utils.ai_model_config import resolve_model_deployment, resolve_openai_endpoint
 
 logger = logging.getLogger("contentflow.executors.cross_document_comparison")
 
@@ -33,9 +34,10 @@ class CrossDocumentComparisonExecutor(CrossDocumentExecutor):
     
     Configuration (settings dict):
         - endpoint (str): Azure OpenAI endpoint URL.
-          Default: None (uses environment variable AZURE_OPENAI_ENDPOINT)
+          Default: None (uses the deployment's AZURE_OPENAI_ENDPOINT)
         - deployment_name (str): Azure OpenAI model deployment name.
-          Required: True
+          Default: None (uses the deployment's AZURE_OPENAI_DEPLOYMENT_NAME,
+          falling back to "gpt-6.1-sol")
         - credential_type (str): Azure credential type.
           Default: "default_azure_credential"
           Options: "default_azure_credential", "azure_key_credential"
@@ -74,7 +76,7 @@ class CrossDocumentComparisonExecutor(CrossDocumentExecutor):
           type: cross_document_comparison
           settings:
             endpoint: "${AZURE_OPENAI_ENDPOINT}"
-            deployment_name: "gpt-4.1"
+            deployment_name: "${AZURE_OPENAI_DEPLOYMENT_NAME}"
             comparison_instructions: |
               Compare the financial metrics across quarterly reports.
               Identify trends, variances, and risk indicators.
@@ -104,8 +106,10 @@ class CrossDocumentComparisonExecutor(CrossDocumentExecutor):
             **kwargs
         )
         
-        self.endpoint = self.get_setting("endpoint", default=None)
-        self.deployment_name = self.get_setting("deployment_name", required=True)
+        self.endpoint = resolve_openai_endpoint(self.get_setting("endpoint", default=None))
+        self.deployment_name = resolve_model_deployment(
+            self.get_setting("deployment_name", default=None), executor_id=self.id
+        )
         self.credential_type = self.get_setting("credential_type", default="default_azure_credential")
         self.api_key = self.get_setting("api_key", default=None)
         self.comparison_instructions = self.get_setting("comparison_instructions", default=None)
