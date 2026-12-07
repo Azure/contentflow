@@ -99,7 +99,7 @@ def ensure_service_principal(app_id: str) -> dict:
     return graph("POST", "/servicePrincipals", {"appId": app_id})
 
 
-def api_definition(web_app_id: str) -> dict:
+def api_definition(web_app_id: str = "") -> dict:
     return {
         "requestedAccessTokenVersion": 2,
         "oauth2PermissionScopes": [{
@@ -112,7 +112,7 @@ def api_definition(web_app_id: str) -> dict:
             "userConsentDisplayName": "Access the ContentFlow API",
             "userConsentDescription": "Allows the app to call the ContentFlow API on your behalf.",
         }],
-        "preAuthorizedApplications": [{"appId": web_app_id, "delegatedPermissionIds": [SCOPE_ID]}],
+        "preAuthorizedApplications": [{"appId": web_app_id, "delegatedPermissionIds": [SCOPE_ID]}] if web_app_id else [],
     }
 
 
@@ -158,11 +158,13 @@ def preprovision() -> None:
          "description": description, "allowedMemberTypes": ["User", "Application"], "isEnabled": True}
         for role_id, value, name, description in APP_ROLES
     ]
+    # The scope must exist before an application can be pre-authorized for it, so update in two steps
     graph("PATCH", f"/applications/{api_app['id']}", {
         "identifierUris": [f"api://{api_app['appId']}"],
         "appRoles": app_roles,
-        "api": api_definition(web_app["appId"]),
+        "api": api_definition(),
     })
+    graph("PATCH", f"/applications/{api_app['id']}", {"api": api_definition(web_app["appId"])})
 
     redirect_uris = sorted(set((web_app.get("spa") or {}).get("redirectUris") or []) | set(LOCAL_REDIRECT_URIS))
     graph("PATCH", f"/applications/{web_app['id']}", {
