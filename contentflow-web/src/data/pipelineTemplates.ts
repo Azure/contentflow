@@ -180,9 +180,7 @@ pipeline:
         analyzer_id: "prebuilt-documentSearch"
         output_content_format: "markdown"
         output_field: content_understanding_result
-        content_understanding_endpoint: "https://<foundry-resource>.services.ai.azure.com/"
-        content_understanding_model_mappings: |
-          {"gpt-4.1":"gpt-4.1","gpt-4.1-mini":"gpt-4.1-mini","text-embedding-3-large":"text-embedding-3-large"}
+        content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
     
     - id: field_mapper-1
       name: Content Understanding Output Mapper
@@ -306,9 +304,7 @@ pipeline:
         analyzer_id: "prebuilt-documentSearch"
         output_content_format: "markdown"
         output_field: content_understanding_result
-        content_understanding_endpoint: "https://<foundry-resource>.services.ai.azure.com/"
-        content_understanding_model_mappings: |
-          {"gpt-4.1":"gpt-4.1","gpt-4.1-mini":"gpt-4.1-mini","text-embedding-3-large":"text-embedding-3-large"}
+        content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
     
     - id: field_mapper-1
       name: Content Understanding Output Mapper
@@ -481,9 +477,7 @@ pipeline:
         analyzer_id: "prebuilt-layout"
         output_content_format: "markdown"
         output_field: content_understanding_result
-        content_understanding_endpoint: "https://<foundry-resource>.services.ai.azure.com/"
-        content_understanding_model_mappings: |
-          {"gpt-4.1":"gpt-4.1","gpt-4.1-mini":"gpt-4.1-mini","text-embedding-3-large":"text-embedding-3-large"}
+        content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
         
     - id: "fan_in_aggregator-1"
       name: "Results Aggregator"
@@ -554,9 +548,7 @@ pipeline:
         analyzer_id: "prebuilt-layout"
         output_content_format: "markdown"
         output_field: content_understanding_result
-        content_understanding_endpoint: "https://<foundry-resource>.services.ai.azure.com/"
-        content_understanding_model_mappings: |
-          {"gpt-4.1":"gpt-4.1","gpt-4.1-mini":"gpt-4.1-mini","text-embedding-3-large":"text-embedding-3-large"}
+        content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
           
     - id: field_mapper-non-pdf
       name: Non-PDF Field Mapper
@@ -1046,9 +1038,7 @@ pipeline:
         analyzer_id: "prebuilt-documentSearch"
         output_content_format: "markdown"
         output_field: content_understanding_result
-        content_understanding_endpoint: "https://<foundry-resource>.services.ai.azure.com/"
-        content_understanding_model_mappings: |
-          {"gpt-4.1":"gpt-4.1","gpt-4.1-mini":"gpt-4.1-mini","text-embedding-3-large":"text-embedding-3-large"}
+        content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
 
     - id: field_mapper-1
       name: Field Mapper
