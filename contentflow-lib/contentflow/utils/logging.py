@@ -5,6 +5,29 @@ import logging
 import os
 from azure.monitor.opentelemetry import configure_azure_monitor
 
+from .secrets import redact_text
+
+
+class SensitiveDataFilter(logging.Filter):
+    """Masks tokens, keys, SAS signatures and SSN-like values before records are emitted."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        redacted = redact_text(message)
+        if redacted != message:
+            record.msg = redacted
+            record.args = None
+        return True
+
+
+def _add_sensitive_data_filter(target_logger: logging.Logger) -> None:
+    for handler in target_logger.handlers:
+        if not any(isinstance(f, SensitiveDataFilter) for f in handler.filters):
+            handler.addFilter(SensitiveDataFilter())
+
 class CustomConsoleColoredFormatter(logging.Formatter):
     
     grey = '\x1b[38;21m'
@@ -27,7 +50,7 @@ class CustomConsoleColoredFormatter(logging.Formatter):
     def format(self, record):
         log_fmt = self.FORMATS.get(record.levelno)
         formatter = logging.Formatter(log_fmt)
-        return formatter.format(record)
+        return redact_text(formatter.format(record))
     
     
 class CustomAppInsightsFormatter(logging.Formatter):
@@ -36,7 +59,7 @@ class CustomAppInsightsFormatter(logging.Formatter):
 
     def format(self, record):
         formatter = logging.Formatter(self.format_str)
-        return formatter.format(record)
+        return redact_text(formatter.format(record))
     
 
 def setup_logging(log_level: str = "DEBUG"):
@@ -82,3 +105,6 @@ def setup_logging(log_level: str = "DEBUG"):
         configure_azure_monitor(logger_name="contentflow", logging_formatter=CustomAppInsightsFormatter())
     else:
         logger.warning("APPLICATIONINSIGHTS_CONNECTION_STRING is empty. Skipping Azure Monitor configuration.")
+
+    for target in (logger, logging.getLogger("contentflow")):
+        _add_sensitive_data_filter(target)

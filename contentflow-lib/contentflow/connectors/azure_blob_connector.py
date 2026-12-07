@@ -200,6 +200,9 @@ class AzureBlobConnector(ConnectorBase):
             logger.debug(f"Uploaded blob: {container_name}/{blob_path} ({len(data)} bytes)")
             
             return {
+                "url": blob_client.url,
+                "container": container_name,
+                "blob_path": blob_path,
                 "etag": result.get('etag'),
                 "last_modified": result.get('last_modified'),
                 "version_id": result.get('version_id')

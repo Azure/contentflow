@@ -18,6 +18,7 @@ from datetime import datetime
 from agent_framework import Executor, handler, WorkflowContext
 
 from contentflow.utils.secure_condition_evaluator import SecureConditionEvaluator
+from contentflow.utils.secrets import KEYVAULT_REFERENCE_PREFIX, resolve_keyvault_reference
 
 from ..models import Content, ContentIdentifier
 
@@ -112,10 +113,12 @@ class BaseExecutor(Executor, ABC):
     
     def _resolve_setting_value(self, value: Any) -> Any:
         """
-        Resolve a setting value, supporting environment variable substitution.
+        Resolve a setting value, supporting secret and environment variable references.
         
-        Settings can use ${ENV_VAR_NAME} syntax to reference environment
-        variables, which will be automatically resolved.
+        - ``${keyvault:<secret-name>}`` (optionally ``/<version>``) resolves the secret from the
+          Key Vault at ``AZURE_KEY_VAULT_URL`` using the workload identity. Resolution failures
+          raise instead of falling back to the literal reference.
+        - ``${ENV_VAR_NAME}`` resolves an environment variable.
         
         Args:
             value: The setting value to resolve
@@ -124,6 +127,10 @@ class BaseExecutor(Executor, ABC):
             Resolved setting value
         """
         if isinstance(value, str) and value.startswith('${') and value.endswith('}'):
+            reference = value[2:-1].strip()
+            if reference.startswith(KEYVAULT_REFERENCE_PREFIX):
+                return resolve_keyvault_reference(reference[len(KEYVAULT_REFERENCE_PREFIX):])
+            
             env_var_name = value[2:-1]
             resolved_value = os.getenv(env_var_name)
             

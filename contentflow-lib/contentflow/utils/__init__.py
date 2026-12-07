@@ -8,7 +8,17 @@ from .credential_provider import (
 from .config_provider import ConfigurationProvider
 from .ttl_cache import ttl_cache
 from .make_safe_json import make_safe_json
-from .logging import setup_logging
+from .logging import setup_logging, SensitiveDataFilter
+from .secrets import (
+    REDACTED,
+    SecretResolutionError,
+    is_secret_setting_name,
+    is_secret_reference,
+    find_literal_secrets,
+    redact_secrets,
+    redact_text,
+    resolve_keyvault_reference,
+)
 from .secure_condition_evaluator import SecureConditionEvaluator, evaluate_condition
 from .ai_model_config import (
     DEFAULT_MODEL_DEPLOYMENT_NAME,
@@ -28,6 +38,15 @@ __all__ = [
     "ttl_cache",
     "make_safe_json",
     "setup_logging",
+    "SensitiveDataFilter",
+    "REDACTED",
+    "SecretResolutionError",
+    "is_secret_setting_name",
+    "is_secret_reference",
+    "find_literal_secrets",
+    "redact_secrets",
+    "redact_text",
+    "resolve_keyvault_reference",
     "SecureConditionEvaluator",
     "evaluate_condition",
     "DEFAULT_MODEL_DEPLOYMENT_NAME",

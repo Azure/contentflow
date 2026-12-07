@@ -417,7 +417,9 @@ class AzureBlobOutputExecutor(ParallelExecutor):
             blob_output_summary = {
                 "blob_path": blob_path,
                 "blob_size": len(content_bytes),
+                "blob_url": result.get('url'),
                 "blob_etag": result.get('etag'),
+                "blob_version_id": result.get('version_id'),
                 "blob_last_modified": result.get('last_modified').isoformat() if result.get('last_modified') else None,
                 "write_status": "success"
             }
