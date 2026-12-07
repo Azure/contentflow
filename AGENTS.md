@@ -25,17 +25,17 @@ Transform unstructured content (PDFs, Word docs, Excel files, web content, etc.)
 
 #### Core Framework & API
 - **Python**: 3.12+
-- **FastAPI**: 0.128.0 - Modern async web framework for REST API
-- **Uvicorn**: 0.40.0 - ASGI server with support for HTTP/2
-- **Pydantic**: 2.12+ - Data validation and settings management
+- **FastAPI**: 0.162.7 - Modern async web framework for REST API
+- **Uvicorn**: 0.55.0 - ASGI server with support for HTTP/2
+- **Pydantic**: 2.14+ - Data validation and settings management
 - **aiohttp/httpx**: Async HTTP clients for external service calls
 
 #### Azure SDK Integration
-- **azure-identity**: 1.25.1 - Managed identity and authentication
-- **azure-storage-blob**: 12.27.1 - Blob storage for content persistence
-- **azure-storage-queue**: 12.14.1 - Queue-based task distribution
-- **azure-cosmos**: 4.14.3 - NoSQL database for metadata and state
-- **azure-appconfiguration-provider**: 2.3.1 - Centralized configuration
+- **azure-identity**: 1.27.1 - Managed identity and authentication
+- **azure-storage-blob**: 12.31.1 - Blob storage for content persistence
+- **azure-storage-queue**: 12.18.2 - Queue-based task distribution
+- **azure-cosmos**: 4.17.1 - NoSQL database for metadata and state
+- **azure-appconfiguration-provider**: 2.5.1 - Centralized configuration
 
 #### Content Processing
 - **ContentFlow Library**: Custom pipeline orchestration engine

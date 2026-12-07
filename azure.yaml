@@ -21,13 +21,12 @@ services:
     docker:
       path: ./Dockerfile
       context: ..
-      target: ""
+      remoteBuild: true
     hooks:
       postdeploy:
         shell: sh
         run: ../infra/scripts/post-deploy-api.sh
         continueOnError: false
-      remoteBuild: true
 
   # ContentFlow Worker - Container App
   worker:
@@ -37,7 +36,7 @@ services:
     docker:
       path: ./Dockerfile
       context: ..
-      target: ""
+      remoteBuild: true
 
   # ContentFlow Web - Container App
   web:
@@ -47,7 +46,7 @@ services:
     docker:
       path: ./Dockerfile
       context: ..
-      target: ""
+      remoteBuild: true
     
 # Global hooks
 # hooks:
