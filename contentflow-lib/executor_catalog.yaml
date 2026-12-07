@@ -1984,7 +1984,7 @@ executor_catalog:
     class_name: AzureOpenAIAgentExecutor
     tags: [ai, agent, llm, azure-openai, agent-framework]
     category: "analyse"
-    version: "1.1"
+    version: "1.2"
     
     # Settings schema
     settings_schema:
@@ -2092,7 +2092,7 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
         default: null
         min: 0.0
@@ -2103,9 +2103,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 400
+        default: null
         min: 16
         ui_component: "number"
 
@@ -2338,7 +2338,7 @@ executor_catalog:
     class_name: SummarizationExecutor
     tags: [ai, summarization, nlp, azure-openai, agent-framework]
     category: "analyse"
-    version: "1.1"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -2471,9 +2471,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.3
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -2482,9 +2482,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 500
+        default: null
         min: 16
         ui_component: "number"
 
@@ -2551,7 +2551,7 @@ executor_catalog:
     class_name: EntityExtractionExecutor
     tags: [ai, ner, entity-extraction, nlp, azure-openai]
     category: "analyse"
-    version: "1.1"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -2683,9 +2683,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.1
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -2694,9 +2694,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -2763,7 +2763,7 @@ executor_catalog:
     class_name: SentimentAnalysisExecutor
     tags: [ai, sentiment, nlp, azure-openai, emotion-detection]
     category: "analyse"
-    version: "1.1"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -2904,9 +2904,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -2915,9 +2915,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -2984,7 +2984,7 @@ executor_catalog:
     class_name: ContentClassifierExecutor
     tags: [ai, classification, categorization, nlp, azure-openai]
     category: "analyse"
-    version: "1.1"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -3133,9 +3133,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -3144,9 +3144,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -3213,7 +3213,7 @@ executor_catalog:
     class_name: PIIDetectorExecutor
     tags: [ai, pii, privacy, security, nlp, azure-openai]
     category: "analyse"
-    version: "1.1"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -3363,9 +3363,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -3374,9 +3374,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 400
+        default: null
         min: 16
         ui_component: "number"
 
@@ -3443,7 +3443,7 @@ executor_catalog:
     class_name: KeywordExtractorExecutor
     tags: [ai, keywords, nlp, information-extraction, azure-openai]
     category: "analyse"
-    version: "1.1"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -3596,9 +3596,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -3607,9 +3607,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -3676,7 +3676,7 @@ executor_catalog:
     class_name: LanguageDetectorExecutor
     tags: [ai, language-detection, nlp, i18n, azure-openai]
     category: "analyse"
-    version: "1.1"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -3826,9 +3826,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.1
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -3837,9 +3837,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -3906,7 +3906,7 @@ executor_catalog:
     class_name: TranslationExecutor
     tags: [ai, translation, i18n, localization, azure-openai]
     category: "analyse"
-    version: "1.1"
+    version: "1.2"
     
     settings_schema:
       # common settings
@@ -4062,9 +4062,9 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.3
+        default: null
         min: 0.0
         max: 2.0
         increment: 0.1
@@ -4073,9 +4073,9 @@ executor_catalog:
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in response"
+        description: "Maximum tokens in response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 600
+        default: null
         min: 16
         ui_component: "number"
 
@@ -5569,7 +5569,7 @@ executor_catalog:
     class_name: CrossDocumentComparisonExecutor
     tags: [document_set, cross_document, comparison, ai, azure_openai, analysis]
     category: "document_set"
-    version: "1.1"
+    version: "1.2"
 
     settings_schema:
       enabled:
@@ -5708,17 +5708,17 @@ executor_catalog:
       temperature:
         type: number
         title: "Temperature"
-        description: "Sampling temperature (0.0 to 2.0)"
+        description: "Sampling temperature (0.0 to 2.0). Leave empty to use the model default. Not supported by reasoning models (e.g. gpt-6.x); dropped automatically if the model rejects it."
         required: false
-        default: 0.2
+        default: null
         ui_component: "number"
 
       max_tokens:
         type: integer
         title: "Max Tokens"
-        description: "Maximum tokens in AI response"
+        description: "Maximum tokens in AI response. Leave empty to use the model default. Reasoning models count reasoning tokens toward this limit."
         required: false
-        default: 2000
+        default: null
         ui_component: "number"
 
       max_retries:
