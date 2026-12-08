@@ -72,6 +72,8 @@ jobs:
           cache-dependency-path: contentflow-web/package-lock.json
 
       - run: npm ci
+      - name: Type check
+        run: npx tsc -b --noEmit
       - run: npm run build
       - name: Production dependency audit (critical)
         run: npm audit --omit=dev --audit-level=critical
