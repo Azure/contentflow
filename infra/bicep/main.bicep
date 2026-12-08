@@ -684,7 +684,7 @@ module containerAppsEnvironment 'modules/container-apps-environment.bicep' = {
   name: 'cae-la-${resourceToken}'
   params: {
     containerAppsEnvironmentName: containerAppsEnvironmentName
-    // Customer ID and key are read from the workspace (created or existing) inside the module
+    // Diagnostic settings send the environment's logs to the workspace (created or existing)
     logAnalyticsWorkspaceResourceId: logAnalyticsWorkspaceResourceId
     userAssignedResourceIds: [userAssignedIdentity.outputs.resourceId]
     location: location

@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "15203644993849922465"
+      "templateHash": "4527367096468114360"
     }
   },
   "parameters": {
@@ -20624,7 +20624,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "4994839715678124180"
+              "templateHash": "539648927841908275"
             }
           },
           "parameters": {
@@ -20685,17 +20685,36 @@
               }
             }
           },
-          "variables": {
-            "workspaceIdParts": "[split(parameters('logAnalyticsWorkspaceResourceId'), '/')]"
-          },
           "resources": {
-            "logAnalyticsWorkspace": {
+            "managedEnvironment": {
               "existing": true,
-              "type": "Microsoft.OperationalInsights/workspaces",
-              "apiVersion": "2023-09-01",
-              "subscriptionId": "[variables('workspaceIdParts')[2]]",
-              "resourceGroup": "[variables('workspaceIdParts')[4]]",
-              "name": "[variables('workspaceIdParts')[8]]"
+              "type": "Microsoft.App/managedEnvironments",
+              "apiVersion": "2025-01-01",
+              "name": "[parameters('containerAppsEnvironmentName')]"
+            },
+            "environmentLogs": {
+              "type": "Microsoft.Insights/diagnosticSettings",
+              "apiVersion": "2021-05-01-preview",
+              "scope": "[resourceId('Microsoft.App/managedEnvironments', parameters('containerAppsEnvironmentName'))]",
+              "name": "container-apps-logs",
+              "properties": {
+                "workspaceId": "[parameters('logAnalyticsWorkspaceResourceId')]",
+                "logs": [
+                  {
+                    "categoryGroup": "allLogs",
+                    "enabled": true
+                  }
+                ],
+                "metrics": [
+                  {
+                    "category": "AllMetrics",
+                    "enabled": true
+                  }
+                ]
+              },
+              "dependsOn": [
+                "containerAppsEnvironment"
+              ]
             },
             "containerAppsEnvironment": {
               "type": "Microsoft.Resources/deployments",
@@ -20721,11 +20740,7 @@
                   },
                   "appLogsConfiguration": {
                     "value": {
-                      "destination": "log-analytics",
-                      "logAnalyticsConfiguration": {
-                        "customerId": "[reference('logAnalyticsWorkspace').customerId]",
-                        "sharedKey": "[listKeys('logAnalyticsWorkspace', '2023-09-01').primarySharedKey]"
-                      }
+                      "destination": "azure-monitor"
                     }
                   },
                   "workloadProfiles": {
@@ -21633,10 +21648,7 @@
                     }
                   }
                 }
-              },
-              "dependsOn": [
-                "logAnalyticsWorkspace"
-              ]
+              }
             }
           },
           "outputs": {

@@ -44,6 +44,25 @@ repository.
 | **F-16** Delivery and operating baseline | Implemented | `.github/workflows/ci.yml` (tests, pip-audit, npm audit, Bicep build, dependency review), `codeql.yml`; liveness/readiness/startup probes; alert rules; non-root images; re-provisioning keeps deployed images | CI definitions; live alert rules and probes |
 | Availability configuration | Option | `ENABLE_ZONE_REDUNDANCY=true` makes the Container Apps environment (VNet-integrated in both modes), Cosmos DB, Storage (ZRS) and the registry zone-redundant and runs at least `ZONE_REDUNDANT_MIN_REPLICAS` replicas per app | Must be chosen before the first deployment; confirm against the workload's availability requirement |
 
+## Private mode verification
+
+Verified on a new `private` deployment (westus3, created hub with Bastion and a Windows jumpbox, zone redundancy on;
+Cosmos DB single-zone because zone-redundant Cosmos DB capacity was not available to the subscription in the region):
+
+| Layer | Check | Result |
+|---|---|---|
+| From the internet | Storage blob/queue, Key Vault (`ForbiddenByConnection`), Cosmos DB (firewall), App Configuration, AI Foundry (`Public access is disabled`) and registry data-plane requests from a public IP | All refused |
+| From the internet | `api-*` and `web-*` host names of the internal environment | Not resolvable |
+| From the hub (jumpbox, over peering) | All 9 private endpoint host names and the environment domain | Resolve to private IPs (workload VNet) |
+| From the hub | API `/healthz`, `/readyz` 200; anonymous `/api/*` 401; web sign-in redirect; Entra reachable through the NAT gateway | Pass |
+| Inside the workload network (Container Apps job, 21 checks) | Private DNS for every dependency; EasyAuth (401 anonymous, app-only token accepted); CORS preflight; blob upload through the storage endpoint; pipeline saved and approved (Cosmos DB); execution retrieve → PDF extract → Azure OpenAI summary → blob output, with the summary generated through the AI Foundry endpoint; result artifact; Key Vault reference fails closed | 21/21 |
+| Key Vault audit log | `SecretGet` for the missing secret | 404 from Container Apps subnet IPs (10.20.0.x/10.20.1.x) |
+| Deployment flow | `azd up` from outside the network: images built by ACR quick tasks (pushed over the registry's Entra-only public endpoint), apps pull through the private endpoint, `postdeploy` hook applies replicas and probes | Pass |
+
+Container Apps authentication on the existing basic deployment: anonymous API requests (22 routes), malformed and
+foreign-audience tokens get 401 at the platform; CORS preflight and probes unaffected; the web app serves no content or
+runtime configuration before sign-in and signs users in with the ID token flow (no client secret).
+
 ## Execution contract
 
 ```http

@@ -22,15 +22,6 @@ param zoneRedundant bool = false
 @description('Tags for resources')
 param tags object = {}
 
-// Resolved inside this module so the lookup runs after the workspace exists (ARM evaluates reference()/listKeys()
-// on constant resource IDs at the start of the parent deployment)
-var workspaceIdParts = split(logAnalyticsWorkspaceResourceId, '/')
-
-resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
-  name: workspaceIdParts[8]
-  scope: resourceGroup(workspaceIdParts[2], workspaceIdParts[4])
-}
-
 // Use Azure Verified Module for Container Apps Environment
 module containerAppsEnvironment 'br:mcr.microsoft.com/bicep/avm/res/app/managed-environment:0.11.3' = {
   name: '${deployment().name}.containerAppsEnvironment'
@@ -39,12 +30,10 @@ module containerAppsEnvironment 'br:mcr.microsoft.com/bicep/avm/res/app/managed-
     location: location
     tags: tags
     zoneRedundant: zoneRedundant && !empty(infrastructureSubnetId)
+    // Logs flow through Azure Monitor diagnostic settings (Entra-authenticated). The log-analytics destination
+    // ingests with the workspace shared key, which fails when local authentication is disabled on the workspace.
     appLogsConfiguration: {
-      destination: 'log-analytics'
-      logAnalyticsConfiguration: {
-        customerId: logAnalyticsWorkspace.properties.customerId
-        sharedKey: logAnalyticsWorkspace.listKeys().primarySharedKey
-      }
+      destination: 'azure-monitor'
     }
     workloadProfiles: [
       {
@@ -63,6 +52,34 @@ module containerAppsEnvironment 'br:mcr.microsoft.com/bicep/avm/res/app/managed-
     }
     
   }
+}
+
+resource managedEnvironment 'Microsoft.App/managedEnvironments@2025-01-01' existing = {
+  name: containerAppsEnvironmentName
+}
+
+// Console and system logs of the apps and jobs (ContainerAppConsoleLogs / ContainerAppSystemLogs tables)
+resource environmentLogs 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  name: 'container-apps-logs'
+  scope: managedEnvironment
+  properties: {
+    workspaceId: logAnalyticsWorkspaceResourceId
+    logs: [
+      {
+        categoryGroup: 'allLogs'
+        enabled: true
+      }
+    ]
+    metrics: [
+      {
+        category: 'AllMetrics'
+        enabled: true
+      }
+    ]
+  }
+  dependsOn: [
+    containerAppsEnvironment
+  ]
 }
 
 output name string = containerAppsEnvironment.outputs.name
