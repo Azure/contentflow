@@ -642,6 +642,9 @@ az keyvault secret set --vault-name $(azd env get-value AZURE_KEY_VAULT_NAME) --
   longer has storage `Contributor`, `AcrPush`/`AcrDelete` or `Log Analytics Contributor`. Role assignments
   removed from the template are **not** deleted from existing deployments by `azd provision`; remove them
   with `az role assignment delete`.
+- Logs: Container Apps console and system logs reach Log Analytics through an Azure Monitor diagnostic setting
+  (`ContainerAppConsoleLogs`, `ContainerAppSystemLogs` tables; Entra-authenticated, so it works when the workspace
+  disables local/shared-key authentication); application telemetry and audit events go to Application Insights.
 - First deployment: before any image exists the apps are provisioned with a placeholder image, no replicas and no
   health probes; after `azd deploy` publishes the images, the `postdeploy` hook (`finalize_deployment.py`) runs
   `azd provision` once to apply the replica counts and the startup/liveness/readiness probes.
