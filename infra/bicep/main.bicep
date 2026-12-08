@@ -238,6 +238,10 @@ param deploymentProfile string = 'full'
 @description('Zone redundancy for the Container Apps environment (creates a virtual network in basic mode), Cosmos DB, Storage and the Container Registry. Set it before the first deployment: these settings cannot be changed in place.')
 param enableZoneRedundancy bool = false
 
+@description('Cosmos DB zone redundancy override: empty follows enableZoneRedundancy; false where zone-redundant Cosmos DB capacity is not available in the region (request access at https://aka.ms/cosmosdbquota)')
+@allowed(['', 'true', 'false'])
+param cosmosZoneRedundant string = ''
+
 @description('Minimum replicas of the API and web apps (and worker) when zone redundancy is enabled (one per zone)')
 @minValue(2)
 param zoneRedundantMinReplicas int = 3
@@ -572,7 +576,7 @@ module cosmos 'modules/cosmos.bicep' = {
     cosmosDBContainerNames: [for container in cosmosDBContainerNames: union(container,
       container.name == 'pipeline_executions' && executionRetentionDays > 0 ? { defaultTtl: executionRetentionDays * 86400 } : {})]
     cosmosDBDataContributorPrincipalIds: !empty(principalId) ? [userAssignedIdentity.outputs.principalId, principalId] : [userAssignedIdentity.outputs.principalId]
-    zoneRedundant: enableZoneRedundancy
+    zoneRedundant: empty(cosmosZoneRedundant) ? enableZoneRedundancy : cosmosZoneRedundant == 'true'
     publicNetworkAccess: publicNetworkAccess
     tags: tags
   }
@@ -787,9 +791,8 @@ module containerAppsEnvironment 'modules/container-apps-environment.bicep' = {
   name: 'cae-la-${resourceToken}'
   params: {
     containerAppsEnvironmentName: containerAppsEnvironmentName
-    // Customer ID and key are read from the workspace resource in both modes (created or existing)
-    logAnalyticsWorkspaceId: reference(logAnalyticsWorkspaceResourceId, '2023-09-01').customerId
-    logAnalyticsPrimarySharedKey: listKeys(logAnalyticsWorkspaceResourceId, '2023-09-01').primarySharedKey
+    // Customer ID and key are read from the workspace (created or existing) inside the module
+    logAnalyticsWorkspaceResourceId: logAnalyticsWorkspaceResourceId
     userAssignedResourceIds: [userAssignedIdentity.outputs.resourceId]
     location: location
     infrastructureSubnetId: containerAppsSubnetId
@@ -1124,6 +1127,9 @@ module apiContainerApp 'modules/container-app.bicep' = {
   }
   dependsOn: [
     containerRegistry
+    // Private mode: the registry and dependencies are only reachable through their private endpoints
+    privateEndpoints
+    containerAppsPrivateDns
   ]
 }
 
@@ -1164,6 +1170,9 @@ module workerContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
   }
   dependsOn: [
     containerRegistry
+    // Private mode: the registry and dependencies are only reachable through their private endpoints
+    privateEndpoints
+    containerAppsPrivateDns
   ]
 }
 
@@ -1198,6 +1207,9 @@ module webContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
   }
   dependsOn: [
     containerRegistry
+    // Private mode: the registry and dependencies are only reachable through their private endpoints
+    privateEndpoints
+    containerAppsPrivateDns
   ]
 }
 

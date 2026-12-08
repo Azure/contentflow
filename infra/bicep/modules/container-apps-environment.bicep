@@ -4,12 +4,8 @@ param containerAppsEnvironmentName string
 @description('Location for all resources')
 param location string = resourceGroup().location
 
-@description('Log Analytics workspace id output from log-analytics-ws.bicep module')
-param logAnalyticsWorkspaceId string
-
-@description('Log Analytics workspace primary shared key output from log-analytics-ws.bicep module')
-@secure()
-param logAnalyticsPrimarySharedKey string 
+@description('Resource ID of the Log Analytics workspace (created or existing) that receives the environment logs')
+param logAnalyticsWorkspaceResourceId string
 
 @description('User Assigned Identity resource IDs that will be assigned to the Container Apps Environment')
 param userAssignedResourceIds string[]
@@ -26,6 +22,15 @@ param zoneRedundant bool = false
 @description('Tags for resources')
 param tags object = {}
 
+// Resolved inside this module so the lookup runs after the workspace exists (ARM evaluates reference()/listKeys()
+// on constant resource IDs at the start of the parent deployment)
+var workspaceIdParts = split(logAnalyticsWorkspaceResourceId, '/')
+
+resource logAnalyticsWorkspace 'Microsoft.OperationalInsights/workspaces@2023-09-01' existing = {
+  name: workspaceIdParts[8]
+  scope: resourceGroup(workspaceIdParts[2], workspaceIdParts[4])
+}
+
 // Use Azure Verified Module for Container Apps Environment
 module containerAppsEnvironment 'br:mcr.microsoft.com/bicep/avm/res/app/managed-environment:0.11.3' = {
   name: '${deployment().name}.containerAppsEnvironment'
@@ -37,8 +42,8 @@ module containerAppsEnvironment 'br:mcr.microsoft.com/bicep/avm/res/app/managed-
     appLogsConfiguration: {
       destination: 'log-analytics'
       logAnalyticsConfiguration: {
-        customerId: logAnalyticsWorkspaceId
-        sharedKey: logAnalyticsPrimarySharedKey
+        customerId: logAnalyticsWorkspace.properties.customerId
+        sharedKey: logAnalyticsWorkspace.listKeys().primarySharedKey
       }
     }
     workloadProfiles: [

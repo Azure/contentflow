@@ -170,6 +170,9 @@
     "enableZoneRedundancy": {
       "value": "${ENABLE_ZONE_REDUNDANCY=false}"
     },
+    "cosmosZoneRedundant": {
+      "value": "${COSMOS_ZONE_REDUNDANT=}"
+    },
     "zoneRedundantMinReplicas": {
       "value": "${ZONE_REDUNDANT_MIN_REPLICAS=3}"
     },

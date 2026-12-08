@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "6301744280335807029"
+      "templateHash": "15238068954804697166"
     }
   },
   "parameters": {
@@ -518,6 +518,18 @@
       "defaultValue": false,
       "metadata": {
         "description": "Zone redundancy for the Container Apps environment (creates a virtual network in basic mode), Cosmos DB, Storage and the Container Registry. Set it before the first deployment: these settings cannot be changed in place."
+      }
+    },
+    "cosmosZoneRedundant": {
+      "type": "string",
+      "defaultValue": "",
+      "allowedValues": [
+        "",
+        "true",
+        "false"
+      ],
+      "metadata": {
+        "description": "Cosmos DB zone redundancy override: empty follows enableZoneRedundancy; false where zone-redundant Cosmos DB capacity is not available in the region (request access at https://aka.ms/cosmosdbquota)"
       }
     },
     "zoneRedundantMinReplicas": {
@@ -13834,9 +13846,7 @@
             ]
           },
           "cosmosDBDataContributorPrincipalIds": "[if(not(empty(parameters('principalId'))), createObject('value', createArray(reference('userAssignedIdentity').outputs.principalId.value, parameters('principalId'))), createObject('value', createArray(reference('userAssignedIdentity').outputs.principalId.value)))]",
-          "zoneRedundant": {
-            "value": "[parameters('enableZoneRedundancy')]"
-          },
+          "zoneRedundant": "[if(empty(parameters('cosmosZoneRedundant')), createObject('value', parameters('enableZoneRedundancy')), createObject('value', equals(parameters('cosmosZoneRedundant'), 'true')))]",
           "publicNetworkAccess": {
             "value": "[variables('publicNetworkAccess')]"
           },
@@ -20676,11 +20686,8 @@
           "containerAppsEnvironmentName": {
             "value": "[variables('containerAppsEnvironmentName')]"
           },
-          "logAnalyticsWorkspaceId": {
-            "value": "[reference(variables('logAnalyticsWorkspaceResourceId'), '2023-09-01').customerId]"
-          },
-          "logAnalyticsPrimarySharedKey": {
-            "value": "[listKeys(variables('logAnalyticsWorkspaceResourceId'), '2023-09-01').primarySharedKey]"
+          "logAnalyticsWorkspaceResourceId": {
+            "value": "[variables('logAnalyticsWorkspaceResourceId')]"
           },
           "userAssignedResourceIds": {
             "value": [
@@ -20709,7 +20716,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "16670953011781538014"
+              "templateHash": "4994839715678124180"
             }
           },
           "parameters": {
@@ -20726,16 +20733,10 @@
                 "description": "Location for all resources"
               }
             },
-            "logAnalyticsWorkspaceId": {
+            "logAnalyticsWorkspaceResourceId": {
               "type": "string",
               "metadata": {
-                "description": "Log Analytics workspace id output from log-analytics-ws.bicep module"
-              }
-            },
-            "logAnalyticsPrimarySharedKey": {
-              "type": "securestring",
-              "metadata": {
-                "description": "Log Analytics workspace primary shared key output from log-analytics-ws.bicep module"
+                "description": "Resource ID of the Log Analytics workspace (created or existing) that receives the environment logs"
               }
             },
             "userAssignedResourceIds": {
@@ -20776,7 +20777,18 @@
               }
             }
           },
+          "variables": {
+            "workspaceIdParts": "[split(parameters('logAnalyticsWorkspaceResourceId'), '/')]"
+          },
           "resources": {
+            "logAnalyticsWorkspace": {
+              "existing": true,
+              "type": "Microsoft.OperationalInsights/workspaces",
+              "apiVersion": "2023-09-01",
+              "subscriptionId": "[variables('workspaceIdParts')[2]]",
+              "resourceGroup": "[variables('workspaceIdParts')[4]]",
+              "name": "[variables('workspaceIdParts')[8]]"
+            },
             "containerAppsEnvironment": {
               "type": "Microsoft.Resources/deployments",
               "apiVersion": "2025-04-01",
@@ -20803,8 +20815,8 @@
                     "value": {
                       "destination": "log-analytics",
                       "logAnalyticsConfiguration": {
-                        "customerId": "[parameters('logAnalyticsWorkspaceId')]",
-                        "sharedKey": "[parameters('logAnalyticsPrimarySharedKey')]"
+                        "customerId": "[reference('logAnalyticsWorkspace').customerId]",
+                        "sharedKey": "[listKeys('logAnalyticsWorkspace', '2023-09-01').primarySharedKey]"
                       }
                     }
                   },
@@ -21713,7 +21725,10 @@
                     }
                   }
                 }
-              }
+              },
+              "dependsOn": [
+                "logAnalyticsWorkspace"
+              ]
             }
           },
           "outputs": {
@@ -45248,7 +45263,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "8437972281995718142"
+              "templateHash": "6069913176188415633"
             }
           },
           "parameters": {
@@ -45404,17 +45419,17 @@
           "variables": {
             "copy": [
               {
-                "name": "probes",
+                "name": "applicationProbes",
                 "count": "[length(filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path)))))]",
                 "input": {
-                  "type": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].type]",
+                  "type": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].type]",
                   "httpGet": {
-                    "path": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].path]",
+                    "path": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].path]",
                     "port": "[parameters('targetPort')]"
                   },
-                  "initialDelaySeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].initialDelaySeconds]",
-                  "periodSeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].periodSeconds]",
-                  "failureThreshold": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].failureThreshold]"
+                  "initialDelaySeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].initialDelaySeconds]",
+                  "periodSeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].periodSeconds]",
+                  "failureThreshold": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].failureThreshold]"
                 }
               }
             ],
@@ -45440,7 +45455,8 @@
                 "periodSeconds": 15,
                 "failureThreshold": 3
               }
-            ]
+            ],
+            "probes": "[if(empty(parameters('image')), createArray(), variables('applicationProbes'))]"
           },
           "resources": {
             "containerApp": {
@@ -47060,8 +47076,10 @@
         "appConfigStore",
         "appInsights",
         "containerAppsEnvironment",
+        "containerAppsPrivateDns",
         "containerRegistry",
         "keyVault",
+        "privateEndpoints",
         "userAssignedIdentity"
       ]
     },
@@ -47133,7 +47151,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "8437972281995718142"
+              "templateHash": "6069913176188415633"
             }
           },
           "parameters": {
@@ -47289,17 +47307,17 @@
           "variables": {
             "copy": [
               {
-                "name": "probes",
+                "name": "applicationProbes",
                 "count": "[length(filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path)))))]",
                 "input": {
-                  "type": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].type]",
+                  "type": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].type]",
                   "httpGet": {
-                    "path": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].path]",
+                    "path": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].path]",
                     "port": "[parameters('targetPort')]"
                   },
-                  "initialDelaySeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].initialDelaySeconds]",
-                  "periodSeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].periodSeconds]",
-                  "failureThreshold": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].failureThreshold]"
+                  "initialDelaySeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].initialDelaySeconds]",
+                  "periodSeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].periodSeconds]",
+                  "failureThreshold": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].failureThreshold]"
                 }
               }
             ],
@@ -47325,7 +47343,8 @@
                 "periodSeconds": 15,
                 "failureThreshold": 3
               }
-            ]
+            ],
+            "probes": "[if(empty(parameters('image')), createArray(), variables('applicationProbes'))]"
           },
           "resources": {
             "containerApp": {
@@ -48945,8 +48964,10 @@
         "appConfigStore",
         "appInsights",
         "containerAppsEnvironment",
+        "containerAppsPrivateDns",
         "containerRegistry",
         "keyVault",
+        "privateEndpoints",
         "userAssignedIdentity"
       ]
     },
@@ -49042,7 +49063,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "8437972281995718142"
+              "templateHash": "6069913176188415633"
             }
           },
           "parameters": {
@@ -49198,17 +49219,17 @@
           "variables": {
             "copy": [
               {
-                "name": "probes",
+                "name": "applicationProbes",
                 "count": "[length(filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path)))))]",
                 "input": {
-                  "type": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].type]",
+                  "type": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].type]",
                   "httpGet": {
-                    "path": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].path]",
+                    "path": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].path]",
                     "port": "[parameters('targetPort')]"
                   },
-                  "initialDelaySeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].initialDelaySeconds]",
-                  "periodSeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].periodSeconds]",
-                  "failureThreshold": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('probes')].failureThreshold]"
+                  "initialDelaySeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].initialDelaySeconds]",
+                  "periodSeconds": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].periodSeconds]",
+                  "failureThreshold": "[filter(variables('probeDefinitions'), lambda('p', not(empty(lambdaVariables('p').path))))[copyIndex('applicationProbes')].failureThreshold]"
                 }
               }
             ],
@@ -49234,7 +49255,8 @@
                 "periodSeconds": 15,
                 "failureThreshold": 3
               }
-            ]
+            ],
+            "probes": "[if(empty(parameters('image')), createArray(), variables('applicationProbes'))]"
           },
           "resources": {
             "containerApp": {
@@ -50852,7 +50874,9 @@
       "dependsOn": [
         "apiContainerApp",
         "containerAppsEnvironment",
+        "containerAppsPrivateDns",
         "containerRegistry",
+        "privateEndpoints",
         "webIdentity"
       ]
     }

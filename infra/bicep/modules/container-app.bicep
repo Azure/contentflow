@@ -92,7 +92,9 @@ var probeDefinitions = [
   }
 ]
 
-var probes = [
+// Health probes target the application's endpoints, so they are only applied once an application image is
+// deployed (the placeholder image listens on another port); azd provision adds them after the first azd deploy
+var applicationProbes = [
   for probe in filter(probeDefinitions, p => !empty(p.path)): {
     type: probe.type
     httpGet: {
@@ -104,6 +106,8 @@ var probes = [
     failureThreshold: probe.failureThreshold
   }
 ]
+
+var probes = empty(image) ? [] : applicationProbes
 
 // Use Azure Verified Module for Container App
 module containerApp 'br:mcr.microsoft.com/bicep/avm/res/app/container-app:0.19.0' = {

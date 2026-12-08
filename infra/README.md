@@ -216,7 +216,7 @@ Set `ENABLE_ZONE_REDUNDANCY=true` **before the first deployment** in a region wi
 |---|---|
 | Container Apps environment | `zoneRedundant`; needs a virtual network, so basic mode also creates `vnet-<token>` (the environment stays external) |
 | Container Apps | At least `ZONE_REDUNDANT_MIN_REPLICAS` (default `3`) replicas for the API, web app and worker, spread across zones |
-| Cosmos DB | Zone-redundant region |
+| Cosmos DB | Zone-redundant region (`COSMOS_ZONE_REDUNDANT` overrides it: `false` where the region has no zone-redundant Cosmos DB capacity for your subscription — the deployment fails with `ServiceUnavailable ... high demand ... zonal redundant accounts`; request access at https://aka.ms/cosmosdbquota) |
 | Storage | `Standard_ZRS` |
 | Container Registry | Premium with zone redundancy |
 | Key Vault, App Configuration | Zone-redundant by default in regions with availability zones |
@@ -606,6 +606,7 @@ The workload then requests a token for `api://<api-client-id>/.default`.
 | `DEPLOYMENT_PROFILE` | `full` | `full` (API, worker, web, vaults) or `api-only` (execute-only API; deploy with `azd deploy api`) |
 | `EXECUTION_RETENTION_DAYS` | `90` | Execution records (Cosmos DB TTL) and result artifacts (blob lifecycle) retention; `0` keeps them |
 | `ENABLE_ZONE_REDUNDANCY` | `false` | Zone-redundant Container Apps environment (with a VNet), Cosmos DB, Storage (ZRS) and Container Registry (Premium). See [Zone redundancy](#zone-redundancy); set it before the first deployment. |
+| `COSMOS_ZONE_REDUNDANT` | *(follows `ENABLE_ZONE_REDUNDANCY`)* | Cosmos DB zone redundancy override (`true`/`false`) |
 | `ZONE_REDUNDANT_MIN_REPLICAS` | `3` | Minimum replicas of the API, web app and worker when zone redundancy is enabled |
 | `ENABLE_CONTAINER_APPS_AUTH` | `true` | Container Apps built-in authentication for the API and web app (see [Container Apps authentication](#container-apps-authentication-easyauth)) |
 | `ALERT_EMAIL` | *(empty)* | E-mail address for operational alerts |
@@ -634,6 +635,9 @@ az keyvault secret set --vault-name $(azd env get-value AZURE_KEY_VAULT_NAME) --
   longer has storage `Contributor`, `AcrPush`/`AcrDelete` or `Log Analytics Contributor`. Role assignments
   removed from the template are **not** deleted from existing deployments by `azd provision`; remove them
   with `az role assignment delete`.
+- Health probes (startup/liveness/readiness) are applied once application images exist: the first `azd up`
+  provisions the apps with the placeholder image (no probes) and deploys the images; any later `azd provision`
+  (run it once after the first `azd up`) adds the probes.
 - Durable execution: the API keeps at least one replica, drains in-flight executions for up to 240 s on
   scale-in or revision changes (termination grace period 300 s), and recovers executions whose replica
   disappeared once their lease expires.
