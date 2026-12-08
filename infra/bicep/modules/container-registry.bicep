@@ -1,88 +1,96 @@
-@description('Required: Name of the Container Registry')
+// Azure Container Registry (one per workload).
+// Private deployments use Premium with public network access disabled; ACR Tasks (azd remote builds)
+// reach the network-restricted registry through the tasks network-bypass policy.
+
+@description('Name of the Container Registry')
 param containerRegistryName string
 
-@description('Optional: Location for all resources. Default is the resource group location')
+@description('Location for the registry')
 param location string = resourceGroup().location
 
-@description('Optional: Container Registry SKU. Default is Standard, Premium required for private endpoints')
+@description('Registry SKU. Private access and zone redundancy require Premium (applied automatically).')
 @allowed([
   'Basic'
-  'Premium'
   'Standard'
+  'Premium'
 ])
 param sku string = 'Standard'
 
-@description('Optional: Admin user enabled. Default is false')
-param adminUserEnabled bool = false
-
-@description('Enable private endpoint for AILZ integrated mode')
-param enablePrivateEndpoint bool = false
-
-@description('Subnet ID for private endpoint (required when enablePrivateEndpoint is true)')
-param privateEndpointSubnetId string = ''
-
-@description('Azure Container Registry Private DNS Zone ID for private endpoint (required when enablePrivateEndpoint is true)')
-param acrPrivateDnsZoneId string = ''
-
-@description('Public network access setting for the Azure Container Registry')
+@description('Public network access. Disabled for private deployments.')
 @allowed(['Enabled', 'Disabled'])
 param publicNetworkAccess string = 'Enabled'
 
-@description('Zone redundancy setting for the Azure Container Registry')
+@description('Allow ACR Tasks (azd remote builds) to bypass the registry network rules')
+param allowTasksNetworkBypass bool = false
+
+@description('Zone redundancy for the registry')
 @allowed(['Enabled', 'Disabled'])
 param zoneRedundancy string = 'Disabled'
 
-@description('Network rule bypass options - allows trusted Azure services to access the registry')
-@allowed(['AzureServices', 'None'])
-param networkRuleBypassOptions string = 'AzureServices'
-
-@description('Managed Identity that will be given access to the Container Registry')
+@description('Managed identities that pull images (AcrPull)')
 param roleAssignedManagedIdentityPrincipalIds string[]
 
-@description('Optional: Tags for resources')
+@description('Tags for resources')
 param tags object = {}
 
-var roleAssignmentsAcrPull = [
-    for principalId in roleAssignedManagedIdentityPrincipalIds: {
-      principalId: principalId
-      principalType: 'ServicePrincipal'
-      roleDefinitionIdOrName: 'AcrPull'        
-    }
-  ]
+var isPrivate = publicNetworkAccess == 'Disabled'
+var effectiveSku = isPrivate || zoneRedundancy == 'Enabled' ? 'Premium' : sku
+var isPremium = effectiveSku == 'Premium'
+var acrPullRoleDefinitionId = subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
 
-// Use Azure Verified Module for Container Registry
-module containerRegistry 'br:mcr.microsoft.com/bicep/avm/res/container-registry/registry:0.9.3' = {
-  params: {
-    name: containerRegistryName
-    location: location
-    tags: tags
-    acrSku: enablePrivateEndpoint || zoneRedundancy == 'Enabled' ? 'Premium' : sku
-    acrAdminUserEnabled: adminUserEnabled
+resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
+  name: containerRegistryName
+  location: location
+  tags: tags
+  sku: {
+    name: effectiveSku
+  }
+  properties: {
+    adminUserEnabled: false
+    anonymousPullEnabled: false
+    dataEndpointEnabled: false
     publicNetworkAccess: publicNetworkAccess
+    networkRuleBypassOptions: 'AzureServices'
+    networkRuleBypassAllowedForTasks: allowTasksNetworkBypass
+    networkRuleSet: isPremium ? {
+      defaultAction: isPrivate ? 'Deny' : 'Allow'
+    } : null
     zoneRedundancy: zoneRedundancy
-    networkRuleBypassOptions: networkRuleBypassOptions
-    // Workload identities only pull images; pushes are performed by the deploying identity
-    roleAssignments: roleAssignmentsAcrPull
-    privateEndpoints: enablePrivateEndpoint ? [
-      {
-        name: '${containerRegistryName}-pe'
-        resourceGroupResourceId: resourceGroup().id
-        subnetResourceId: privateEndpointSubnetId
-        service: 'registry'
-        privateLinkServiceConnectionName: '${containerRegistryName}-acr-plsc'
-        // privateDnsZoneGroups removed - AVM module 0.9.3 does not handle conditional correctly
-        // DNS zone group will be created explicitly in main.bicep using separate module
+    policies: {
+      azureADAuthenticationAsArmPolicy: {
+        status: 'enabled'
       }
-    ] : []
+      exportPolicy: isPremium ? {
+        status: 'enabled'
+      } : null
+      quarantinePolicy: isPremium ? {
+        status: 'disabled'
+      } : null
+      trustPolicy: isPremium ? {
+        type: 'Notary'
+        status: 'disabled'
+      } : null
+      retentionPolicy: isPremium ? {
+        days: 7
+        status: 'disabled'
+      } : null
+    }
   }
 }
 
-// Output
-output name string = containerRegistry.outputs.name
-output loginServer string = containerRegistry.outputs.loginServer
-output resourceGroupName string = containerRegistry.outputs.resourceGroupName
-output resourceId string = containerRegistry.outputs.resourceId
-output systemAssignedMIPrincipalId string? = containerRegistry.outputs.?systemAssignedMIPrincipalId
-output credentialSetsSystemAssignedMIPrincipalIds array = containerRegistry.outputs.credentialSetsSystemAssignedMIPrincipalIds
-output credentialSetsResourceIds array = containerRegistry.outputs.credentialSetsResourceIds
-output privateEndpoints array = containerRegistry.outputs.privateEndpoints
+// Workload identities only pull images; pushes are performed by the deploying identity
+resource acrPullAssignments 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
+  for principalId in roleAssignedManagedIdentityPrincipalIds: {
+    name: guid(registry.id, principalId, acrPullRoleDefinitionId)
+    scope: registry
+    properties: {
+      principalId: principalId
+      principalType: 'ServicePrincipal'
+      roleDefinitionId: acrPullRoleDefinitionId
+    }
+  }
+]
+
+output name string = registry.name
+output loginServer string = registry.properties.loginServer
+output resourceId string = registry.id

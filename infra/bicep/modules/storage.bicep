@@ -1,5 +1,5 @@
 // Storage Account Module
-// Creates storage account with private endpoints (AILZ) or public endpoints (standalone)
+// Private deployments disable public network access; private endpoints are created by main.bicep
 
 @description('Location for all resources')
 param location string = resourceGroup().location
@@ -23,18 +23,6 @@ param docsContainerName string
 
 @description('Managed identities that will be given access to the storage account')
 param roleAssignedManagedIdentityPrincipalIds array
-
-@description('Enable private endpoint for AILZ mode')
-param enablePrivateEndpoint bool = false
-
-@description('Subnet ID for private endpoint (required when enablePrivateEndpoint is true)')
-param privateEndpointSubnetId string = ''
-
-@description('Blob Private DNS Zone ID for private endpoint (required when enablePrivateEndpoint is true)')
-param blobPrivateDnsZoneId string = ''
-
-@description('Queue Private DNS Zone ID for private endpoint (required when enablePrivateEndpoint is true)')
-param queuePrivateDnsZoneId string = ''
 
 @description('Public network access setting')
 @allowed(['Enabled', 'Disabled'])
@@ -97,53 +85,12 @@ module storageAccount 'br/public:avm/res/storage/storage-account:0.27.1' = {
     allowSharedKeyAccess: false
     enableHierarchicalNamespace: false
     publicNetworkAccess: publicNetworkAccess
-    networkAcls: enablePrivateEndpoint ? {
-      defaultAction: 'Deny'
+    networkAcls: {
+      defaultAction: publicNetworkAccess == 'Disabled' ? 'Deny' : 'Allow'
       bypass: 'AzureServices'
       ipRules: []
       virtualNetworkRules: []
-    } : {
-      defaultAction: 'Allow'
-      bypass: 'AzureServices'
     }
-    privateEndpoints: enablePrivateEndpoint ? [
-      {
-        name: '${storageAccountName}-blob-pe'
-        resourceGroupResourceId: resourceGroup().id
-        subnetResourceId: privateEndpointSubnetId
-        service: 'blob'
-        privateLinkServiceConnectionName: '${storageAccountName}-blob-plsc'
-        privateDnsZoneGroups: [
-          {
-            name: 'blob-dns-zone-group'
-            privateDnsZoneGroupConfigs: [
-              {
-                name: 'blob-config'
-                privateDnsZoneResourceId: blobPrivateDnsZoneId
-              }
-            ]
-          }
-        ]
-      }
-      {
-        name: '${storageAccountName}-queue-pe'
-        resourceGroupResourceId: resourceGroup().id
-        subnetResourceId: privateEndpointSubnetId
-        service: 'queue'
-        privateLinkServiceConnectionName: '${storageAccountName}-queue-plsc'
-        privateDnsZoneGroups: [
-          {
-            name: 'queue-dns-zone-group'
-            privateDnsZoneGroupConfigs: [
-              {
-                name: 'queue-config'
-                privateDnsZoneResourceId: queuePrivateDnsZoneId
-              }
-            ]
-          }
-        ]
-      }
-    ] : []
     blobServices: {
       automaticSnapshotPolicyEnabled: true
       deleteRetentionPolicyDays: 7
@@ -181,4 +128,3 @@ output resourceId string = storageAccount.outputs.resourceId
 output name string = storageAccount.outputs.name
 output primaryBlobEndpoint string = storageAccount.outputs.primaryBlobEndpoint
 output primaryQueueEndpoint string = 'https://${storageAccount.outputs.name}.queue.${environment().suffixes.storage}/'
-output privateEndpoints array = storageAccount.outputs.privateEndpoints

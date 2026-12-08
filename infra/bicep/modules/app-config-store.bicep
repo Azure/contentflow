@@ -7,16 +7,7 @@ param appConfigStoreName string
 @description('Managed Identity that will be given access to the App Configuration Store')
 param roleAssignedManagedIdentityPrincipalIds string[]
 
-@description('Enable private endpoint for AILZ mode')
-param enablePrivateEndpoint bool = false
-
-@description('Subnet ID for private endpoint (required when enablePrivateEndpoint is true)')
-param privateEndpointSubnetId string = ''
-
-@description('App Configuration Private DNS Zone ID for private endpoint (required when enablePrivateEndpoint is true)')
-param appConfigPrivateDnsZoneId string = ''
-
-@description('Public network access setting')
+@description('Public network access (Disabled for private deployments; private endpoints are created by main.bicep)')
 @allowed(['Enabled', 'Disabled'])
 param publicNetworkAccess string = 'Disabled'
 
@@ -50,37 +41,18 @@ module appConfigStore 'br/public:avm/res/app-configuration/configuration-store:0
     sku: 'Standard'
     createMode: 'Default'
     disableLocalAuth: false
+    // Pass-through + private link delegation lets ARM write key-values to a store without public access
     dataPlaneProxy: {
       authenticationMode: 'Pass-through'
-      privateLinkDelegation: enablePrivateEndpoint ? 'Enabled' : 'Disabled'
+      privateLinkDelegation: publicNetworkAccess == 'Disabled' ? 'Enabled' : 'Disabled'
     }
     enablePurgeProtection: false
     softDeleteRetentionInDays: 1
     roleAssignments: concat(roleAssignments, deployerRoleAssignments)
     publicNetworkAccess: publicNetworkAccess
-    privateEndpoints: enablePrivateEndpoint ? [
-      {
-        name: '${appConfigStoreName}-pe'
-        resourceGroupResourceId: resourceGroup().id
-        subnetResourceId: privateEndpointSubnetId
-        privateLinkServiceConnectionName: '${appConfigStoreName}-app-config-plsc'
-        privateDnsZoneGroups: [
-          {
-            name: 'app-config-dns-zone-group'
-            privateDnsZoneGroupConfigs: !empty(appConfigPrivateDnsZoneId) ? [
-              {
-                name: 'app-config'
-                privateDnsZoneResourceId: appConfigPrivateDnsZoneId
-              }
-            ] : []
-          }
-        ]
-      }
-    ] : []
   }
 }
 
 output endpoint string = appConfigStore.outputs.endpoint
 output resourceId string = appConfigStore.outputs.resourceId
 output name string = appConfigStore.outputs.name
-output privateEndpointIds array = appConfigStore.outputs.privateEndpoints

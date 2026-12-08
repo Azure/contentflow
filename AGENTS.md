@@ -85,7 +85,7 @@ Transform unstructured content (PDFs, Word docs, Excel files, web content, etc.)
 #### CI/CD & Tools
 - **Git**: Version control
 - **Shell Scripts**: Deployment automation
-- **Azure AI Landing Zone**: Enterprise security and compliance framework
+- **Private networking**: Private endpoints, internal Container Apps environment, hub-and-spoke (created hub or existing Azure Landing Zone hub)
 
 ---
 
@@ -357,15 +357,18 @@ infra/
 │       ├── app-insights.bicep
 │       └── ...
 └── scripts/               # Deployment and management scripts
-    ├── get-ailz-resources.sh      # Azure AI Landing Zone resource discovery
+    ├── deployment_prereqs.py      # preprovision: deployment mode validation, jumpbox password
+    ├── entra_app_registrations.py # pre/postprovision: Entra app registrations
     ├── post-deploy-api.sh         # API post-deployment configuration
     ├── post-deploy-worker.sh      # Worker post-deployment configuration
     └── ...
 ```
 
 **Deployment Modes:**
-1. **Basic Mode**: Standalone deployment for development/testing
-2. **Azure AI Landing Zone (AILZ)**: Enterprise deployment with security, compliance, and networking
+1. **Basic Mode** (`DEPLOYMENT_MODE=basic`): Public endpoints protected by Entra ID
+2. **Private Mode** (`DEPLOYMENT_MODE=private`): Workload VNet (created or existing) with private endpoints and an internal Container Apps environment; hub created (Bastion + Windows jumpbox) or an existing Azure Landing Zone hub reused
+
+Both modes support zone redundancy (`ENABLE_ZONE_REDUNDANCY`) and Container Apps authentication (`ENABLE_CONTAINER_APPS_AUTH`).
 
 **Provisioned Resources:**
 - Azure Container Apps (API, Worker, Web)

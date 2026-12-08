@@ -14,21 +14,13 @@ param logAnalyticsPrimarySharedKey string
 @description('User Assigned Identity resource IDs that will be assigned to the Container Apps Environment')
 param userAssignedResourceIds string[]
 
-@description('Enable private endpoint for AILZ integrated mode')
-param enablePrivateEndpoint bool = false
+@description('Container Apps infrastructure subnet (VNet integration). Required for internal environments and zone redundancy.')
+param infrastructureSubnetId string = ''
 
-@description('Subnet ID for private endpoint (required when enablePrivateEndpoint is true)')
-param privateEndpointSubnetId string = ''
+@description('Internal environment: apps are reachable only from the virtual network (private deployments)')
+param internal bool = false
 
-// @description('Azure Container Apps Environment Private DNS Zone ID for private endpoint (required when enablePrivateEndpoint is true)')
-// param caePrivateDnsZoneId string = ''
-
-@description('Public network access setting for the Azure Container Registry')
-@allowed(['Enabled', 'Disabled'])
-param publicNetworkAccess string = 'Enabled'
-
-
-@description('Enable zone redundancy. Requires VNet integration (AILZ integrated mode).')
+@description('Zone redundancy. Requires infrastructureSubnetId; cannot be changed after the environment is created.')
 param zoneRedundant bool = false
 
 @description('Tags for resources')
@@ -41,7 +33,7 @@ module containerAppsEnvironment 'br:mcr.microsoft.com/bicep/avm/res/app/managed-
     name: containerAppsEnvironmentName
     location: location
     tags: tags
-    zoneRedundant: zoneRedundant && enablePrivateEndpoint
+    zoneRedundant: zoneRedundant && !empty(infrastructureSubnetId)
     appLogsConfiguration: {
       destination: 'log-analytics'
       logAnalyticsConfiguration: {
@@ -57,9 +49,9 @@ module containerAppsEnvironment 'br:mcr.microsoft.com/bicep/avm/res/app/managed-
     ]
     platformReservedCidr: '172.17.17.0/24'
     platformReservedDnsIP: '172.17.17.17'
-    publicNetworkAccess: publicNetworkAccess
-    internal: enablePrivateEndpoint
-    infrastructureSubnetResourceId: enablePrivateEndpoint ? privateEndpointSubnetId : null
+    publicNetworkAccess: internal ? 'Disabled' : 'Enabled'
+    internal: internal
+    infrastructureSubnetResourceId: empty(infrastructureSubnetId) ? null : infrastructureSubnetId
     managedIdentities: {
       systemAssigned: true
       userAssignedResourceIds: userAssignedResourceIds

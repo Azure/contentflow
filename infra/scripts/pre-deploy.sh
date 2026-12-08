@@ -89,31 +89,7 @@ else
 
         echo "  ✓ AcrPull role is visible"
 
-        # ── Phase 2: AILZ-only DNS verification ──
-        if [ "$DEPLOYMENT_MODE" = "ailz-integrated" ]; then
-            echo ""
-            echo "  Verifying ACR private endpoint DNS resolution (AILZ mode)..."
-            ACR_LOGIN_SERVER="${ACR_NAME}.azurecr.io"
-            RESOLVED_IP=$(nslookup "$ACR_LOGIN_SERVER" 2>/dev/null | grep -A1 "privatelink.azurecr.io" | grep "Address:" | awk '{print $2}' || echo "")
-
-            if [ -z "$RESOLVED_IP" ]; then
-                # Fallback: just check if it resolves to any IP
-                RESOLVED_IP=$(nslookup "$ACR_LOGIN_SERVER" 2>/dev/null | tail -2 | grep "Address:" | awk '{print $2}' || echo "")
-            fi
-
-            if [ -z "$RESOLVED_IP" ]; then
-                echo "  ⚠ Could not resolve $ACR_LOGIN_SERVER. ACR private endpoint DNS may not be configured."
-                echo "    Deploy may fail if Container Apps cannot reach the registry."
-            elif echo "$RESOLVED_IP" | grep -qE "^10\.|^172\.(1[6-9]|2[0-9]|3[01])\.|^192\.168\."; then
-                echo "  ✓ ACR resolves to private IP: $RESOLVED_IP"
-            else
-                echo "  ⚠ ACR resolves to public IP: $RESOLVED_IP"
-                echo "    In AILZ mode, ACR should resolve to a private endpoint IP."
-                echo "    Verify privatelink.azurecr.io DNS zone is configured correctly."
-            fi
-        fi
-
-        # ── Phase 3: Stabilization wait ──
+        # ── Phase 2: Stabilization wait ──
         # RBAC can be queryable before ACA can effectively use it.
         # A short stabilization wait reduces the chance of a race condition.
         if [ "$ACR_RBAC_STABILIZATION" -gt 0 ]; then

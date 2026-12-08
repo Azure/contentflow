@@ -10,6 +10,12 @@ param roleAssignedManagedIdentityPrincipalIds string[] = []
 @description('Tags for resources')
 param tags object = {}
 
+@description('Subnet for the AI Foundry private endpoint. Empty keeps public network access (basic mode).')
+param privateEndpointSubnetId string = ''
+
+@description('Private DNS zone IDs for the AI Foundry private endpoint: cognitiveServices, openAi, aiServices')
+param privateDnsZoneIds object = {}
+
 @description('Chat model used by ContentFlow AI executors')
 @minLength(1)
 param chatModelName string = 'gpt-6.1-sol'
@@ -132,6 +138,12 @@ module aiFoundry 'br/public:avm/ptn/ai-ml/ai-foundry:0.5.0' = {
       createCapabilityHosts: false
       disableLocalAuth: true
       location: location
+      // Private networking disables public network access on the account
+      networking: empty(privateEndpointSubnetId) ? null : {
+        cognitiveServicesPrivateDnsZoneResourceId: privateDnsZoneIds.cognitiveServices
+        openAiPrivateDnsZoneResourceId: privateDnsZoneIds.openAi
+        aiServicesPrivateDnsZoneResourceId: privateDnsZoneIds.aiServices
+      }
       project: {
         desc: 'AI Foundry project for ContentFlow Solution Accelerator'
         displayName: 'ContentFlow'
@@ -171,6 +183,7 @@ module aiFoundry 'br/public:avm/ptn/ai-ml/ai-foundry:0.5.0' = {
     //   ]
     // }
     includeAssociatedResources: false
+    privateEndpointSubnetResourceId: empty(privateEndpointSubnetId) ? null : privateEndpointSubnetId
     // keyVaultConfiguration: {
     //   name: '<name>'
     //   privateDnsZoneResourceId: '<privateDnsZoneResourceId>'

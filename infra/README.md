@@ -4,23 +4,25 @@ This directory contains all infrastructure as code (IaC) and deployment scripts 
 
 ## 🚀 Deployment Modes
 
-ContentFlow supports **two deployment configurations** based on your infrastructure requirements:
+ContentFlow supports **two deployment modes**, selected with `DEPLOYMENT_MODE`:
 
-1. [Basic deployment mode](#1️⃣-basic-mode-default---recommended-for-quick-setup-and-testing)
-2. [Azure AI Landing Zone integrated deployment mode](#2️⃣-ai-landing-zone-integrated-mode-enterprise---private)
+1. [Basic mode](#1️⃣-basic-mode-default) (`basic`, default)
+2. [Private mode](#2️⃣-private-mode-enterprise) (`private`)
+
+Both modes support [zone redundancy](#zone-redundancy) and [Container Apps authentication](#container-apps-authentication-easyauth).
 
 ## Deployment Modes Comparison
 
-| Feature | Basic Mode | AILZ-Integrated Mode |
-|---------|-----------|---------------------|
-| **Network Access** | 🌐 Public Endpoints | 🔒 Private Endpoints |
-| **Internet Exposure** | Direct access | No public internet access |
-| **Network Setup** | Does not use VNETs | Uses existing AI LZ VNet |
-| **DNS Resolution** | Public DNS | Private DNS Zones |
-| **Compliance Ready** |  N/A | ✅ Yes |
-| **Enterprise Use** | Development | Production |
-| **Cost** | Lower | Slightly higher (Network infra costs added) |
-| **Prerequisites** | Azure subscription | Azure subscription + AI LZ |
+| Feature | Basic mode | Private mode |
+|---------|-----------|--------------|
+| **Service endpoints** | 🌐 Public, Entra ID only | 🔒 Private endpoints; public network access disabled |
+| **Container Apps environment** | External | Internal (reachable only from the network) |
+| **Virtual network** | None (one is created only for zone redundancy) | Workload VNet: created or existing |
+| **Hub network** | — | Created (VNet, Bastion, Windows jumpbox) or an existing Azure Landing Zone hub |
+| **DNS** | Public DNS | Private DNS zones: created and linked, or existing landing-zone zones |
+| **User access** | Internet (Entra sign-in) | From the network: Bastion + jumpbox, VPN/ExpressRoute through the hub |
+| **Cost** | Lower | Higher (private endpoints, Premium registry, Bastion, jumpbox) |
+| **Best for** | Evaluation, development, internet-facing deployments | Enterprise production |
 
 ---
 
@@ -28,16 +30,18 @@ ContentFlow supports **two deployment configurations** based on your infrastruct
 
 Before deploying, ensure you have:
 
-✅ **Azure Subscription** - Active Azure account with sufficient permissions  
+✅ **Azure Subscription** - Owner (or Contributor + User Access Administrator) on the target resource group  
+✅ **Microsoft Entra ID** - Permission to create app registrations (or see `ENTRA_SETUP=false`)  
 ✅ **Azure CLI** - `az` command-line tool  
 ✅ **Azure Developer CLI** - `azd` command-line tool  
-✅ **PowerShell>=7.5 or Bash Shell** - `pwsh or bash` command-line tool  
+✅ **Python 3** - Runs the `preprovision`/`postprovision` hooks  
 ✅ **Git** - For cloning the repository
 
-**For AILZ-Integrated Mode:**
-- Access to existing AI Landing Zone infrastructure
-- Documentation of VNet and DNS zone resource IDs
-- Appropriate permissions in the AI LZ resource group
+Container images are built remotely with ACR Tasks, so a local Docker daemon is not required.
+
+**For private mode with an existing hub:** network permissions on the hub virtual network (peering) and on
+the resource group of the existing private DNS zones (`Private DNS Zone Contributor`), or ask the platform
+team to create the hub-side peering and DNS links (`CONFIGURE_HUB_SIDE=false`, `LINK_VNET_TO_EXISTING_PRIVATE_DNS_ZONES=false`).
 
 **Verify tools are installed:**
 ```shell
@@ -47,13 +51,9 @@ azd --version
 
 ---
 
-### 1️⃣ Basic Mode (Default - Recommended for quick setup and testing)
+### 1️⃣ Basic Mode (Default)
 
-**What it does**: Deploys ContentFlow services with public endpoints using Azure Container Apps.
-
-#### Deployment Steps
-
-Minimal setup required:
+**What it does**: Deploys ContentFlow with public endpoints that only accept Microsoft Entra ID–authenticated callers.
 
 ```bash
 # Step 1: Clone repository
@@ -64,431 +64,179 @@ cd contentflow
 az login
 azd auth login
 
-# Step 3: Deploy - Select basic deployment mode when prompted
+# Step 3: Deploy
 azd up
-
 ```
 
-**That's it!** The deployment will create everything needed.
-
-**Architecture:**
-- ✅ Public endpoints for all services
-- ✅ No VNet infrastructure created (uses Azure-managed networking)
-- ✅ Self-contained environment
-- ✅ No external dependencies
-- ✅ Simplest setup process
-
-**Best for:**
-- Quick proof-of-concepts
-- Development and quick testing
-- Standalone environments
-
 **What Gets Deployed:**
-- Container Apps (API, Worker, Web) with public endpoints
-- Public Container Registry
-- Storage Account (public access)
-- Cosmos DB (public access)
-- App Configuration (public)
-- Log Analytics & Application Insights
-- Managed Identity for service authentication
-- No VNet or private networking infrastructure
+- Container Apps (API, worker, web) in an external Container Apps environment; the worker has internal ingress only
+- Container Apps authentication on the API (bearer token required) and web app (sign-in required)
+- Container Registry, Storage Account, Cosmos DB, App Configuration, Key Vault and AI Foundry, with local
+  authentication disabled where supported and RBAC for the workload identity
+- Log Analytics, Application Insights and alert rules
+- No virtual network (unless [zone redundancy](#zone-redundancy) is enabled)
 
 **Duration:** 10-15 minutes
 
 ---
 
-### 2️⃣ AI Landing Zone Integrated Mode (Enterprise - Private)
+### 2️⃣ Private Mode (Enterprise)
 
-**What it does**: Deploys ContentFlow services with private endpoints, fully integrated with existing Azure AI Landing Zone infrastructure
+**What it does**: Deploys ContentFlow into a workload (spoke) virtual network with no public data-plane endpoints,
+connected to a hub network that is either created or an existing Azure Landing Zone hub.
 
-#### Deployment Steps
-
-For enterprise AI Landing Zone integration, ContentFlow provides a helper script to automatically gather all required resource IDs.
-
-##### Step 1: Setup Your AI Landing Zone
-
-If you don't already have an AI Landing Zone, set it up using the official Azure AI Landing Zones template:
-
-- **Repository**: [Azure AI Landing Zone on GitHub](https://github.com/Azure/AI-Landing-Zones)
-- **Documentation**: Follow the setup instructions in the repository's README
-- **Key resources created**:
-  - Virtual Network with private subnets
-  - Private DNS Zones for all services
-  - Jump VM for deploying services from within the VNET
-  - Log Analytics & Application Insights (optional to reuse)
-
-##### Step 2: Gather AI LZ Resource IDs
-
-Use the provided helper script to automatically collect all required resource IDs and automatically set azd environment variables:
-
-**If using bash (Recommended - with auto-set):**
-```bash
-# Navigate to ContentFlow repository
-cd contentflow/infra/scripts
-
-# Run the helper script with --auto-set flag to automatically configure azd
-./get-ailz-resources.sh --auto-set
 ```
-
-**If using bash (without auto-set):**
-```bash
-# Navigate to ContentFlow repository
-cd contentflow/infra/scripts
-
-# Run the helper script
-./get-ailz-resources.sh
-
-# Then manually configure from the generated file
-cd ../.. # Back to contentflow root
-source infra/scripts/ailz-resources.env
+                 Hub VNet (created, or existing ALZ hub)            Workload VNet (created or existing)
+          ┌──────────────────────────────────────────┐   peering   ┌──────────────────────────────────────────────┐
+ Users ──►│ Azure Bastion ──► Windows jumpbox         │◄──────────►│ snet-container-apps (internal environment)    │
+ (portal) │ NAT gateway (jumpbox egress)              │            │   api · web · worker                          │
+          │ [existing hub: firewall, VPN/ER gateway,  │            │ snet-private-endpoints                        │
+          │  DNS resolver, central private DNS zones] │            │   Storage blob/queue · Cosmos DB · App Config │
+          └──────────────────────────────────────────┘            │   Key Vault · Container Registry · AI Foundry │
+                                                                    └──────────────────────────────────────────────┘
+ Private DNS zones (privatelink.*, and the Container Apps environment domain) are linked to both networks.
 ```
-
-**If using PowerShell:**
-```pwsh
-# Navigate to ContentFlow repository
-cd contentflow\infra\scripts
-
-# Run the helper script
-pwsh .\get-ailz-resources.ps
-```
-
-**What the script does:**
-1. ✅ Checks Azure CLI authentication
-2. ✅ Asks for your AI Landing Zone resource group name
-3. ✅ Discovers all required resources automatically:
-   - Virtual Network ID and Subnet Names
-   - Private DNS Zone IDs (blob, queue, cosmos, acr, app config, cognitive services, key vault, container apps environment)
-   - JumpBox VM information (if available)
-   - Log Analytics Workspace ID (optional)
-   - Application Insights ID (optional)
-4. ✅ Creates `ailz-resources.env` file with all resource IDs
-5. ✅ If using `--auto-set`: Automatically sets all azd environment variables
-6. ✅ Shows next deployment steps
-
-**Output:**
-The script generates an `ailz-resources.env` file with all resource IDs:
-
-```shell
-# Example ailz-resources.env
-EXISTING_VNET_RESOURCE_ID="/subscriptions/.../virtualNetworks/my-vnet"
-PRIVATE_ENDPOINT_SUBNET_NAME="pe-subnet"
-CONTAINER_APPS_SUBNET_NAME="aca-env-subnet"
-EXISTING_BLOB_PRIVATE_DNS_ZONE_ID="/subscriptions/.../privateDnsZones/privatelink.blob.core.windows.net"
-EXISTING_QUEUE_PRIVATE_DNS_ZONE_ID="/subscriptions/.../privateDnsZones/privatelink.queue.core.windows.net"
-EXISTING_COSMOS_PRIVATE_DNS_ZONE_ID="/subscriptions/.../privateDnsZones/privatelink.documents.azure.com"
-JUMPBOX_VM_RESOURCE_ID="/subscriptions/.../resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/jumpbox"
-JUMPBOX_VM_NAME="jumpbox"
-# ... etc
-```
-
-#### Step 3: Configure ContentFlow for AILZ Integration
-
-**If you used `--auto-set` flag:**
-Your environment variables are already configured! Skip to Step 4.
-
-**If you used the script without `--auto-set`:**
-Manually load the resource IDs:
-
-```shell
-# Navigate back to project root
-cd contentflow
-
-# Authenticate with Azure
-azd auth login
-
-# Create new environment
-azd env new
-# Enter environment name: (e.g., 'prod-ailz')
-
-# Set deployment mode
-azd env set DEPLOYMENT_MODE ailz-integrated
-
-# Load and set all resource IDs from the helper script output
-source infra/scripts/ailz-resources.env
-
-# Set all required variables (the script output will contain these values)
-azd env set EXISTING_VNET_RESOURCE_ID "$EXISTING_VNET_RESOURCE_ID"
-azd env set PRIVATE_ENDPOINT_SUBNET_NAME "$PRIVATE_ENDPOINT_SUBNET_NAME"
-azd env set CONTAINER_APPS_SUBNET_NAME "$CONTAINER_APPS_SUBNET_NAME"
-azd env set EXISTING_BLOB_PRIVATE_DNS_ZONE_ID "$EXISTING_BLOB_PRIVATE_DNS_ZONE_ID"
-azd env set EXISTING_COSMOS_PRIVATE_DNS_ZONE_ID "$EXISTING_COSMOS_PRIVATE_DNS_ZONE_ID"
-azd env set EXISTING_ACR_PRIVATE_DNS_ZONE_ID "$EXISTING_ACR_PRIVATE_DNS_ZONE_ID"
-azd env set EXISTING_APP_CONFIG_PRIVATE_DNS_ZONE_ID "$EXISTING_APP_CONFIG_PRIVATE_DNS_ZONE_ID"
-azd env set EXISTING_COGNITIVE_SERVICES_PRIVATE_DNS_ZONE_ID "$EXISTING_COGNITIVE_SERVICES_PRIVATE_DNS_ZONE_ID"
-azd env set EXISTING_CONTAINER_APPS_ENV_PRIVATE_DNS_ZONE_ID "$EXISTING_CONTAINER_APPS_ENV_PRIVATE_DNS_ZONE_ID"
-
-# Optional: Set existing Log Analytics and Application Insights IDs
-# (ContentFlow will create new ones if not provided)
-# azd env set EXISTING_LOG_ANALYTICS_WORKSPACE_ID "$EXISTING_LOG_ANALYTICS_WORKSPACE_ID"
-# azd env set EXISTING_APP_INSIGHTS_ID "$EXISTING_APP_INSIGHTS_ID"
-```
-
-#### Step 4: Deploy ContentFlow
-
-After configuration, deploy with a single command:
-
-```bash
-azd up
-```
-
-This will:
-1. ✅ Validate all AI LZ parameters
-2. ✅ Deploy ContentFlow services with private endpoints
-3. ✅ Connect to existing AI LZ VNet
-4. ✅ Register private DNS records in existing Private DNS Zones
-5. ✅ Create managed identities and role assignments
-6. ✅ Output service endpoints (accessible only from within AI LZ VNet)
-
-**Deployment from Local Machine vs JumpBox VM:**
-- **Local machine**: Use `azd up` if you have VPN or network access to the AI LZ VNet
-- **JumpBox VM**: For secure deployments, use the Jump VM from within the AI LZ (see "Deploying from JumpBox VM" below)
-
-
-**Architecture:**
-- ✅ Private endpoints for all services (no public internet exposure)
-- ✅ Integrates with existing AI Landing Zone VNet
-- ✅ Uses existing DNS zones for private resolution
-- ✅ Centralized logging and monitoring
-- ✅ Enterprise security compliance
-- ✅ Multi-layer network isolation
-
-**Best for:**
-- Enterprise environments with strict security policies
-- Compliance-required deployments (HIPAA, SOC 2, etc.)
-- Organizations with existing Azure and AI Landing Zone infrastructure
-- High-security, air-gapped or restricted networks
 
 **What Gets Deployed:**
-- Container Apps with private endpoints
-- Container Registry with private endpoints
-- Storage Account with private endpoints
-- Cosmos DB with private endpoints
-- App Configuration with private endpoints
-- Log Analytics & Application Insights
-- Managed Identity for service authentication
+- **Workload VNet** (`10.20.0.0/22` by default) with a delegated Container Apps subnet and a private endpoint
+  subnet (NSGs on both), or the subnets of an existing VNet
+- **Internal Container Apps environment** and a private DNS zone for its domain (`*.<domain>` → internal IP)
+- **Private endpoints** for Storage (blob, queue), Cosmos DB, App Configuration, Key Vault, Container Registry
+  (Premium) and AI Foundry; public network access disabled on all of them
+- **Private DNS zones** for every endpoint, created and linked to the workload and hub networks — or existing
+  landing-zone zones reused
+- **Hub**: a created hub VNet (`10.10.0.0/22`) with Azure Bastion (Basic) and a Windows Server 2025 jumpbox
+  (no public IP; outbound through a NAT gateway), or peering to an existing hub
+- App Configuration keys are written through ARM (data-plane proxy with private link delegation), and
+  images are built by ACR Tasks through the registry's tasks network-bypass policy, so `azd up` works
+  from outside the network
 
-**What Gets Integrated With (from AI LZ):**
-- Existing Virtual Network
-- Private subnets for endpoints (`pe-subnet`)
-- Private subnets for container apps (`aca-env-subnet`)
-- Existing Private DNS Zones:
-  - Cognitive Services
-  - Blob Storage
-  - Queue Storage
-  - Cosmos DB
-  - App Configuration
-  - Container Registry
-  - Container Apps Environment
-  - Key Vault (optional)
-- Existing Log Analytics Workspace (optional)
-- Existing Application Insights (optional)
-
-> **⚠️ Important Note on Queue Storage DNS Zone**: Some AI Landing Zone deployments may not include the `privatelink.queue.core.windows.net` DNS Zone. The ContentFlow deployment will succeed without it, but the Worker service will not function until this zone is created. If the helper script reports that the Queue Storage DNS Zone is missing, coordinate with your AILZ administrator to create it. See the [troubleshooting section](#troubleshooting) for details.
-
-**Duration:** 10-15 minutes (depends on existing AI LZ setup)
-
----
-
-#### Step 5: Deploy from JumpBox VM (Recommended for Secure Environments)
-
-For enterprise environments, it's recommended to deploy ContentFlow from within the AI LZ VNet using the JumpBox VM:
-
-**Prerequisites:**
-- JumpBox VM retrieved by the helper script (check `ailz-resources.env` for `JUMPBOX_VM_NAME`)
-- SSH/RDP access to the JumpBox VM
-- Git, Azure CLI, Azure Developer CLI, and required runtime tools installed on JumpBox
-
-**Option A: Deploy from JumpBox via SSH**
+#### Option A: Create a hub (default)
 
 ```bash
-# 1. Connect to JumpBox VM
-ssh azureuser@<jumpbox-ip>
-
-# 2. Clone ContentFlow repository
-git clone https://github.com/Azure/contentflow.git
-cd contentflow
-
-# 3. Authenticate with Azure
-az login
-azd auth login
-
-# 4. Create azd environment (same as Step 3)
-azd env new
-azd env set DEPLOYMENT_MODE ailz-integrated
-
-# 5. Set all resource IDs (or load from file if available)
-azd env set EXISTING_VNET_RESOURCE_ID "<your-vnet-id>"
-# ... (set all required variables)
-
-# 6. Deploy ContentFlow
+azd env new contentflow-private
+azd env set DEPLOYMENT_MODE private
+azd env set AZURE_LOCATION westus3
+# Optional: zone redundancy (set before the first deployment)
+azd env set ENABLE_ZONE_REDUNDANCY true
 azd up
 ```
 
-**Option B: Deploy from JumpBox using Environment File**
+The `preprovision` hook generates the jumpbox administrator password into the azd environment
+(`JUMPBOX_ADMIN_PASSWORD`, stored in `.azure/<env>/.env`, which is git-ignored). To use the app:
 
-If you want to pre-stage the configuration:
+1. Azure portal → the jumpbox VM (`azd env get-value JUMPBOX_VM_NAME`) → **Connect** → **Bastion**.
+2. Sign in as `contentflowadmin` with `azd env get-value JUMPBOX_ADMIN_PASSWORD`.
+3. Open Microsoft Edge on the jumpbox and browse to `azd env get-value WEB_ENDPOINT`.
+
+Set `DEPLOY_BASTION=false` / `DEPLOY_JUMPBOX=false` to skip them, or `HUB_MODE=none` to deploy only the
+workload network (for example when connectivity is provided by a virtual WAN hub you peer yourself).
+
+#### Option B: Reuse an existing Azure Landing Zone hub
 
 ```bash
-# 1. On your local machine, generate the resource IDs:
-cd contentflow/infra/scripts
-./get-ailz-resources.sh
-
-# 2. Copy ailz-resources.env to JumpBox:
-scp infra/scripts/ailz-resources.env azureuser@<jumpbox-ip>:~/ 
-
-# 3. On JumpBox, clone and configure:
-ssh azureuser@<jumpbox-ip>
-git clone https://github.com/Azure/contentflow.git
-cd contentflow
-
-az login
-azd auth login
-
-# Create environment and load resource IDs
-azd env new
-azd env set DEPLOYMENT_MODE ailz-integrated
-
-source ~/ailz-resources.env
-azd env set EXISTING_VNET_RESOURCE_ID "$EXISTING_VNET_RESOURCE_ID"
-azd env set PRIVATE_ENDPOINT_SUBNET_NAME "$PRIVATE_ENDPOINT_SUBNET_NAME"
-# ... (load all other variables)
-
-# 4. Deploy
+azd env new contentflow-private
+azd env set DEPLOYMENT_MODE private
+azd env set HUB_MODE existing
+azd env set EXISTING_HUB_VNET_RESOURCE_ID /subscriptions/<sub>/resourceGroups/<rg-hub>/providers/Microsoft.Network/virtualNetworks/<hub-vnet>
+# Central privatelink.* zones of the landing zone (omit to create the zones in the workload resource group)
+azd env set EXISTING_PRIVATE_DNS_ZONES_RESOURCE_GROUP_ID /subscriptions/<sub>/resourceGroups/<rg-dns>
+# Optional: hub DNS resolver / firewall DNS proxy, egress through the hub firewall, hub gateway
+azd env set VNET_DNS_SERVERS 10.0.0.4
+azd env set HUB_FIREWALL_PRIVATE_IP 10.0.1.4
+azd env set USE_HUB_GATEWAY true
 azd up
 ```
 
-**Benefits of JumpBox Deployment:**
-- ✅ Deployment originates from within the VNet (no need for public network access)
-- ✅ All Container Apps are provisioned with proper VNet integration
-- ✅ Better security compliance for restricted networks
-- ✅ Reduced exposure of deployment credentials
-- ✅ Ideal for air-gapped or highly restricted environments
+With an existing hub, ContentFlow creates the workload-to-hub peering and, when `CONFIGURE_HUB_SIDE=true`
+(default), the hub-to-workload peering and the hub VNet links of the zones it creates. A private DNS zone for
+the Container Apps environment domain is always created in the workload resource group; make it resolvable
+from your hub DNS (it is linked to the hub VNet when `CONFIGURE_HUB_SIDE=true`).
+
+**Egress through a hub firewall** (`HUB_FIREWALL_PRIVATE_IP`): the Container Apps subnet gets a `0.0.0.0/0` route
+to the firewall. Allow at least: Microsoft Entra ID (`login.microsoftonline.com`, `login.microsoft.com` — token
+validation and sign-in), `mcr.microsoft.com` and `*.data.mcr.microsoft.com` (platform images), Azure Monitor
+(`*.ods.opinsights.azure.com`, `*.in.applicationinsights.azure.com`) and the service tags `AzureActiveDirectory`,
+`AzureMonitor` and `MicrosoftContainerRegistry`. Without it, the environment uses its platform-managed egress.
+
+#### Option C: Use an existing workload virtual network
+
+```bash
+azd env set EXISTING_VNET_RESOURCE_ID /subscriptions/<sub>/resourceGroups/<rg-net>/providers/Microsoft.Network/virtualNetworks/<spoke-vnet>
+# Either the subnets already exist with these names (the Container Apps subnet delegated to Microsoft.App/environments)...
+azd env set CONTAINER_APPS_SUBNET_NAME snet-container-apps
+azd env set PRIVATE_ENDPOINT_SUBNET_NAME snet-private-endpoints
+# ...or let ContentFlow create them
+azd env set CREATE_SUBNETS_IN_EXISTING_VNET true
+azd env set CONTAINER_APPS_SUBNET_PREFIX 10.30.0.0/23
+azd env set PRIVATE_ENDPOINT_SUBNET_PREFIX 10.30.2.0/24
+```
+
+The existing VNet must be in the deployment subscription and region. Combine with option A or B for the hub.
+
+#### Private mode settings
+
+| azd environment variable | Default | Description |
+|---|---|---|
+| `DEPLOYMENT_MODE` | `basic` | `basic` or `private` |
+| `EXISTING_VNET_RESOURCE_ID` | *(empty)* | Existing workload VNet; empty creates `vnet-<token>` |
+| `CREATE_SUBNETS_IN_EXISTING_VNET` | `false` | Create the subnets in the existing VNet |
+| `VNET_ADDRESS_PREFIX` | `10.20.0.0/22` | Address space of the created workload VNet |
+| `CONTAINER_APPS_SUBNET_NAME` / `_PREFIX` | `snet-container-apps` / `10.20.0.0/23` | Container Apps subnet (at least /27) |
+| `PRIVATE_ENDPOINT_SUBNET_NAME` / `_PREFIX` | `snet-private-endpoints` / `10.20.2.0/24` | Private endpoint subnet |
+| `VNET_DNS_SERVERS` | *(empty)* | Custom DNS servers of the created workload VNet (comma-separated) |
+| `HUB_MODE` | `create` | `create`, `existing` or `none` |
+| `HUB_VNET_ADDRESS_PREFIX` | `10.10.0.0/22` | Address space of the created hub |
+| `HUB_BASTION_SUBNET_PREFIX` / `HUB_JUMPBOX_SUBNET_PREFIX` | `10.10.0.0/26` / `10.10.1.0/24` | Created hub subnets |
+| `DEPLOY_BASTION` / `DEPLOY_JUMPBOX` | `true` / `true` | Bastion (Basic) and Windows jumpbox in the created hub |
+| `JUMPBOX_VM_SIZE` | `Standard_D2s_v4` | Jumpbox size |
+| `JUMPBOX_ADMIN_USERNAME` / `JUMPBOX_ADMIN_PASSWORD` | `contentflowadmin` / generated | Jumpbox local administrator |
+| `EXISTING_HUB_VNET_RESOURCE_ID` | *(empty)* | Existing hub VNet (`HUB_MODE=existing`) |
+| `CONFIGURE_HUB_SIDE` | `true` | Create the hub-to-workload peering and hub DNS links |
+| `USE_HUB_GATEWAY` | `false` | Use the hub VPN/ExpressRoute gateway (gateway transit) |
+| `EXISTING_PRIVATE_DNS_ZONES_RESOURCE_GROUP_ID` | *(empty)* | Resource group of existing `privatelink.*` zones; empty creates them |
+| `LINK_VNET_TO_EXISTING_PRIVATE_DNS_ZONES` | `true` | Link the workload VNet to the existing zones |
+| `HUB_FIREWALL_PRIVATE_IP` | *(empty)* | Route Container Apps egress through the hub firewall |
+| `ACR_PUBLIC_NETWORK_ACCESS` | *(empty)* | Override the registry's public access (`Enabled` to push images from outside without ACR Tasks) |
+
+> **Data-plane access from outside the network**: with public network access disabled, the Azure portal and
+> CLI cannot read blobs, Cosmos DB items, Key Vault secrets or App Configuration values from the internet.
+> Manage them from the jumpbox (or another machine on the network). For example, add pipeline secrets with
+> `az keyvault secret set` from the jumpbox.
+
+**Duration:** 25-40 minutes (Bastion and private endpoints add provisioning time)
 
 ---
 
+## Zone redundancy
 
-### AILZ-Integrated Mode - Manual Configuration (Alternative)
+Set `ENABLE_ZONE_REDUNDANCY=true` **before the first deployment** in a region with availability zones:
 
-If you prefer not to use the helper script, you can manually set each parameter:
+| Resource | Zone-redundant configuration |
+|---|---|
+| Container Apps environment | `zoneRedundant`; needs a virtual network, so basic mode also creates `vnet-<token>` (the environment stays external) |
+| Container Apps | At least `ZONE_REDUNDANT_MIN_REPLICAS` (default `3`) replicas for the API, web app and worker, spread across zones |
+| Cosmos DB | Zone-redundant region |
+| Storage | `Standard_ZRS` |
+| Container Registry | Premium with zone redundancy |
+| Key Vault, App Configuration | Zone-redundant by default in regions with availability zones |
 
-For enterprise AI Landing Zone integration:
+The zone redundancy of the Container Apps environment, Cosmos DB region and Storage SKU cannot be changed on
+existing resources. To convert an existing deployment, deploy a new environment (or migrate the data) instead of
+re-provisioning the existing one.
 
-```bash
-# Step 1: Gather AI Landing Zone Information
-# You'll need the following from your existing AI LZ:
-# - Virtual Network Resource ID
-# - Private subnet names (pe-subnet, aca-env-subnet)
-# - Private DNS Zone Resource IDs for each service
+## Container Apps authentication (EasyAuth)
 
-# Step 2: Clone and authenticate
-git clone <repo-url>
-cd contentflow
-azd auth login
+With `ENABLE_CONTAINER_APPS_AUTH=true` (default), Container Apps built-in authentication adds a platform-level
+check in front of the apps, in addition to the API's own token and role validation:
 
-# Step 3: Create environment
-azd env new
-# Enter environment name: (e.g., 'prod-ailz')
-
-# Step 4: Set deployment mode
-azd env set DEPLOYMENT_MODE ailz-integrated
-
-# Step 5: Configure AI LZ integration parameters
-azd env set EXISTING_VNET_RESOURCE_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.Network/virtualNetworks/<vnet-name>
-
-azd env set PRIVATE_ENDPOINT_SUBNET_NAME pe-subnet
-azd env set CONTAINER_APPS_SUBNET_NAME aca-env-subnet
-
-# Step 6: Set all required Private DNS Zone IDs
-azd env set EXISTING_COGNITIVE_SERVICES_PRIVATE_DNS_ZONE_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/privatelink.cognitiveservices.azure.com
-
-azd env set EXISTING_BLOB_PRIVATE_DNS_ZONE_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net
-
-azd env set EXISTING_QUEUE_PRIVATE_DNS_ZONE_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/privatelink.queue.core.windows.net
-
-azd env set EXISTING_COSMOS_PRIVATE_DNS_ZONE_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/privatelink.documents.azure.com
-
-azd env set EXISTING_APP_CONFIG_PRIVATE_DNS_ZONE_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/privatelink.azconfig.io
-
-azd env set EXISTING_ACR_PRIVATE_DNS_ZONE_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/privatelink.azurecr.io
-
-azd env set EXISTING_CONTAINER_APPS_ENV_PRIVATE_DNS_ZONE_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.Network/privateDnsZones/privatelink.azurecontainerapps.io
-
-# Optional: Use existing Log Analytics and Application Insights
-azd env set EXISTING_LOG_ANALYTICS_WORKSPACE_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.OperationalInsights/workspaces/<la-name>
-
-azd env set EXISTING_APP_INSIGHTS_ID /subscriptions/<sub-id>/resourceGroups/<rg>/providers/Microsoft.Insights/components/<ai-name>
-
-# Step 7: Deploy
-azd up
-```
-
-**Finding Your AI Landing Zone Resources:**
-
-```bash
-# List your AI LZ Virtual Network
-az network vnet list --query "[?tags.environment=='ailz']" --output table
-
-# Get resource IDs
-az network vnet show --name <vnet-name> --resource-group <rg> --query id
-az network private-dns-zone list --resource-group <rg> --output table
-```
-
----
-
-### Automated ACR Placeholder Import (AILZ No-Egress VNets)
-
-In AILZ environments **without internet egress** (no NAT Gateway), Container Apps cannot pull placeholder images from the public Microsoft Container Registry (MCR) during initial provisioning.
-
-**ContentFlow solves this automatically:**
-
-1. **Always creates a new ACR per workload** — maintains Zero Trust / workload isolation (never shares a central ACR)
-2. **Enables trusted Azure services** — sets `networkRuleBypassOptions: 'AzureServices'` on the ACR, allowing server-side operations even when the ACR has private endpoints
-3. **Automated postprovision hook** — after Bicep provisions infrastructure, automatically imports the placeholder:
-   ```bash
-   az acr import --name <new-acr> \
-     --source mcr.microsoft.com/k8se/quickstart:latest \
-     --image placeholder:latest
-   ```
-4. **Non-blocking design** — Container Apps use the ACA platform-cached image `k8se/quickstart` during provisioning; the import is defensive
-
-**Benefits:**
-
-✅ **Zero Trust compliance** — each workload has its own ACR  
-✅ **`azd up` remains one command** — fully automated, no manual steps  
-✅ **Works from jumpbox without Docker** — `az acr import` is server-side  
-✅ **Non-blocking** — ACA platform caches `k8se/quickstart`, provisioning succeeds even if import fails  
-✅ **CI/CD ready** — no human intervention required
-
-**How It Works:**
-
-The `postprovision` hook in [azure.yaml](../azure.yaml) runs [post-provision.sh](scripts/post-provision.sh) after Bicep completes:
-
-```bash
-# Conditional import (only in AILZ mode)
-if [ "$DEPLOYMENT_MODE" = "ailz-integrated" ]; then
-  az acr import \
-    --name "$ACR_NAME" \
-    --source mcr.microsoft.com/k8se/quickstart:latest \
-    --image placeholder:latest
-fi
-```
-
-- **Basic mode**: Skip import (ACR is public, MCR reachable)
-- **AILZ mode**: Import runs server-side via trusted services bypass (no client-side Docker or internet needed)
-
-**Troubleshooting:**
-
-If the import fails (rare), you can manually import from a machine with internet + ACR access:
-
-```bash
-# Get ACR name from azd environment
-ACR_NAME=$(azd env get-value AZURE_CONTAINER_REGISTRY_NAME)
-
-# Manual import
-az acr import --name $ACR_NAME \
-  --source mcr.microsoft.com/k8se/quickstart:latest \
-  --image placeholder:latest
-```
+- **API**: requests without a valid Microsoft Entra token for the API (issuer, audience `api://<api-client-id>`)
+  get `401` before they reach the container. Tokens must come from approved client applications (the web app
+  and `AUTH_ALLOWED_CLIENT_APP_IDS`). `/`, `/healthz` and `/readyz` stay anonymous for probes; CORS preflight
+  requests are answered by the ingress.
+- **Web app**: users sign in with Entra ID before the single-page app is served. No client secret is used
+  (ID token flow); the `postprovision` hook registers `<web>/.auth/login/aad/callback` as a web redirect URI
+  and enables ID token issuance on the web app registration.
 
 ---
 
@@ -497,10 +245,11 @@ az acr import --name $ACR_NAME \
 ```
 infra/
 ├── bicep/                     # Bicep infrastructure templates
-│   ├── main.bicep             # Main template (subscription-scoped)
-│   ├── main.parameters.json   # Parameters file
-│   ├── abbreviations.json     # Resource naming conventions
+│   ├── main.bicep             # Main template (resource group-scoped)
+│   ├── main.parameters.json   # Parameters file (azd environment mappings)
 │   └── modules/               # Reusable Bicep modules
+│       ├── network/           # Workload VNet, existing-VNet subnets, hub (Bastion, jumpbox), peering, private DNS
+│       ├── private-endpoint.bicep
 │       ├── container-app.bicep
 │       ├── app-config-store.bicep
 │       ├── app-insights.bicep
@@ -512,6 +261,8 @@ infra/
 │       ├── user-assigned-identity.bicep
 │       └── ai-foundry.bicep
 └── scripts/                   # Deployment automation scripts
+    ├── deployment_prereqs.py  # preprovision: validates the deployment mode, generates the jumpbox password
+    ├── entra_app_registrations.py  # pre/postprovision: Entra app registrations and redirect URIs
     ├── pre-provision.sh       # Pre-provisioning checks
     ├── post-provision.sh      # Post-provisioning setup
     ├── pre-deploy.sh          # Pre-deployment validation
@@ -555,6 +306,13 @@ Each module is a reusable component:
 - **user-assigned-identity.bicep**: Managed Identity
 - **key-vault.bicep**: Key Vault for `${keyvault:<secret-name>}` references in executor settings
 - **alerts.bicep**: Scheduled query alert rules and an optional e-mail action group
+- **private-endpoint.bicep**: Private endpoint with its private DNS zone group (private mode)
+- **network/workload-vnet.bicep**: Workload VNet with the Container Apps and private endpoint subnets
+- **network/existing-vnet-subnets.bicep**: ContentFlow subnets in an existing VNet
+- **network/hub-network.bicep**: Created hub VNet with Azure Bastion, a Windows jumpbox and a NAT gateway
+- **network/vnet-peering.bicep**: Hub/workload VNet peering
+- **network/private-dns-zones.bicep**: `privatelink.*` zones (created or existing) and their VNet links
+- **network/container-apps-private-dns.bicep**: Private DNS zone for an internal Container Apps environment
 - **ai-foundry.bicep**: AI Foundry Hub and Project, plus the configurable chat and Content Understanding model deployments (see [AI Model Configuration](#ai-model-configuration))
 
 ## Scripts
@@ -563,9 +321,10 @@ Scripts are designed to run as azd hooks.
 
 ### Hook Execution Order
 
-0. **entra_app_registrations.py preprovision / postprovision** (wired in `azure.yaml`) - Creates or
-   updates the Microsoft Entra app registrations before provisioning, and registers the web app origin
-   as a sign-in redirect URI afterwards. See [Authentication, authorization and enterprise controls](#authentication-authorization-and-enterprise-controls).
+0. **deployment_prereqs.py** and **entra_app_registrations.py preprovision / postprovision** (wired in
+   `azure.yaml`) - Validate the deployment mode inputs, generate the jumpbox password (private mode), create or
+   update the Microsoft Entra app registrations before provisioning, and register the web app origin and the
+   Container Apps sign-in callback as redirect URIs afterwards. See [Authentication, authorization and enterprise controls](#authentication-authorization-and-enterprise-controls).
 
 1. **pre-provision.sh** - Before infrastructure provisioning
    - Checks for required tools (az, azd)
@@ -583,8 +342,9 @@ Scripts are designed to run as azd hooks.
    - Validates infrastructure exists
 
 5. **Service Deployment** (azd deploy)
-   - Builds Docker images locally (requires Docker daemon running on the machine executing `azd`)
-   - Pushes to ACR (via public endpoint in `basic` mode, via private endpoint in `ailz-integrated` mode — must be executed from within the AI LZ VNet, e.g. from the JumpBox VM)
+   - Builds the images remotely with ACR Tasks (`remoteBuild: true`; no local Docker daemon needed). In
+     private mode the registry has public network access disabled and ACR Tasks reach it through the tasks
+     network-bypass policy (`networkRuleBypassAllowedForTasks`)
    - Updates Container Apps
 
 6. **post-deploy-{service}.sh** - After each service deployment
@@ -845,7 +605,9 @@ The workload then requests a token for `api://<api-client-id>/.default`.
 | `PIPELINE_AUTHORING_ENABLED` | `true` | Allow pipeline create/update/approve/delete through the API |
 | `DEPLOYMENT_PROFILE` | `full` | `full` (API, worker, web, vaults) or `api-only` (execute-only API; deploy with `azd deploy api`) |
 | `EXECUTION_RETENTION_DAYS` | `90` | Execution records (Cosmos DB TTL) and result artifacts (blob lifecycle) retention; `0` keeps them |
-| `ENABLE_ZONE_REDUNDANCY` | `false` | Zone-redundant Cosmos DB, Storage (ZRS) and Container Registry (Premium); the Container Apps environment too in AILZ mode. Confirm against your availability requirement. Converting existing LRS storage requires a separate migration. |
+| `ENABLE_ZONE_REDUNDANCY` | `false` | Zone-redundant Container Apps environment (with a VNet), Cosmos DB, Storage (ZRS) and Container Registry (Premium). See [Zone redundancy](#zone-redundancy); set it before the first deployment. |
+| `ZONE_REDUNDANT_MIN_REPLICAS` | `3` | Minimum replicas of the API, web app and worker when zone redundancy is enabled |
+| `ENABLE_CONTAINER_APPS_AUTH` | `true` | Container Apps built-in authentication for the API and web app (see [Container Apps authentication](#container-apps-authentication-easyauth)) |
 | `ALERT_EMAIL` | *(empty)* | E-mail address for operational alerts |
 | `KEY_VAULT_ENABLE_PURGE_PROTECTION` | `true` | Key Vault purge protection |
 
@@ -862,9 +624,10 @@ az keyvault secret set --vault-name $(azd env get-value AZURE_KEY_VAULT_NAME) --
 
 ### Network and identity
 
-- API: external ingress in `basic` mode (browsers call it directly); private in `ailz-integrated` mode.
-  CORS is an explicit allowlist (web origin), without credentials, at both the Container Apps ingress and
-  the application.
+- API: external ingress (browsers call it directly); in `private` mode the whole environment is internal, so
+  the API and web app are reachable only from the network. CORS is an explicit allowlist (web origin), without
+  credentials, at both the Container Apps ingress and the application. Container Apps authentication rejects
+  unauthenticated API requests and requires sign-in for the web app.
 - Worker: internal ingress only. Web: external, with its own identity that can only pull images.
 - The workload identity has data-plane roles only: Storage Blob/Queue Data Contributor, Cosmos DB data
   contributor, App Configuration Data Reader, Key Vault Secrets User, AcrPull and Azure AI User. It no
@@ -961,61 +724,35 @@ azd env new <new-env-name>
 
 ---
 
-#### 6. **Missing Queue Storage Private DNS Zone (AILZ Mode)**
-```
-Error: LinkedInvalidPropertyId: Property id '' at path 'properties.privateDnsZoneConfigs[0].properties.privateDnsZoneId' is invalid
-```
-**Or:**
+#### 6. **Private mode: services cannot reach a dependency**
 ```
 Worker logs show: Failed to resolve '<storage-account>.queue.core.windows.net'
+or: 403 "Public network access is disabled"
 ```
 
-**Symptoms:**
-- Deployment completes successfully but Worker service cannot access Storage Queue
-- DNS resolution fails for queue endpoint
-- `get-ailz-resources.sh` script reports Queue Storage DNS Zone not found
+**Solution:**
+- Check that the name resolves to a private IP **from the network** (jumpbox):
+  `Resolve-DnsName <storage-account>.queue.core.windows.net`
+- With existing landing-zone DNS zones, make sure every `privatelink.*` zone listed in
+  [Private mode](#2️⃣-private-mode-enterprise) exists (some landing zones lack `privatelink.queue.core.windows.net`
+  or `privatelink.services.ai.azure.com`) and that the workload VNet is linked to them, or that the hub DNS
+  resolver answers for them.
+- With `HUB_FIREWALL_PRIVATE_IP`, check the firewall logs for denied egress (see the required egress above).
 
-**Root Cause:**
-Azure Storage Account with private endpoints requires **two DNS Zones**:
-- ✅ Blob Storage (`privatelink.blob.core.windows.net`) - Usually exists in AILZ
-- ❌ Queue Storage (`privatelink.queue.core.windows.net`) - May be missing in some AILZ deployments
+---
 
-**Solution - Request AILZ Administrator to Create DNS Zone:**
+#### 7. **Private mode: image build cannot push to the registry**
+```
+denied: client with IP '<ip>' is not allowed access
+```
 
-1. **Coordinate with AILZ Admin** to create the missing DNS Zone:
-   ```bash
-   # Create Queue Storage Private DNS Zone
-   az network private-dns zone create \
-     --resource-group <ailz-resource-group> \
-     --name privatelink.queue.core.windows.net
-   
-   # Link to AILZ VNet
-   az network private-dns link vnet create \
-     --resource-group <ailz-resource-group> \
-     --zone-name privatelink.queue.core.windows.net \
-     --name ailz-vnet-link \
-     --virtual-network <ailz-vnet-name> \
-     --registration-enabled false
-   ```
-
-2. **After DNS Zone is created**, re-run configuration and deployment:
-   ```bash
-   # On JumpBox or local machine
-   cd contentflow/infra/scripts
-   ./get-ailz-resources.sh --auto-set
-   
-   # Re-deploy (will create DNS zone group and register A record)
-   azd provision --no-prompt
-   ```
-
-3. **Verify DNS resolution** from JumpBox:
-   ```bash
-   nslookup <storage-account-name>.queue.core.windows.net
-   # Should resolve to private IP (10.0.0.x)
-   ```
-
-**Workaround (Temporary - Reduced Functionality):**
-If Queue DNS Zone creation is pending, ContentFlow API and Web will work, but Worker service will not be able to process content until DNS zone is created.
+**Solution:** azd builds images with ACR Tasks, which use the registry's tasks network-bypass policy. If your
+policies block it, either build and push from a machine on the network, or allow pushes over the registry's
+public endpoint (Entra-only; the apps still pull through the private endpoint):
+```bash
+azd env set ACR_PUBLIC_NETWORK_ACCESS Enabled
+azd provision && azd deploy
+```
 
 ---
 

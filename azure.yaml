@@ -50,20 +50,21 @@ services:
     
 # Global hooks
 hooks:
-  # Create or update the Microsoft Entra app registrations (API roles/scope, web SPA) and store their
-  # client IDs in the azd environment. Set ENTRA_SETUP=false to use existing registrations.
+  # Validate the deployment mode inputs (and generate the jumpbox password in private mode), then create or
+  # update the Microsoft Entra app registrations (API roles/scope, web SPA) and store their client IDs in the
+  # azd environment. Set ENTRA_SETUP=false to use existing registrations.
   preprovision:
     posix:
       shell: sh
-      run: python3 ./infra/scripts/entra_app_registrations.py preprovision
+      run: python3 ./infra/scripts/deployment_prereqs.py && python3 ./infra/scripts/entra_app_registrations.py preprovision
       interactive: false
       continueOnError: false
     windows:
       shell: pwsh
-      run: python ./infra/scripts/entra_app_registrations.py preprovision
+      run: python ./infra/scripts/deployment_prereqs.py; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; python ./infra/scripts/entra_app_registrations.py preprovision
       interactive: false
       continueOnError: false
-  # Register the deployed web app origin as a sign-in redirect URI
+  # Register the deployed web app origin as a sign-in redirect URI (and the Container Apps sign-in callback)
   postprovision:
     posix:
       shell: sh

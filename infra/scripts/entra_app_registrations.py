@@ -14,7 +14,9 @@ preprovision
     ``ENTRA_API_SCOPE`` in the azd environment.
 
 postprovision
-    Registers the deployed web app origin (``WEB_ENDPOINT``) as an SPA redirect URI.
+    Registers the deployed web app origin (``WEB_ENDPOINT``) as an SPA redirect URI and, when Container
+    Apps authentication is enabled (``ENABLE_CONTAINER_APPS_AUTH``, default true), the EasyAuth callback
+    ``<web>/.auth/login/aad/callback`` as a web redirect URI with ID token issuance (no client secret).
 
 Set ``ENTRA_SETUP=false`` to manage the registrations yourself; ``ENTRA_API_CLIENT_ID`` and
 ``ENTRA_WEB_CLIENT_ID`` must then be set in the azd environment.
@@ -189,20 +191,44 @@ def preprovision() -> None:
 def postprovision() -> None:
     web_endpoint = os.environ.get("WEB_ENDPOINT", "").rstrip("/")
     web_client_id = os.environ.get("ENTRA_WEB_CLIENT_ID", "")
+    easy_auth = os.environ.get("ENABLE_CONTAINER_APPS_AUTH", "true").lower() != "false"
+    easy_auth_callback = f"{web_endpoint}/.auth/login/aad/callback"
     if not web_endpoint or not web_client_id:
         log("WEB_ENDPOINT or ENTRA_WEB_CLIENT_ID not set; skipping redirect URI registration")
         return
     if os.environ.get("ENTRA_SETUP", "true").lower() == "false":
         log(f"ENTRA_SETUP=false; add {web_endpoint} as an SPA redirect URI of {web_client_id} yourself")
+        if easy_auth:
+            log(f"and {easy_auth_callback} as a web redirect URI with ID token issuance enabled")
         return
     web_app = find_application(web_client_id, "")
-    redirect_uris = set((web_app.get("spa") or {}).get("redirectUris") or [])
+    patch = {}
+
+    spa_uris = set((web_app.get("spa") or {}).get("redirectUris") or [])
     wanted = {web_endpoint, f"{web_endpoint}/"}
-    if wanted <= redirect_uris:
+    if not wanted <= spa_uris:
+        patch["spa"] = {"redirectUris": sorted(spa_uris | wanted)}
+
+    if easy_auth:
+        web = web_app.get("web") or {}
+        web_uris = set(web.get("redirectUris") or [])
+        implicit = web.get("implicitGrantSettings") or {}
+        if easy_auth_callback not in web_uris or not implicit.get("enableIdTokenIssuance"):
+            # Container Apps sign-in without a client secret uses the ID token (form_post) flow
+            patch["web"] = {
+                **{key: web[key] for key in ("homePageUrl", "logoutUrl") if web.get(key)},
+                "redirectUris": sorted(web_uris | {easy_auth_callback}),
+                "implicitGrantSettings": {
+                    "enableIdTokenIssuance": True,
+                    "enableAccessTokenIssuance": bool(implicit.get("enableAccessTokenIssuance")),
+                },
+            }
+
+    if not patch:
         log("Web redirect URIs already registered")
         return
-    graph("PATCH", f"/applications/{web_app['id']}", {"spa": {"redirectUris": sorted(redirect_uris | wanted)}})
-    log(f"Registered {web_endpoint} as a redirect URI")
+    graph("PATCH", f"/applications/{web_app['id']}", patch)
+    log(f"Registered redirect URIs for {web_endpoint}")
 
 
 if __name__ == "__main__":

@@ -65,7 +65,7 @@
 - **Governed pipelines**: Versioned revisions, approval with separation of duties, audit events
 - **Durable executions**: Accepted work survives restarts, scale-in and deployments; `202 Accepted` contract with idempotency and immutable result artifacts
 - **Secrets in Key Vault**: `${keyvault:<name>}` references resolved with managed identity; literal credentials rejected
-- **Azure AI Landing Zone Integration**: Secure deployment within enterprise environments
+- **Private networking**: Private mode deploys into a created or existing VNet with private endpoints, an internal Container Apps environment and a created or reused Azure Landing Zone hub; zone redundancy and Container Apps authentication in both modes
 - **Least privilege & monitoring**: Data-plane-only managed identities, Application Insights, alert rules, CI security gates
 
 ---
@@ -81,8 +81,8 @@
 
 ### Deploy to Azure
 Supports two modes:
- - Basic mode for quick setup for development and testing
- - Azure AI Landing Zone integrated mode for an Enterprise level deployment
+ - Basic mode: public endpoints protected by Entra ID, for quick setup, development and internet-facing deployments
+ - Private mode: private endpoints and an internal Container Apps environment in a created or existing VNet, connected to a created hub (Bastion + jumpbox) or an existing Azure Landing Zone hub
 
  ➡️ **[View deployment docs for more details](./infra/README.md)**
 
@@ -394,7 +394,8 @@ contentflow/
 ✅ **Hardened API host** - Explicit CORS allowlist, no interactive docs in production, generic errors, rate and payload limits, security headers  
 ✅ **Encrypted Communication** - TLS for all endpoints  
 ✅ **Audit & Alerting** - Structured audit events and alert rules in Azure Monitor  
-✅ **Private deployment option** - Azure AI Landing Zone mode with private endpoints  
+✅ **Private deployment option** - Private endpoints, internal Container Apps environment, created or reused Azure Landing Zone hub  
+✅ **Platform authentication & zone redundancy** - Container Apps authentication on the API and web app; optional zone-redundant deployment  
 
 See [Enterprise Readiness](docs/enterprise-readiness.md) for the control-by-control mapping, the
 execution contract and operating procedures.

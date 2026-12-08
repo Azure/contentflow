@@ -1,4 +1,4 @@
-// Cosmos DB Module with AI Landing Zone Private Endpoint Support
+// Cosmos DB (serverless, Entra-only). Private endpoints are created by main.bicep.
 
 @description('Location for cosmos DB resources')
 param location string
@@ -18,16 +18,7 @@ param cosmosDBDataContributorPrincipalIds array
 @description('Optional: Enable zone redundancy for Cosmos DB account. Defaults to false.')
 param zoneRedundant bool = false
 
-@description('Optional: Enable private endpoint for AILZ integrated mode. Defaults to false.')
-param enablePrivateEndpoint bool = false
-
-@description('Optional: Subnet ID for private endpoint (required when enablePrivateEndpoint is true)')
-param privateEndpointSubnetId string = ''
-
-@description('Optional: Cosmos DB Private DNS Zone ID for private endpoint (required when enablePrivateEndpoint is true)')
-param cosmosPrivateDnsZoneId string = ''
-
-@description('Optional: Public network access setting (used in AILZ integrated mode). Defaults to Enabled.')
+@description('Optional: Public network access (Disabled for private deployments). Defaults to Enabled.')
 @allowed(['Enabled', 'Disabled'])
 param publicNetworkAccess string = 'Enabled'
 
@@ -56,26 +47,6 @@ module cosmosAccount 'br:mcr.microsoft.com/bicep/avm/res/document-db/database-ac
       networkAclBypass: 'AzureServices'
       ipRules: []
     }
-    privateEndpoints: enablePrivateEndpoint ? [
-      {
-        name: '${cosmosAccountName}-pe'
-        resourceGroupResourceId: resourceGroup().id
-        subnetResourceId: privateEndpointSubnetId
-        service: 'Sql'
-        privateLinkServiceConnectionName: '${cosmosAccountName}-cosmos-plsc'
-        privateDnsZoneGroups: [
-          {
-            name: 'cosmos-dns-zone-group'
-            privateDnsZoneGroupConfigs: !empty(cosmosPrivateDnsZoneId) ? [
-              {
-                name: 'cosmos-config'
-                privateDnsZoneResourceId: cosmosPrivateDnsZoneId
-              }
-            ] : []
-          }
-        ]
-      }
-    ] : []
     zoneRedundant: zoneRedundant
     sqlDatabases: [
       {
@@ -113,4 +84,3 @@ output resourceId string = cosmosAccount.outputs.resourceId
 output cosmosAccountName string = cosmosAccount.name
 output cosmosEndpoint string = cosmosAccount.outputs.endpoint
 output cosmosDBName string = cosmosDbName
-output privateEndpoints array = cosmosAccount.outputs.privateEndpoints

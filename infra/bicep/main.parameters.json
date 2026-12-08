@@ -3,7 +3,7 @@
   "contentVersion": "1.0.0.0",
   "parameters": {
     "deploymentMode": {
-      "value": "${DEPLOYMENT_MODE}"
+      "value": "${DEPLOYMENT_MODE=basic}"
     },
     "environmentName": {
       "value": "${AZURE_ENV_NAME}"
@@ -20,35 +20,74 @@
     "existingVnetResourceId": {
       "value": "${EXISTING_VNET_RESOURCE_ID=}"
     },
-    "privateEndpointSubnetName": {
-      "value": "${PRIVATE_ENDPOINT_SUBNET_NAME=pe-subnet}"
+    "createSubnetsInExistingVnet": {
+      "value": "${CREATE_SUBNETS_IN_EXISTING_VNET=false}"
+    },
+    "vnetAddressPrefix": {
+      "value": "${VNET_ADDRESS_PREFIX=10.20.0.0/22}"
     },
     "containerAppsSubnetName": {
-      "value": "${CONTAINER_APPS_SUBNET_NAME=aca-env-subnet}"
+      "value": "${CONTAINER_APPS_SUBNET_NAME=snet-container-apps}"
     },
-    "existingCognitiveServicesPrivateDnsZoneId": {
-      "value": "${EXISTING_COGNITIVE_SERVICES_PRIVATE_DNS_ZONE_ID=}"
+    "containerAppsSubnetPrefix": {
+      "value": "${CONTAINER_APPS_SUBNET_PREFIX=10.20.0.0/23}"
     },
-    "existingBlobPrivateDnsZoneId": {
-      "value": "${EXISTING_BLOB_PRIVATE_DNS_ZONE_ID=}"
+    "privateEndpointSubnetName": {
+      "value": "${PRIVATE_ENDPOINT_SUBNET_NAME=snet-private-endpoints}"
     },
-    "existingQueuePrivateDnsZoneId": {
-      "value": "${EXISTING_QUEUE_PRIVATE_DNS_ZONE_ID=}"
+    "privateEndpointSubnetPrefix": {
+      "value": "${PRIVATE_ENDPOINT_SUBNET_PREFIX=10.20.2.0/24}"
     },
-    "existingCosmosPrivateDnsZoneId": {
-      "value": "${EXISTING_COSMOS_PRIVATE_DNS_ZONE_ID=}"
+    "vnetDnsServers": {
+      "value": "${VNET_DNS_SERVERS=}"
     },
-    "existingAppConfigPrivateDnsZoneId": {
-      "value": "${EXISTING_APP_CONFIG_PRIVATE_DNS_ZONE_ID=}"
+    "hubMode": {
+      "value": "${HUB_MODE=create}"
     },
-    "existingAcrPrivateDnsZoneId": {
-      "value": "${EXISTING_ACR_PRIVATE_DNS_ZONE_ID=}"
+    "hubVnetAddressPrefix": {
+      "value": "${HUB_VNET_ADDRESS_PREFIX=10.10.0.0/22}"
     },
-    "existingContainerAppsEnvPrivateDnsZoneId": {
-      "value": "${EXISTING_CONTAINER_APPS_ENV_PRIVATE_DNS_ZONE_ID=}"
+    "hubBastionSubnetPrefix": {
+      "value": "${HUB_BASTION_SUBNET_PREFIX=10.10.0.0/26}"
     },
-    "existingKeyVaultPrivateDnsZoneId": {
-      "value": "${EXISTING_KEY_VAULT_PRIVATE_DNS_ZONE_ID=}"
+    "hubJumpboxSubnetPrefix": {
+      "value": "${HUB_JUMPBOX_SUBNET_PREFIX=10.10.1.0/24}"
+    },
+    "deployBastion": {
+      "value": "${DEPLOY_BASTION=true}"
+    },
+    "deployJumpbox": {
+      "value": "${DEPLOY_JUMPBOX=true}"
+    },
+    "jumpboxVmSize": {
+      "value": "${JUMPBOX_VM_SIZE=Standard_D2s_v4}"
+    },
+    "jumpboxAdminUsername": {
+      "value": "${JUMPBOX_ADMIN_USERNAME=contentflowadmin}"
+    },
+    "jumpboxAdminPassword": {
+      "value": "${JUMPBOX_ADMIN_PASSWORD=}"
+    },
+    "existingHubVnetResourceId": {
+      "value": "${EXISTING_HUB_VNET_RESOURCE_ID=}"
+    },
+    "configureHubSide": {
+      "value": "${CONFIGURE_HUB_SIDE=true}"
+    },
+    "useHubGateway": {
+      "value": "${USE_HUB_GATEWAY=false}"
+    },
+    "existingPrivateDnsZonesResourceGroupId": {
+      "value": "${EXISTING_PRIVATE_DNS_ZONES_RESOURCE_GROUP_ID=}"
+    },
+    "linkVnetToExistingPrivateDnsZones": {
+      "value": "${LINK_VNET_TO_EXISTING_PRIVATE_DNS_ZONES=true}"
+    },
+    "hubFirewallPrivateIp": {
+      "value": "${HUB_FIREWALL_PRIVATE_IP=}"
+    },
+    "containerRegistryPublicNetworkAccess": {
+      "value": "${ACR_PUBLIC_NETWORK_ACCESS=}"
     },
     "existingLogAnalyticsWorkspaceId": {
       "value": "${EXISTING_LOG_ANALYTICS_WORKSPACE_ID=}"
@@ -130,6 +169,12 @@
     },
     "enableZoneRedundancy": {
       "value": "${ENABLE_ZONE_REDUNDANCY=false}"
+    },
+    "zoneRedundantMinReplicas": {
+      "value": "${ZONE_REDUNDANT_MIN_REPLICAS=3}"
+    },
+    "enableContainerAppsAuth": {
+      "value": "${ENABLE_CONTAINER_APPS_AUTH=true}"
     },
     "executionRetentionDays": {
       "value": "${EXECUTION_RETENTION_DAYS=90}"

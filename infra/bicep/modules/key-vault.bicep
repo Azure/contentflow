@@ -25,15 +25,6 @@ param enablePurgeProtection bool = true
 @allowed(['Enabled', 'Disabled'])
 param publicNetworkAccess string = 'Enabled'
 
-@description('Create a private endpoint (AILZ integrated mode)')
-param enablePrivateEndpoint bool = false
-
-@description('Subnet for the private endpoint')
-param privateEndpointSubnetId string = ''
-
-@description('Key Vault private DNS zone (privatelink.vaultcore.azure.net)')
-param privateDnsZoneId string = ''
-
 @description('Log Analytics workspace resource ID for audit logs')
 param logAnalyticsWorkspaceId string = ''
 
@@ -84,41 +75,6 @@ resource vaultAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!
     principalId: vaultAdminPrincipalId
     principalType: vaultAdminPrincipalType
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsOfficerRoleId)
-  }
-}
-
-resource privateEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = if (enablePrivateEndpoint) {
-  name: '${keyVaultName}-pe'
-  location: location
-  tags: tags
-  properties: {
-    subnet: {
-      id: privateEndpointSubnetId
-    }
-    privateLinkServiceConnections: [
-      {
-        name: '${keyVaultName}-plsc'
-        properties: {
-          privateLinkServiceId: keyVault.id
-          groupIds: ['vault']
-        }
-      }
-    ]
-  }
-}
-
-resource privateDnsZoneGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = if (enablePrivateEndpoint && !empty(privateDnsZoneId)) {
-  parent: privateEndpoint
-  name: 'vault-dns-zone-group'
-  properties: {
-    privateDnsZoneConfigs: [
-      {
-        name: 'vault-config'
-        properties: {
-          privateDnsZoneId: privateDnsZoneId
-        }
-      }
-    ]
   }
 }
 

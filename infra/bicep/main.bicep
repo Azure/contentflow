@@ -1,12 +1,15 @@
 // ContentFlow - Deployment Template
-// Supports both basic (public endpoints) and AI Landing Zone integrated (private endpoints) modes
-// Configure via DEPLOYMENT_MODE environment variable: 'basic' (default) or 'ailz-integrated'
+// Deployment modes (DEPLOYMENT_MODE):
+//   basic   - public service endpoints protected by Entra ID, RBAC and Container Apps authentication
+//   private - workload virtual network (created or existing), private endpoints for every PaaS dependency,
+//             an internal Container Apps environment, and a hub network that is created (Bastion + jumpbox)
+//             or reused (existing Azure Landing Zone hub: peering and central private DNS zones)
 targetScope = 'resourceGroup'
 
 // ========== DEPLOYMENT MODE PARAMETERS ==========
-@description('Deployment mode: basic (creates all networking) or ailz-integrated (uses existing AI Landing Zone)')
-@allowed(['basic', 'ailz-integrated'])
-param deploymentMode string
+@description('Deployment mode: basic (public endpoints) or private (private networking)')
+@allowed(['basic', 'private'])
+param deploymentMode string = 'basic'
 
 // ========== REQUIRED PARAMETERS ==========
 @minLength(1)
@@ -24,46 +27,92 @@ param foundryLocation string
 @description('ID of the user running the deployment')
 param principalId string = ''
 
-// ========== AI LANDING ZONE INTEGRATION PARAMETERS ==========
-// Required when deploymentMode = 'ailz-integrated'
+// ========== WORKLOAD NETWORK PARAMETERS ==========
+// Used by private mode, and by basic mode when zone redundancy is enabled (a zone-redundant
+// Container Apps environment needs a virtual network; it stays externally reachable in basic mode).
+// An existing virtual network must be in the deployment subscription and region.
 
-@description('Resource ID of existing AI Landing Zone Virtual Network (required for ailz-integrated mode)')
+@description('Existing workload virtual network resource ID. Empty creates a virtual network.')
 param existingVnetResourceId string = ''
 
-@description('Name of the subnet for private endpoints in AI Landing Zone VNet (default: pe-subnet)')
-param privateEndpointSubnetName string = 'pe-subnet'
+@description('Create the ContentFlow subnets in the existing virtual network (false: they must already exist)')
+param createSubnetsInExistingVnet bool = false
 
-@description('Name of the subnet for container apps in AI Landing Zone VNet (default: aca-env-subnet)')
-param containerAppsSubnetName string = 'aca-env-subnet'
+@description('Address space of the created workload virtual network')
+param vnetAddressPrefix string = '10.20.0.0/22'
 
-@description('Resource ID of existing Cognitive Services Private DNS Zone (required for ailz-integrated mode)')
-param existingCognitiveServicesPrivateDnsZoneId string = ''
+@description('Container Apps environment infrastructure subnet name')
+param containerAppsSubnetName string = 'snet-container-apps'
 
-@description('Resource ID of existing Blob Storage Private DNS Zone (required for ailz-integrated mode)')
-param existingBlobPrivateDnsZoneId string = ''
+@description('Container Apps subnet prefix (at least /27, delegated to Microsoft.App/environments)')
+param containerAppsSubnetPrefix string = '10.20.0.0/23'
 
-@description('Resource ID of existing Queue Storage Private DNS Zone (required for ailz-integrated mode)')
-param existingQueuePrivateDnsZoneId string = ''
+@description('Private endpoint subnet name (private mode)')
+param privateEndpointSubnetName string = 'snet-private-endpoints'
 
-@description('Resource ID of existing Cosmos DB Private DNS Zone (required for ailz-integrated mode)')
-param existingCosmosPrivateDnsZoneId string = ''
+@description('Private endpoint subnet prefix (private mode)')
+param privateEndpointSubnetPrefix string = '10.20.2.0/24'
 
-@description('Resource ID of existing App Config Private DNS Zone (required for ailz-integrated mode)')
-param existingAppConfigPrivateDnsZoneId string = ''
+@description('Custom DNS servers for the created workload virtual network, comma-separated (for example the hub DNS resolver). Empty uses Azure DNS.')
+param vnetDnsServers string = ''
 
-@description('Resource ID of existing Container Registry Private DNS Zone (required for ailz-integrated mode)')
-param existingAcrPrivateDnsZoneId string = ''
+// ========== HUB NETWORK PARAMETERS (private mode) ==========
+@description('Hub network: create (new hub with optional Bastion and jumpbox), existing (reuse an Azure Landing Zone hub) or none')
+@allowed(['create', 'existing', 'none'])
+param hubMode string = 'create'
 
-@description('Resource ID of existing Container Apps Environment Private DNS Zone (required for ailz-integrated mode)')
-param existingContainerAppsEnvPrivateDnsZoneId string = ''
+@description('Address space of the created hub virtual network')
+param hubVnetAddressPrefix string = '10.10.0.0/22'
 
-@description('Resource ID of existing Key Vault Private DNS Zone (optional)')
-param existingKeyVaultPrivateDnsZoneId string = ''
+@description('AzureBastionSubnet prefix of the created hub')
+param hubBastionSubnetPrefix string = '10.10.0.0/26'
 
-@description('Resource ID of existing Log Analytics Workspace from AI Landing Zone (optional, will create new if not provided)')
+@description('Jumpbox subnet prefix of the created hub')
+param hubJumpboxSubnetPrefix string = '10.10.1.0/24'
+
+@description('Deploy Azure Bastion in the created hub')
+param deployBastion bool = true
+
+@description('Deploy a Windows jumpbox in the created hub')
+param deployJumpbox bool = true
+
+@description('Jumpbox virtual machine size')
+param jumpboxVmSize string = 'Standard_D2s_v4'
+
+@description('Jumpbox local administrator user name')
+param jumpboxAdminUsername string = 'contentflowadmin'
+
+@description('Jumpbox local administrator password (the preprovision hook generates JUMPBOX_ADMIN_PASSWORD)')
+@secure()
+param jumpboxAdminPassword string = ''
+
+@description('Existing hub virtual network resource ID (hubMode = existing)')
+param existingHubVnetResourceId string = ''
+
+@description('Configure the existing hub side: hub-to-workload peering and private DNS links to the hub virtual network (needs network permissions on the hub)')
+param configureHubSide bool = true
+
+@description('Use the existing hub\'s VPN/ExpressRoute gateway from the workload virtual network')
+param useHubGateway bool = false
+
+@description('Resource group ID that holds existing privatelink.* DNS zones (for example the landing zone connectivity resource group). Empty creates the zones in this resource group.')
+param existingPrivateDnsZonesResourceGroupId string = ''
+
+@description('Link the workload virtual network to the existing private DNS zones (disable when a hub DNS resolver answers for the zones)')
+param linkVnetToExistingPrivateDnsZones bool = true
+
+@description('Private IP of the hub firewall: routes all Container Apps egress through it. Empty uses the platform-managed egress.')
+param hubFirewallPrivateIp string = ''
+
+@description('Container Registry public network access override. Empty: Disabled in private mode (ACR Tasks use the network bypass), Enabled in basic mode.')
+@allowed(['', 'Enabled', 'Disabled'])
+param containerRegistryPublicNetworkAccess string = ''
+
+// ========== OBSERVABILITY REUSE PARAMETERS ==========
+@description('Resource ID of an existing Log Analytics workspace (optional, a new one is created if not provided)')
 param existingLogAnalyticsWorkspaceId string = ''
 
-@description('Resource ID of existing App Insights from AI Landing Zone (optional, will create new if not provided)')
+@description('Resource ID of an existing Application Insights component (optional, a new one is created if not provided)')
 param existingAppInsightsId string = ''
 
 // ========== APPLICATION SPECIFIC PARAMETERS ==========
@@ -186,8 +235,15 @@ param pipelineAuthoringEnabled bool = true
 @allowed(['full', 'api-only'])
 param deploymentProfile string = 'full'
 
-@description('Enable zone redundancy for Cosmos DB, Storage and the Container Registry (and the Container Apps environment in AILZ mode)')
+@description('Zone redundancy for the Container Apps environment (creates a virtual network in basic mode), Cosmos DB, Storage and the Container Registry. Set it before the first deployment: these settings cannot be changed in place.')
 param enableZoneRedundancy bool = false
+
+@description('Minimum replicas of the API and web apps (and worker) when zone redundancy is enabled (one per zone)')
+@minValue(2)
+param zoneRedundantMinReplicas int = 3
+
+@description('Enable Container Apps built-in authentication (EasyAuth): Entra ID token validation for the API and sign-in for the web app')
+param enableContainerAppsAuth bool = true
 
 @description('Days to retain execution records and result artifacts (0 keeps them indefinitely)')
 @minValue(0)
@@ -199,23 +255,15 @@ param alertEmail string = ''
 @description('Enable Key Vault purge protection')
 param keyVaultEnablePurgeProtection bool = true
 
-// ========== DEPLOYMENT MODE VALIDATION ==========
-var isAILZIntegrated = deploymentMode == 'ailz-integrated'
-
-// Validate required parameters for ailz-integrated mode
-#disable-next-line no-unused-vars
-var ailzValidation = isAILZIntegrated ? {
-  vnetRequired: !empty(existingVnetResourceId) ?? fail('existingVnetResourceId is required for ailz-integrated mode')
-  peSubnetRequired: !empty(privateEndpointSubnetName) ?? fail('privateEndpointSubnetName is required for ailz-integrated mode')
-  caSubnetRequired: !empty(containerAppsSubnetName) ?? fail('containerAppsSubnetName is required for ailz-integrated mode')
-  cognitiveServicesPrivateDnsZoneRequired: !empty(existingCognitiveServicesPrivateDnsZoneId) ?? fail('existingCognitiveServicesPrivateDnsZoneId is required for ailz-integrated mode')
-  blobPrivateDnsZoneRequired: !empty(existingBlobPrivateDnsZoneId) ?? fail('existingBlobPrivateDnsZoneId is required for ailz-integrated mode')
-  cosmosPrivateDnsZoneRequired: !empty(existingCosmosPrivateDnsZoneId) ?? fail('existingCosmosPrivateDnsZoneId is required for ailz-integrated mode')
-  appConfigPrivateDnsZoneRequired: !empty(existingAppConfigPrivateDnsZoneId) ?? fail('existingAppConfigPrivateDnsZoneId is required for ailz-integrated mode')
-  acrPrivateDnsZoneRequired: !empty(existingAcrPrivateDnsZoneId) ?? fail('existingAcrPrivateDnsZoneId is required for ailz-integrated mode')
-  containerAppsEnvPrivateDnsZoneRequired: !empty(existingContainerAppsEnvPrivateDnsZoneId) ?? fail('existingContainerAppsEnvPrivateDnsZoneId is required for ailz-integrated mode')
-  queuePrivateDnsZoneRequired: !empty(existingQueuePrivateDnsZoneId) ?? fail('existingQueuePrivateDnsZoneId is required for ailz-integrated mode')
-} : {}
+// ========== DEPLOYMENT MODE ==========
+var isPrivate = deploymentMode == 'private'
+// Zone-redundant Container Apps environments need a virtual network in both modes
+var needsVnet = isPrivate || enableZoneRedundancy
+var useExistingVnet = needsVnet && !empty(existingVnetResourceId)
+var createHub = isPrivate && hubMode == 'create'
+var useExistingHub = isPrivate && hubMode == 'existing'
+var configureHub = createHub || (useExistingHub && configureHubSide)
+var publicNetworkAccess = isPrivate ? 'Disabled' : 'Enabled'
 
 // ========== VARIABLES ==========
 var tags = {
@@ -225,28 +273,6 @@ var tags = {
 }
 
 var resourceToken = uniqueString(resourceGroup().id, environmentName, location)
-
-// Network configuration based on deployment mode
-var networkConfig = isAILZIntegrated ? {
-  enablePrivateEndpoints: true
-  publicNetworkAccess: 'Disabled'
-  vnetResourceId: existingVnetResourceId
-  privateEndpointSubnetId: '${existingVnetResourceId}/subnets/${privateEndpointSubnetName}'
-  containerAppsSubnetId: '${existingVnetResourceId}/subnets/${containerAppsSubnetName}'
-  privateDnsZoneIds: {
-    cognitiveServices: existingCognitiveServicesPrivateDnsZoneId
-    blob: existingBlobPrivateDnsZoneId
-    queue: existingQueuePrivateDnsZoneId
-    cosmos: existingCosmosPrivateDnsZoneId
-    appConfig: existingAppConfigPrivateDnsZoneId
-    acr: existingAcrPrivateDnsZoneId
-    keyVault: existingKeyVaultPrivateDnsZoneId
-    containerAppsEnv: existingContainerAppsEnvPrivateDnsZoneId
-  }
-} : {
-  enablePrivateEndpoints: false
-  publicNetworkAccess: 'Enabled'
-}
 
 // Resource names
 var userAssignedIdentityName = 'id-${resourceToken}'
@@ -262,6 +288,9 @@ var workerContainerAppName = 'worker-${resourceToken}'
 var webContainerAppName = 'web-${resourceToken}'
 var webIdentityName = 'id-web-${resourceToken}'
 var keyVaultName = 'kv-${resourceToken}'
+var vnetName = 'vnet-${resourceToken}'
+var hubVnetName = 'vnet-hub-${resourceToken}'
+var jumpboxVmName = 'vm-jump-${take(resourceToken, 6)}'
 
 var isFullProfile = deploymentProfile == 'full'
 var executionArtifactsPrefix = 'executions'
@@ -328,9 +357,175 @@ var appInsightsConnectionString = !empty(existingAppInsightsId)
   : (shouldCreateAppInsights ? appInsights!.outputs.connectionString : '')
 
 
+// ========== NETWORK ==========
+// Workload virtual network: created, or an existing one (optionally adding the ContentFlow subnets)
+var workloadVnetResourceId = useExistingVnet
+  ? existingVnetResourceId
+  : '${resourceGroup().id}/providers/Microsoft.Network/virtualNetworks/${vnetName}'
+var workloadVnetParts = split(workloadVnetResourceId, '/')
+var vnetDnsServerList = map(filter(split(vnetDnsServers, ','), server => !empty(trim(server))), server => trim(server))
+
+module workloadVnet 'modules/network/workload-vnet.bicep' = if (needsVnet && !useExistingVnet) {
+  name: 'vnet-${resourceToken}'
+  params: {
+    vnetName: vnetName
+    location: location
+    addressPrefix: vnetAddressPrefix
+    containerAppsSubnetName: containerAppsSubnetName
+    containerAppsSubnetPrefix: containerAppsSubnetPrefix
+    createPrivateEndpointSubnet: isPrivate
+    privateEndpointSubnetName: privateEndpointSubnetName
+    privateEndpointSubnetPrefix: privateEndpointSubnetPrefix
+    dnsServers: vnetDnsServerList
+    egressNextHopIp: isPrivate ? hubFirewallPrivateIp : ''
+    tags: tags
+  }
+}
+
+module existingVnetSubnets 'modules/network/existing-vnet-subnets.bicep' = if (useExistingVnet && createSubnetsInExistingVnet) {
+  name: 'vnet-subnets-${resourceToken}'
+  scope: resourceGroup(workloadVnetParts[2], workloadVnetParts[4])
+  params: {
+    vnetName: workloadVnetParts[8]
+    location: location
+    containerAppsSubnetName: containerAppsSubnetName
+    containerAppsSubnetPrefix: containerAppsSubnetPrefix
+    privateEndpointSubnetName: privateEndpointSubnetName
+    privateEndpointSubnetPrefix: privateEndpointSubnetPrefix
+    egressNextHopIp: isPrivate ? hubFirewallPrivateIp : ''
+    tags: tags
+  }
+}
+
+var containerAppsSubnetId = !needsVnet
+  ? ''
+  : (useExistingVnet
+      ? (createSubnetsInExistingVnet
+          ? existingVnetSubnets!.outputs.containerAppsSubnetId
+          : '${existingVnetResourceId}/subnets/${containerAppsSubnetName}')
+      : workloadVnet!.outputs.containerAppsSubnetId)
+var privateEndpointSubnetId = !isPrivate
+  ? ''
+  : (useExistingVnet
+      ? (createSubnetsInExistingVnet
+          ? existingVnetSubnets!.outputs.privateEndpointSubnetId
+          : '${existingVnetResourceId}/subnets/${privateEndpointSubnetName}')
+      : workloadVnet!.outputs.privateEndpointSubnetId)
+
+// Hub: created (with optional Bastion and Windows jumpbox) or an existing Azure Landing Zone hub
+module hubNetwork 'modules/network/hub-network.bicep' = if (createHub) {
+  name: 'hub-${resourceToken}'
+  params: {
+    hubVnetName: hubVnetName
+    location: location
+    addressPrefix: hubVnetAddressPrefix
+    deployBastion: deployBastion
+    bastionSubnetPrefix: hubBastionSubnetPrefix
+    deployJumpbox: deployJumpbox
+    jumpboxSubnetPrefix: hubJumpboxSubnetPrefix
+    jumpboxVmName: jumpboxVmName
+    jumpboxVmSize: jumpboxVmSize
+    jumpboxAdminUsername: jumpboxAdminUsername
+    jumpboxAdminPassword: deployJumpbox && empty(jumpboxAdminPassword)
+      ? fail('jumpboxAdminPassword is required to deploy the jumpbox (azd: the preprovision hook sets JUMPBOX_ADMIN_PASSWORD)')
+      : jumpboxAdminPassword
+    namePrefix: resourceToken
+    tags: tags
+  }
+}
+
+var hubVnetResourceId = useExistingHub
+  ? (empty(existingHubVnetResourceId) ? fail('existingHubVnetResourceId is required when hubMode is existing') : existingHubVnetResourceId)
+  : '${resourceGroup().id}/providers/Microsoft.Network/virtualNetworks/${hubVnetName}'
+var hubVnetParts = split(hubVnetResourceId, '/')
+
+// Hub side first: a workload peering that uses the hub gateway needs the hub to allow gateway transit
+module hubToWorkloadPeering 'modules/network/vnet-peering.bicep' = if (configureHub) {
+  name: 'peer-hub-workload-${resourceToken}'
+  scope: resourceGroup(hubVnetParts[2], hubVnetParts[4])
+  params: {
+    localVnetName: hubVnetParts[8]
+    remoteVnetId: workloadVnetResourceId
+    peeringName: 'peer-${workloadVnetParts[8]}'
+    allowGatewayTransit: useExistingHub && useHubGateway
+  }
+  dependsOn: [
+    hubNetwork
+    workloadVnet
+    existingVnetSubnets
+  ]
+}
+
+module workloadToHubPeering 'modules/network/vnet-peering.bicep' = if (isPrivate && hubMode != 'none') {
+  name: 'peer-workload-hub-${resourceToken}'
+  scope: resourceGroup(workloadVnetParts[2], workloadVnetParts[4])
+  params: {
+    localVnetName: workloadVnetParts[8]
+    remoteVnetId: hubVnetResourceId
+    peeringName: 'peer-${hubVnetParts[8]}'
+    useRemoteGateways: useExistingHub && useHubGateway
+  }
+  dependsOn: [
+    hubNetwork
+    workloadVnet
+    existingVnetSubnets
+    hubToWorkloadPeering
+  ]
+}
+
+// Private DNS: zones created here and linked to the workload and hub networks, or existing (landing zone) zones reused
+var privateDnsZoneNames = {
+  blob: 'privatelink.blob.${environment().suffixes.storage}'
+  queue: 'privatelink.queue.${environment().suffixes.storage}'
+  cosmos: 'privatelink.documents.azure.com'
+  appConfig: 'privatelink.azconfig.io'
+  keyVault: 'privatelink.vaultcore.azure.net'
+  containerRegistry: 'privatelink.azurecr.io'
+  cognitiveServices: 'privatelink.cognitiveservices.azure.com'
+  openAi: 'privatelink.openai.azure.com'
+  aiServices: 'privatelink.services.ai.azure.com'
+}
+var reusePrivateDnsZones = isPrivate && !empty(existingPrivateDnsZonesResourceGroupId)
+var privateDnsZonesResourceGroupId = reusePrivateDnsZones ? existingPrivateDnsZonesResourceGroupId : resourceGroup().id
+var privateDnsZonesRgParts = split(privateDnsZonesResourceGroupId, '/')
+var privateDnsZoneIds = toObject(
+  items(privateDnsZoneNames),
+  zone => zone.key,
+  zone => '${privateDnsZonesResourceGroupId}/providers/Microsoft.Network/privateDnsZones/${zone.value}'
+)
+var privateDnsLinkVnetIds = concat([workloadVnetResourceId], configureHub ? [hubVnetResourceId] : [])
+
+module privateDnsZones 'modules/network/private-dns-zones.bicep' = if (isPrivate && !reusePrivateDnsZones) {
+  name: 'private-dns-${resourceToken}'
+  params: {
+    zoneNames: map(items(privateDnsZoneNames), zone => zone.value)
+    createZones: true
+    vnetIds: privateDnsLinkVnetIds
+    tags: tags
+  }
+  dependsOn: [
+    workloadVnet
+    existingVnetSubnets
+    hubNetwork
+  ]
+}
+
+module existingPrivateDnsZoneLinks 'modules/network/private-dns-zones.bicep' = if (reusePrivateDnsZones && linkVnetToExistingPrivateDnsZones) {
+  name: 'private-dns-links-${resourceToken}'
+  scope: resourceGroup(privateDnsZonesRgParts[2], privateDnsZonesRgParts[4])
+  params: {
+    zoneNames: map(items(privateDnsZoneNames), zone => zone.value)
+    createZones: false
+    vnetIds: [workloadVnetResourceId]
+    tags: tags
+  }
+  dependsOn: [
+    workloadVnet
+    existingVnetSubnets
+  ]
+}
+
 // ========== STORAGE ACCOUNT  ==========
-// Create new Storage Account, with private endpoint support (if using AILZ integrated mode), 
-// or use public endpoints (basic mode)
 
 module storage 'modules/storage.bicep' = {
   name: 'storage-${resourceToken}'
@@ -339,11 +534,7 @@ module storage 'modules/storage.bicep' = {
     location: location
     docsContainerName: docsContainerName
     roleAssignedManagedIdentityPrincipalIds: [userAssignedIdentity.outputs.principalId]
-    enablePrivateEndpoint: isAILZIntegrated
-    privateEndpointSubnetId: isAILZIntegrated ? networkConfig.privateEndpointSubnetId : ''
-    blobPrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.blob : ''
-    queuePrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.queue : ''
-    publicNetworkAccess: isAILZIntegrated ? 'Disabled' : 'Enabled'
+    publicNetworkAccess: publicNetworkAccess
     logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
     skuName: enableZoneRedundancy ? 'Standard_ZRS' : 'Standard_LRS'
     managementPolicyRules: executionRetentionDays > 0 ? [
@@ -370,38 +561,7 @@ module storage 'modules/storage.bicep' = {
   }
 }
 
-// ========== STORAGE DNS ZONE GROUPS (EXPLICIT CREATION) ==========
-// Create DNS zone groups explicitly to ensure A records are registered in private DNS zones
-// Workaround: AVM storage module 0.27.1 does not properly handle privateDnsZoneGroups conditional
-// These separate modules create the DNS zone groups after the private endpoints exist
-module storageBlobDnsZoneGroup 'modules/private-endpoint-dns-zone-group.bicep' = if (isAILZIntegrated) {
-  name: 'storage-blob-dns-zone-group-${resourceToken}'
-  params: {
-    privateEndpointName: '${storageAccountName}-blob-pe'
-    privateDnsZoneId: networkConfig.privateDnsZoneIds.blob
-    location: location
-  }
-  dependsOn: [
-    storage
-  ]
-}
-
-module storageQueueDnsZoneGroup 'modules/private-endpoint-dns-zone-group.bicep' = if (isAILZIntegrated) {
-  name: 'storage-queue-dns-zone-group-${resourceToken}'
-  params: {
-    privateEndpointName: '${storageAccountName}-queue-pe'
-    privateDnsZoneId: networkConfig.privateDnsZoneIds.queue
-    location: location
-  }
-  dependsOn: [
-    storage
-  ]
-}
-
-
 // ========== COSMOS DB ==========
-// Create new Cosmos DB account with private endpoint support (if using AILZ integrated mode),
-// or use public endpoints (basic mode)
 
 module cosmos 'modules/cosmos.bicep' = {
   name: 'cosmos-${resourceToken}'
@@ -413,33 +573,12 @@ module cosmos 'modules/cosmos.bicep' = {
       container.name == 'pipeline_executions' && executionRetentionDays > 0 ? { defaultTtl: executionRetentionDays * 86400 } : {})]
     cosmosDBDataContributorPrincipalIds: !empty(principalId) ? [userAssignedIdentity.outputs.principalId, principalId] : [userAssignedIdentity.outputs.principalId]
     zoneRedundant: enableZoneRedundancy
-    enablePrivateEndpoint: isAILZIntegrated
-    privateEndpointSubnetId: isAILZIntegrated ? networkConfig.privateEndpointSubnetId : ''
-    cosmosPrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.cosmos : ''
-    publicNetworkAccess: isAILZIntegrated ? 'Disabled' : 'Enabled'
+    publicNetworkAccess: publicNetworkAccess
     tags: tags
   }
 }
 
-// ========== COSMOS DB DNS ZONE GROUP (EXPLICIT CREATION) ==========
-// Create DNS zone group explicitly to ensure A records are registered in private DNS zone
-// Workaround: AVM cosmos module 0.13.1 does not properly handle privateDnsZoneGroups conditional
-// This separate module creates the DNS zone group after the private endpoint exists
-module cosmosDnsZoneGroup 'modules/private-endpoint-dns-zone-group.bicep' = if (isAILZIntegrated) {
-  name: 'cosmos-dns-zone-group-${resourceToken}'
-  params: {
-    privateEndpointName: '${cosmosAccountName}-pe'
-    privateDnsZoneId: networkConfig.privateDnsZoneIds.cosmos
-    location: location
-  }
-  dependsOn: [
-    cosmos
-  ]
-}
-
 // ========== APP CONFIGURATION ==========
-// Create new App Configuration store, with private endpoint support (if using AILZ integrated mode),
-// or use public endpoints (basic mode)
 
 module appConfigStore 'modules/app-config-store.bicep' = {
   name: 'appConfig-${resourceToken}'
@@ -447,37 +586,17 @@ module appConfigStore 'modules/app-config-store.bicep' = {
     appConfigStoreName: appConfigStoreName
     location: location
     roleAssignedManagedIdentityPrincipalIds: [userAssignedIdentity.outputs.principalId]
-    enablePrivateEndpoint: isAILZIntegrated
-    privateEndpointSubnetId: isAILZIntegrated ? networkConfig.privateEndpointSubnetId : ''
-    appConfigPrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.appConfig : ''
-    publicNetworkAccess: isAILZIntegrated ? 'Disabled' : 'Enabled'
+    publicNetworkAccess: publicNetworkAccess
     tags: tags
   }
 }
 
-// ========== APP CONFIGURATION DNS ZONE GROUP (EXPLICIT CREATION) ==========
-// Create DNS zone group explicitly to ensure A records are registered in private DNS zone
-// Workaround: AVM app-configuration module 0.9.2 does not properly handle privateDnsZoneGroups conditional
-// This separate module creates the DNS zone group after the private endpoint exists
-module appConfigDnsZoneGroup 'modules/private-endpoint-dns-zone-group.bicep' = if (isAILZIntegrated) {
-  name: 'appconfig-dns-zone-group-${resourceToken}'
-  params: {
-    privateEndpointName: '${appConfigStoreName}-pe'
-    privateDnsZoneId: networkConfig.privateDnsZoneIds.appConfig
-    location: location
-  }
-  dependsOn: [
-    appConfigStore
-  ]
-}
-
 // ========== APP CONFIGURATION KEYS ==========
-// Basic mode: Create keys via Bicep (public access enabled, ARM can access)
-// AILZ mode: Skip Bicep creation, keys created via postprovision hook (jumpbox has VNet access)
-module appConfigStoreKeys 'modules/app-config-store-keys.bicep' = if (!isAILZIntegrated) {
+// Written through ARM in both modes; private stores use the data-plane proxy with private link delegation
+module appConfigStoreKeys 'modules/app-config-store-keys.bicep' = {
   name: 'appConfigKeys-${resourceToken}'
   params: {
-    appConfigStoreName: appConfigStoreName
+    appConfigStoreName: appConfigStore.outputs.name
     // Prepopulate App Config with required settings
     configurationKeyValues: [
       {
@@ -639,9 +758,6 @@ module appConfigStoreKeys 'modules/app-config-store-keys.bicep' = if (!isAILZInt
       }
     ]
   }
-  dependsOn: [
-    // appConfigStore
-  ]
 }
 
 // ========== CONTAINER REGISTRY WITH PRIVATE ENDPOINT SUPPORT ==========
@@ -655,34 +771,17 @@ module containerRegistry 'modules/container-registry.bicep' = {
       ? [userAssignedIdentity.outputs.principalId, webIdentity!.outputs.principalId]
       : [userAssignedIdentity.outputs.principalId]
     zoneRedundancy: enableZoneRedundancy ? 'Enabled' : 'Disabled'
-    enablePrivateEndpoint: isAILZIntegrated
-    privateEndpointSubnetId: isAILZIntegrated ? networkConfig.privateEndpointSubnetId : ''
-    acrPrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.acr : ''
-    publicNetworkAccess: isAILZIntegrated ? 'Disabled' : 'Enabled'
-    networkRuleBypassOptions: 'AzureServices'
+    publicNetworkAccess: containerRegistryPublicNetworkAccess == 'Enabled'
+      ? 'Enabled'
+      : (containerRegistryPublicNetworkAccess == 'Disabled' ? 'Disabled' : publicNetworkAccess)
+    // azd builds images with ACR Tasks, which reach a network-restricted registry through the tasks bypass policy
+    allowTasksNetworkBypass: isPrivate
     tags: tags
   }
 }
 
-// ========== ACR DNS ZONE GROUP (EXPLICIT CREATION) ==========
-// Create DNS zone group explicitly to ensure A records are registered in private DNS zone
-// Workaround: AVM containerregistry module 0.9.3 does not properly handle privateDnsZoneGroups conditional
-// This separate module creates the DNS zone group after the private endpoint exists
-module acrDnsZoneGroup 'modules/private-endpoint-dns-zone-group.bicep' = if (isAILZIntegrated) {
-  name: 'acr-dns-zone-group-${resourceToken}'
-  params: {
-    privateEndpointName: '${containerRegistryName}-pe'
-    privateDnsZoneId: networkConfig.privateDnsZoneIds.acr
-    location: location
-  }
-  dependsOn: [
-    containerRegistry
-  ]
-}
-
 // ========== CONTAINER APPS ENVIRONMENT ==========
-// Create new Container Apps Environment, with private endpoint support (if using AILZ integrated mode),
-// or use public endpoints (basic mode)
+// Private mode: internal environment in the workload VNet. Basic mode: external; VNet-integrated only for zone redundancy.
 
 module containerAppsEnvironment 'modules/container-apps-environment.bicep' = {
   name: 'cae-la-${resourceToken}'
@@ -693,16 +792,28 @@ module containerAppsEnvironment 'modules/container-apps-environment.bicep' = {
     logAnalyticsPrimarySharedKey: listKeys(logAnalyticsWorkspaceResourceId, '2023-09-01').primarySharedKey
     userAssignedResourceIds: [userAssignedIdentity.outputs.resourceId]
     location: location
-    enablePrivateEndpoint: isAILZIntegrated
-    privateEndpointSubnetId: isAILZIntegrated ? networkConfig.containerAppsSubnetId : null
-    // caePrivateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.existingContainerAppsEnvPrivateDnsZoneId : ''
-    publicNetworkAccess: isAILZIntegrated ? 'Disabled' : 'Enabled'
+    infrastructureSubnetId: containerAppsSubnetId
+    internal: isPrivate
     zoneRedundant: enableZoneRedundancy
     tags: tags
   }
   dependsOn: [
     logAnalytics
+    // Egress through a hub firewall must be routable while the environment is created
+    workloadToHubPeering
+    hubToWorkloadPeering
   ]
+}
+
+// Internal environments: <default domain> and *.<default domain> resolve to the environment's internal IP
+module containerAppsPrivateDns 'modules/network/container-apps-private-dns.bicep' = if (isPrivate) {
+  name: 'cae-dns-${resourceToken}'
+  params: {
+    defaultDomain: containerAppsEnvironment.outputs.defaultDomain
+    staticIp: containerAppsEnvironment.outputs.staticIp
+    vnetIds: privateDnsLinkVnetIds
+    tags: tags
+  }
 }
 
 // ========== AI FOUNDRY HUB AND PROJECT ==========
@@ -727,8 +838,18 @@ module aiFoundry 'modules/ai-foundry.bicep' = {
     cuEmbeddingModelDeploymentName: cuEmbeddingModelDeploymentName
     cuEmbeddingModelSkuName: cuEmbeddingModelSkuName
     cuEmbeddingModelCapacity: cuEmbeddingModelCapacity
+    privateEndpointSubnetId: privateEndpointSubnetId
+    privateDnsZoneIds: isPrivate ? {
+      cognitiveServices: privateDnsZoneIds.cognitiveServices
+      openAi: privateDnsZoneIds.openAi
+      aiServices: privateDnsZoneIds.aiServices
+    } : {}
     tags: tags
   }
+  dependsOn: [
+    privateDnsZones
+    existingPrivateDnsZoneLinks
+  ]
 }
 
 // ========== KEY VAULT (pipeline secrets) ==========
@@ -741,14 +862,77 @@ module keyVault 'modules/key-vault.bicep' = {
     vaultAdminPrincipalId: deployer().objectId
     vaultAdminPrincipalType: deployerPrincipalType
     enablePurgeProtection: keyVaultEnablePurgeProtection
-    publicNetworkAccess: isAILZIntegrated ? 'Disabled' : 'Enabled'
-    enablePrivateEndpoint: isAILZIntegrated
-    privateEndpointSubnetId: isAILZIntegrated ? networkConfig.privateEndpointSubnetId : ''
-    privateDnsZoneId: isAILZIntegrated ? networkConfig.privateDnsZoneIds.keyVault : ''
+    publicNetworkAccess: publicNetworkAccess
     logAnalyticsWorkspaceId: logAnalyticsWorkspaceId
     tags: tags
   }
 }
+
+// ========== PRIVATE ENDPOINTS (private mode) ==========
+// AI Foundry's private endpoint is created by its module
+var privateEndpointDefinitions = isPrivate ? [
+  {
+    name: 'pe-${storageAccountName}-blob'
+    resourceId: resourceId('Microsoft.Storage/storageAccounts', storageAccountName)
+    groupId: 'blob'
+    zone: 'blob'
+  }
+  {
+    name: 'pe-${storageAccountName}-queue'
+    resourceId: resourceId('Microsoft.Storage/storageAccounts', storageAccountName)
+    groupId: 'queue'
+    zone: 'queue'
+  }
+  {
+    name: 'pe-${cosmosAccountName}'
+    resourceId: resourceId('Microsoft.DocumentDB/databaseAccounts', cosmosAccountName)
+    groupId: 'Sql'
+    zone: 'cosmos'
+  }
+  {
+    name: 'pe-${appConfigStoreName}'
+    resourceId: resourceId('Microsoft.AppConfiguration/configurationStores', appConfigStoreName)
+    groupId: 'configurationStores'
+    zone: 'appConfig'
+  }
+  {
+    name: 'pe-${keyVaultName}'
+    resourceId: resourceId('Microsoft.KeyVault/vaults', keyVaultName)
+    groupId: 'vault'
+    zone: 'keyVault'
+  }
+  {
+    name: 'pe-${containerRegistryName}'
+    resourceId: resourceId('Microsoft.ContainerRegistry/registries', containerRegistryName)
+    groupId: 'registry'
+    zone: 'containerRegistry'
+  }
+] : []
+
+@batchSize(1)
+module privateEndpoints 'modules/private-endpoint.bicep' = [
+  for endpoint in privateEndpointDefinitions: {
+    name: '${endpoint.name}-${resourceToken}'
+    params: {
+      name: endpoint.name
+      location: location
+      subnetId: privateEndpointSubnetId
+      privateLinkServiceId: endpoint.resourceId
+      groupId: endpoint.groupId
+      privateDnsZoneIds: [privateDnsZoneIds[endpoint.zone]]
+      tags: tags
+    }
+    dependsOn: [
+      storage
+      cosmos
+      appConfigStore
+      keyVault
+      containerRegistry
+      privateDnsZones
+      existingPrivateDnsZoneLinks
+    ]
+  }
+]
 
 // ========== ALERTS ==========
 module alerts 'modules/alerts.bicep' = {
@@ -774,6 +958,77 @@ var apiAllowedClientAppIds = join(
   ','
 )
 var entraApiScope = 'api://${entraApiClientId}/user_impersonation'
+
+// ========== CONTAINER APPS AUTHENTICATION (EasyAuth) ==========
+// API: the platform rejects requests without a valid Entra token for the API (the app still validates tokens and roles).
+// Web: users sign in before the single-page app is served (ID token flow; no client secret).
+var entraOpenIdIssuer = '${environment().authentication.loginEndpoint}${entraTenantId}/v2.0'
+var apiAllowedApplications = filter(split(apiAllowedClientAppIds, ','), id => !empty(id))
+var apiAuthConfig = enableContainerAppsAuth ? {
+  platform: {
+    enabled: true
+  }
+  globalValidation: {
+    unauthenticatedClientAction: 'Return401'
+    excludedPaths: ['/', '/healthz', '/readyz']
+  }
+  httpSettings: {
+    requireHttps: true
+  }
+  login: {
+    tokenStore: {
+      enabled: false
+    }
+  }
+  identityProviders: {
+    azureActiveDirectory: {
+      enabled: true
+      registration: {
+        clientId: entraApiClientId
+        openIdIssuer: entraOpenIdIssuer
+      }
+      validation: {
+        allowedAudiences: ['api://${entraApiClientId}', entraApiClientId]
+        defaultAuthorizationPolicy: empty(apiAllowedApplications) ? null : {
+          allowedApplications: apiAllowedApplications
+        }
+      }
+    }
+  }
+} : {}
+var webAuthConfig = enableContainerAppsAuth && !empty(entraWebClientId) ? {
+  platform: {
+    enabled: true
+  }
+  globalValidation: {
+    unauthenticatedClientAction: 'RedirectToLoginPage'
+    redirectToProvider: 'azureactivedirectory'
+  }
+  httpSettings: {
+    requireHttps: true
+  }
+  login: {
+    tokenStore: {
+      enabled: false
+    }
+    preserveUrlFragmentsForLogins: true
+  }
+  identityProviders: {
+    azureActiveDirectory: {
+      enabled: true
+      registration: {
+        clientId: entraWebClientId
+        openIdIssuer: entraOpenIdIssuer
+      }
+      validation: {
+        allowedAudiences: [entraWebClientId]
+      }
+    }
+  }
+} : {}
+
+// Zone-redundant deployments keep at least one replica per availability zone
+var minReplicas = enableZoneRedundancy ? zoneRedundantMinReplicas : 1
 
 var apiSecurityEnvironmentVariables = [
   { name: 'ENVIRONMENT', value: 'production' }
@@ -838,9 +1093,10 @@ module apiContainerApp 'modules/container-app.bicep' = {
     image: apiImageName
     managedIdentityId: userAssignedIdentity.outputs.resourceId
     targetPort: 8090
-    // Browser clients call the API directly; in AILZ mode the environment itself is internal
+    // Browser clients call the API directly; in private mode the environment itself is internal
     externalIngress: true
     corsAllowedOrigins: apiCorsAllowedOrigins
+    authConfig: apiAuthConfig
     livenessProbePath: '/healthz'
     readinessProbePath: '/readyz'
     startupProbePath: '/healthz'
@@ -848,8 +1104,8 @@ module apiContainerApp 'modules/container-app.bicep' = {
     terminationGracePeriodSeconds: 300
     cpuCores: 2
     memoryInGB: '4Gi'
-    minReplicas: 1
-    maxReplicas: 2
+    minReplicas: minReplicas
+    maxReplicas: max(minReplicas, 2)
     environmentVariables: concat([
       {
         name: 'AZURE_APP_CONFIG_ENDPOINT'
@@ -888,8 +1144,8 @@ module workerContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
     terminationGracePeriodSeconds: 120
     cpuCores: 2
     memoryInGB: '4Gi'
-    minReplicas: 1
-    maxReplicas: 3
+    minReplicas: minReplicas
+    maxReplicas: max(minReplicas, 3)
     environmentVariables: concat([
       {
         name: 'AZURE_APP_CONFIG_ENDPOINT'
@@ -927,8 +1183,9 @@ module webContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
     readinessProbePath: '/'
     cpuCores: 1
     memoryInGB: '2Gi'
-    minReplicas: 1
-    maxReplicas: 1
+    minReplicas: minReplicas
+    maxReplicas: minReplicas
+    authConfig: webAuthConfig
     // Rendered into /config.js and the nginx Content-Security-Policy at container start
     environmentVariables: [
       { name: 'API_BASE_URL', value: 'https://${apiContainerApp.outputs.fqdn}/api/' }
@@ -960,6 +1217,8 @@ output WORKER_ENDPOINT string = isFullProfile ? 'https://${workerContainerApp!.o
 output WEB_ENDPOINT string = isFullProfile ? 'https://${webContainerApp!.outputs.fqdn}' : ''
 output API_CORS_ALLOWED_ORIGINS string = join(apiCorsAllowedOrigins, ',')
 output DEPLOYMENT_PROFILE string = deploymentProfile
+output ZONE_REDUNDANCY_ENABLED bool = enableZoneRedundancy
+output CONTAINER_APPS_AUTH_ENABLED bool = enableContainerAppsAuth
 
 // Security outputs
 output AZURE_KEY_VAULT_NAME string = keyVault.outputs.name
@@ -991,15 +1250,18 @@ output AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT string = aiFoundry.outp
 output AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT string = aiFoundry.outputs.cuEmbeddingDeploymentName
 
 // Network outputs
-output VNET_RESOURCE_ID string = isAILZIntegrated ? existingVnetResourceId : ''
-output PRIVATE_ENDPOINT_SUBNET_ID string = isAILZIntegrated ? networkConfig.privateEndpointSubnetId : ''
-output CONTAINER_APPS_SUBNET_ID string = isAILZIntegrated ? networkConfig.containerAppsSubnetId : ''
+output VNET_RESOURCE_ID string = needsVnet ? workloadVnetResourceId : ''
+output CONTAINER_APPS_SUBNET_ID string = containerAppsSubnetId
+output PRIVATE_ENDPOINT_SUBNET_ID string = privateEndpointSubnetId
+output HUB_VNET_RESOURCE_ID string = isPrivate && hubMode != 'none' ? hubVnetResourceId : ''
+output BASTION_NAME string = createHub ? hubNetwork!.outputs.bastionName : ''
+output JUMPBOX_VM_NAME string = createHub ? hubNetwork!.outputs.jumpboxVmName : ''
+output PRIVATE_DNS_ZONES_RESOURCE_GROUP_ID string = isPrivate ? privateDnsZonesResourceGroupId : ''
 
-// Container Apps Environment outputs
-// Required by platform team to configure Application Gateway routing to internal CAE:
-// - CAE_STATIC_IP: Private IP assigned to the CAE infrastructure, used as Application Gateway backend pool target
-// - CAE_DEFAULT_DOMAIN: Dynamic domain suffix for the CAE, used to create the Private DNS Zone and backend HTTPS host headers
+// Container Apps Environment outputs (for example to publish the internal environment through an Application Gateway):
+// - CAE_STATIC_IP: environment IP (internal load balancer IP in private mode)
+// - CAE_DEFAULT_DOMAIN: domain suffix of the apps (a private DNS zone of this name is created in private mode)
 output CAE_STATIC_IP string = containerAppsEnvironment.outputs.staticIp
 output CAE_DEFAULT_DOMAIN string = containerAppsEnvironment.outputs.defaultDomain
-// - RESOURCE_TOKEN: Unique suffix used in all resource names, needed to construct Container App FQDNs for App Gateway backend host headers
+// - RESOURCE_TOKEN: unique suffix used in all resource names
 output RESOURCE_TOKEN string = resourceToken
