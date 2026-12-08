@@ -104,7 +104,7 @@ param linkVnetToExistingPrivateDnsZones bool = true
 @description('Private IP of the hub firewall: routes all Container Apps egress through it. Empty uses the platform-managed egress.')
 param hubFirewallPrivateIp string = ''
 
-@description('Container Registry public network access override. Empty: Disabled in private mode (ACR Tasks use the network bypass), Enabled in basic mode.')
+@description('Container Registry public network access. Empty (default): Enabled, so azd remote builds (ACR quick tasks) can push; registry access stays Entra-only and private-mode apps pull through the private endpoint. Disabled: fully private registry; push images from inside the network.')
 @allowed(['', 'Enabled', 'Disabled'])
 param containerRegistryPublicNetworkAccess string = ''
 
@@ -595,172 +595,64 @@ module appConfigStore 'modules/app-config-store.bicep' = {
   }
 }
 
-// ========== APP CONFIGURATION KEYS ==========
-// Written through ARM in both modes; private stores use the data-plane proxy with private link delegation
-module appConfigStoreKeys 'modules/app-config-store-keys.bicep' = {
+// ========== WORKLOAD SETTINGS ==========
+// Passed to the containers as environment variables in both modes. Basic mode also writes them to App Configuration
+// (contentflow.<common|api|worker>.<NAME>), which takes precedence over the environment, so operators can change
+// them without a new revision. In private mode ARM cannot write App Configuration data from outside the network
+// (that requires an Azure Resource Manager private link); manage overrides from inside the network instead.
+var commonSettings = {
+  COSMOS_DB_ENDPOINT: cosmos.outputs.cosmosEndpoint
+  COSMOS_DB_NAME: cosmosDbName
+  BLOB_STORAGE_ACCOUNT_NAME: storageAccountName
+  BLOB_STORAGE_CONTAINER_NAME: docsContainerName
+  STORAGE_ACCOUNT_WORKER_QUEUE_URL: storage.outputs.primaryQueueEndpoint
+  STORAGE_WORKER_QUEUE_NAME: workerQueueName
+}
+
+var apiSettings = {
+  API_ENABLED: 'True'
+  DEBUG: 'False'
+  LOG_LEVEL: 'INFO'
+  API_SERVER_HOST: '0.0.0.0'
+  API_SERVER_PORT: '${apiContainerAppTargetPort}'
+  API_SERVER_WORKERS: '1'
+  CORS_ALLOW_CREDENTIALS: 'false'
+  CORS_ALLOW_ORIGINS: join(apiCorsAllowedOrigins, ',')
+  // Internal ingress FQDN of the worker
+  WORKER_ENGINE_API_ENDPOINT: isFullProfile ? 'https://${workerContainerAppName}.internal.${containerAppsEnvironment.outputs.defaultDomain}' : ''
+}
+
+var workerSettings = {
+  NUM_PROCESSING_WORKERS: '4'
+  NUM_SOURCE_WORKERS: '2'
+  LOG_LEVEL: 'INFO'
+  DEBUG: 'false'
+  API_ENABLED: '${workerAPIEnabled}'
+  API_HOST: '0.0.0.0'
+  API_PORT: '${workerContainerAppTargetPort}'
+  QUEUE_POLL_INTERVAL_SECONDS: '5'
+  QUEUE_VISIBILITY_TIMEOUT_SECONDS: '300'
+  QUEUE_MAX_MESSAGES: '32'
+  MAX_TASK_RETRIES: '3'
+  TASK_TIMEOUT_SECONDS: '600'
+  DEFAULT_POLLING_INTERVAL_SECONDS: '60'
+  SCHEDULER_SLEEP_INTERVAL_SECONDS: '5'
+  LOCK_TTL_SECONDS: '300'
+}
+
+var apiSettingsEnvironmentVariables = map(items(union(commonSettings, apiSettings)), s => { name: s.key, value: s.value })
+var workerSettingsEnvironmentVariables = map(items(union(commonSettings, workerSettings)), s => { name: s.key, value: s.value })
+
+module appConfigStoreKeys 'modules/app-config-store-keys.bicep' = if (!isPrivate) {
   name: 'appConfigKeys-${resourceToken}'
   params: {
     appConfigStoreName: appConfigStore.outputs.name
-    // Prepopulate App Config with required settings
-    configurationKeyValues: [
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.common.COSMOS_DB_ENDPOINT'
-        value: cosmos!.outputs.cosmosEndpoint
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.common.COSMOS_DB_NAME'
-        value: cosmosDbName
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.common.BLOB_STORAGE_ACCOUNT_NAME'
-        value: storageAccountName
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.common.BLOB_STORAGE_CONTAINER_NAME'
-        value: docsContainerName
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.common.STORAGE_ACCOUNT_WORKER_QUEUE_URL'
-        value: storage!.outputs.primaryQueueEndpoint
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.common.STORAGE_WORKER_QUEUE_NAME'
-        value: workerQueueName
-      }
-      // API settings
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.api.API_ENABLED'
-        value: 'True'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.api.DEBUG'
-        value: 'False'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.api.LOG_LEVEL'
-        value: 'INFO'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.api.API_SERVER_HOST'
-        value: '0.0.0.0'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.api.API_SERVER_PORT'
-        value: '${apiContainerAppTargetPort}'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.api.API_SERVER_WORKERS'
-        value: '1'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.api.CORS_ALLOW_CREDENTIALS'
-        value: 'false'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.api.CORS_ALLOW_ORIGINS'
-        value: join(apiCorsAllowedOrigins, ',')
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.api.WORKER_ENGINE_API_ENDPOINT'
-        value: isFullProfile ? 'https://${workerContainerApp!.outputs.fqdn}' : ''
-      }
-      // Worker settings
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.NUM_PROCESSING_WORKERS'
-        value: '4'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.NUM_SOURCE_WORKERS'
-        value: '2'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.LOG_LEVEL'
-        value: 'INFO'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.DEBUG'
-        value: 'false'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.API_ENABLED'
-        value: '${workerAPIEnabled}'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.API_HOST'
-        value: '0.0.0.0'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.API_PORT'
-        value: '${workerContainerAppTargetPort}'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.QUEUE_POLL_INTERVAL_SECONDS'
-        value: '5'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.QUEUE_VISIBILITY_TIMEOUT_SECONDS'
-        value: '300'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.QUEUE_MAX_MESSAGES'
-        value: '32'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.MAX_TASK_RETRIES'
-        value: '3'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.TASK_TIMEOUT_SECONDS'
-        value: '600'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.DEFAULT_POLLING_INTERVAL_SECONDS'
-        value: '60'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.SCHEDULER_SLEEP_INTERVAL_SECONDS'
-        value: '5'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'contentflow.worker.LOCK_TTL_SECONDS'
-        value: '300'
-      }
-      {
-        contentType: 'text/plain'
-        name: 'sentinel'
-        value: '1'
-      }
-    ]
+    configurationKeyValues: concat(
+      map(items(commonSettings), s => { name: 'contentflow.common.${s.key}', value: s.value, contentType: 'text/plain' }),
+      map(items(apiSettings), s => { name: 'contentflow.api.${s.key}', value: s.value, contentType: 'text/plain' }),
+      map(items(workerSettings), s => { name: 'contentflow.worker.${s.key}', value: s.value, contentType: 'text/plain' }),
+      [{ name: 'sentinel', value: '1', contentType: 'text/plain' }]
+    )
   }
 }
 
@@ -775,10 +667,11 @@ module containerRegistry 'modules/container-registry.bicep' = {
       ? [userAssignedIdentity.outputs.principalId, webIdentity!.outputs.principalId]
       : [userAssignedIdentity.outputs.principalId]
     zoneRedundancy: enableZoneRedundancy ? 'Enabled' : 'Disabled'
-    publicNetworkAccess: containerRegistryPublicNetworkAccess == 'Enabled'
-      ? 'Enabled'
-      : (containerRegistryPublicNetworkAccess == 'Disabled' ? 'Disabled' : publicNetworkAccess)
-    // azd builds images with ACR Tasks, which reach a network-restricted registry through the tasks bypass policy
+    // Private endpoints need Premium
+    sku: isPrivate ? 'Premium' : 'Standard'
+    // azd remote builds run as ACR quick tasks, which authenticate with a run token that the tasks network bypass
+    // (system-assigned identity tokens only) does not cover, so they push over the public endpoint
+    publicNetworkAccess: containerRegistryPublicNetworkAccess == 'Disabled' ? 'Disabled' : 'Enabled'
     allowTasksNetworkBypass: isPrivate
     tags: tags
   }
@@ -1039,7 +932,6 @@ var apiSecurityEnvironmentVariables = [
   { name: 'AUTH_TENANT_ID', value: entraTenantId }
   { name: 'AUTH_API_CLIENT_ID', value: entraApiClientId }
   { name: 'AUTH_ALLOWED_CLIENT_APP_IDS', value: apiAllowedClientAppIds }
-  { name: 'CORS_ALLOW_ORIGINS', value: join(apiCorsAllowedOrigins, ',') }
   { name: 'PIPELINE_APPROVAL_REQUIRED', value: string(pipelineApprovalRequired) }
   { name: 'PIPELINE_ALLOW_SELF_APPROVAL', value: string(pipelineAllowSelfApproval) }
   { name: 'FEATURE_VAULTS_ENABLED', value: string(isFullProfile) }
@@ -1122,7 +1014,7 @@ module apiContainerApp 'modules/container-app.bicep' = {
         name: 'AZURE_CLIENT_ID'
         value: userAssignedIdentity.outputs.clientId
       }
-    ], aiModelEnvironmentVariables, apiSecurityEnvironmentVariables)
+    ], aiModelEnvironmentVariables, apiSecurityEnvironmentVariables, apiSettingsEnvironmentVariables)
     tags: union(tags, { 'azd-service-name': 'api' })
   }
   dependsOn: [
@@ -1165,7 +1057,7 @@ module workerContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
         name: 'AZURE_CLIENT_ID'
         value: userAssignedIdentity.outputs.clientId
       }
-    ], aiModelEnvironmentVariables)
+    ], aiModelEnvironmentVariables, workerSettingsEnvironmentVariables)
     tags: union(tags, { 'azd-service-name': 'worker' })
   }
   dependsOn: [
@@ -1230,6 +1122,8 @@ output WEB_ENDPOINT string = isFullProfile ? 'https://${webContainerApp!.outputs
 output API_CORS_ALLOWED_ORIGINS string = join(apiCorsAllowedOrigins, ',')
 output DEPLOYMENT_PROFILE string = deploymentProfile
 output ZONE_REDUNDANCY_ENABLED bool = enableZoneRedundancy
+// True while an app runs the placeholder image; the postdeploy hook then re-provisions to apply replicas and probes
+output APPS_USE_PLACEHOLDER_IMAGE bool = empty(apiImageName) || (isFullProfile && (empty(workerImageName) || empty(webImageName)))
 output CONTAINER_APPS_AUTH_ENABLED bool = enableContainerAppsAuth
 
 // Security outputs

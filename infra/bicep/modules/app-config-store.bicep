@@ -41,7 +41,8 @@ module appConfigStore 'br/public:avm/res/app-configuration/configuration-store:0
     sku: 'Standard'
     createMode: 'Default'
     disableLocalAuth: false
-    // Pass-through + private link delegation lets ARM write key-values to a store without public access
+    // Pass-through: ARM data access uses the caller's data-plane roles. Private link delegation lets deployments that
+    // run through an Azure Resource Manager private link manage key-values of a store without public access
     dataPlaneProxy: {
       authenticationMode: 'Pass-through'
       privateLinkDelegation: publicNetworkAccess == 'Disabled' ? 'Enabled' : 'Disabled'

@@ -155,7 +155,8 @@ module containerApp 'br:mcr.microsoft.com/bicep/avm/res/app/container-app:0.19.0
       }
     ]
     scaleSettings: {
-      minReplicas: minReplicas
+      // No replicas until an application image is deployed: the placeholder cannot pass activation on the app's port
+      minReplicas: empty(image) ? 0 : minReplicas
       maxReplicas: maxReplicas
       rules: maxReplicas > minReplicas ? [
         {

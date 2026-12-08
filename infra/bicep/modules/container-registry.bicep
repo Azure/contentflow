@@ -1,6 +1,7 @@
 // Azure Container Registry (one per workload).
-// Private deployments use Premium with public network access disabled; ACR Tasks (azd remote builds)
-// reach the network-restricted registry through the tasks network-bypass policy.
+// Private deployments use Premium with a private endpoint for image pulls. Public network access can be disabled for a
+// fully private registry; ACR Tasks that authenticate with the registry's system-assigned identity then reach it
+// through the tasks network-bypass policy.
 
 @description('Name of the Container Registry')
 param containerRegistryName string
@@ -20,7 +21,7 @@ param sku string = 'Standard'
 @allowed(['Enabled', 'Disabled'])
 param publicNetworkAccess string = 'Enabled'
 
-@description('Allow ACR Tasks (azd remote builds) to bypass the registry network rules')
+@description('Allow ACR Tasks that use the registry\'s system-assigned identity to bypass the registry network rules')
 param allowTasksNetworkBypass bool = false
 
 @description('Zone redundancy for the registry')

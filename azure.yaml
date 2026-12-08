@@ -76,3 +76,15 @@ hooks:
       run: python ./infra/scripts/entra_app_registrations.py postprovision
       interactive: false
       continueOnError: false
+  # First deployment only: re-provision once the images exist (replicas and health probes; see finalize_deployment.py)
+  postdeploy:
+    posix:
+      shell: sh
+      run: python3 ./infra/scripts/finalize_deployment.py
+      interactive: false
+      continueOnError: false
+    windows:
+      shell: pwsh
+      run: python ./infra/scripts/finalize_deployment.py
+      interactive: false
+      continueOnError: false

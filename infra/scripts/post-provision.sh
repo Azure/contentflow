@@ -29,8 +29,8 @@ az storage queue create \
   --auth-mode login \
   --only-show-errors || echo "Queue already exists or error creating queue"
 
-# App Configuration keys are written by the Bicep deployment in both modes (private stores use the
-# App Configuration data-plane proxy), so no data-plane access is needed here.
+# Deployment settings reach the apps as environment variables (and, in basic mode, App Configuration keys
+# written by the Bicep deployment), so no data-plane access is needed here.
 
 echo ""
 echo "=================================================="

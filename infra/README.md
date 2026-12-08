@@ -102,14 +102,18 @@ connected to a hub network that is either created or an existing Azure Landing Z
   subnet (NSGs on both), or the subnets of an existing VNet
 - **Internal Container Apps environment** and a private DNS zone for its domain (`*.<domain>` → internal IP)
 - **Private endpoints** for Storage (blob, queue), Cosmos DB, App Configuration, Key Vault, Container Registry
-  (Premium) and AI Foundry; public network access disabled on all of them
+  (Premium) and AI Foundry; public network access disabled on all of them except the registry (see below)
 - **Private DNS zones** for every endpoint, created and linked to the workload and hub networks — or existing
   landing-zone zones reused
 - **Hub**: a created hub VNet (`10.10.0.0/22`) with Azure Bastion (Basic) and a Windows Server 2025 jumpbox
   (no public IP; outbound through a NAT gateway), or peering to an existing hub
-- App Configuration keys are written through ARM (data-plane proxy with private link delegation), and
-  images are built by ACR Tasks through the registry's tasks network-bypass policy, so `azd up` works
-  from outside the network
+- The deployment settings reach the apps as environment variables (in basic mode they are also written to App
+  Configuration, which overrides them; in private mode ARM cannot write App Configuration data from outside the
+  network, so manage overrides from inside it)
+- **Container images**: azd builds them remotely with ACR quick tasks, which push over the registry's public endpoint
+  (Microsoft Entra ID only; admin user and anonymous pull disabled), while the apps pull through the private endpoint.
+  Quick tasks authenticate with a run token that the registry's tasks network bypass does not cover, so for a fully
+  private registry set `ACR_PUBLIC_NETWORK_ACCESS=Disabled` and push images from inside the network
 
 #### Option A: Create a hub (default)
 
@@ -197,7 +201,7 @@ The existing VNet must be in the deployment subscription and region. Combine wit
 | `EXISTING_PRIVATE_DNS_ZONES_RESOURCE_GROUP_ID` | *(empty)* | Resource group of existing `privatelink.*` zones; empty creates them |
 | `LINK_VNET_TO_EXISTING_PRIVATE_DNS_ZONES` | `true` | Link the workload VNet to the existing zones |
 | `HUB_FIREWALL_PRIVATE_IP` | *(empty)* | Route Container Apps egress through the hub firewall |
-| `ACR_PUBLIC_NETWORK_ACCESS` | *(empty)* | Override the registry's public access (`Enabled` to push images from outside without ACR Tasks) |
+| `ACR_PUBLIC_NETWORK_ACCESS` | *(empty: `Enabled`)* | `Disabled` for a fully private registry (images must then be pushed from inside the network) |
 
 > **Data-plane access from outside the network**: with public network access disabled, the Azure portal and
 > CLI cannot read blobs, Cosmos DB items, Key Vault secrets or App Configuration values from the internet.
@@ -347,10 +351,13 @@ Scripts are designed to run as azd hooks.
      network-bypass policy (`networkRuleBypassAllowedForTasks`)
    - Updates Container Apps
 
-6. **post-deploy-{service}.sh** - After each service deployment
+6. **finalize_deployment.py** (global `postdeploy` hook) - On the first deployment only, re-runs `azd provision`
+   once the images exist to apply replicas and health probes
+
+7. **post-deploy-{service}.sh** - After each service deployment
    - Service-specific post-deployment tasks
 
-7. **post-deploy.sh** - After all services deployed
+8. **post-deploy.sh** - After all services deployed
    - Displays endpoints and next steps
 
 ## Detailed AZD Usage
@@ -635,9 +642,9 @@ az keyvault secret set --vault-name $(azd env get-value AZURE_KEY_VAULT_NAME) --
   longer has storage `Contributor`, `AcrPush`/`AcrDelete` or `Log Analytics Contributor`. Role assignments
   removed from the template are **not** deleted from existing deployments by `azd provision`; remove them
   with `az role assignment delete`.
-- Health probes (startup/liveness/readiness) are applied once application images exist: the first `azd up`
-  provisions the apps with the placeholder image (no probes) and deploys the images; any later `azd provision`
-  (run it once after the first `azd up`) adds the probes.
+- First deployment: before any image exists the apps are provisioned with a placeholder image, no replicas and no
+  health probes; after `azd deploy` publishes the images, the `postdeploy` hook (`finalize_deployment.py`) runs
+  `azd provision` once to apply the replica counts and the startup/liveness/readiness probes.
 - Durable execution: the API keeps at least one replica, drains in-flight executions for up to 240 s on
   scale-in or revision changes (termination grace period 300 s), and recovers executions whose replica
   disappeared once their lease expires.
@@ -750,9 +757,9 @@ or: 403 "Public network access is disabled"
 denied: client with IP '<ip>' is not allowed access
 ```
 
-**Solution:** azd builds images with ACR Tasks, which use the registry's tasks network-bypass policy. If your
-policies block it, either build and push from a machine on the network, or allow pushes over the registry's
-public endpoint (Entra-only; the apps still pull through the private endpoint):
+**Solution:** azd remote builds (ACR quick tasks) push over the registry's public endpoint. Keep the default
+(`ACR_PUBLIC_NETWORK_ACCESS` empty or `Enabled`; access stays Entra-only and the apps pull privately), or, with
+`ACR_PUBLIC_NETWORK_ACCESS=Disabled`, build and push the images from a machine inside the network:
 ```bash
 azd env set ACR_PUBLIC_NETWORK_ACCESS Enabled
 azd provision && azd deploy
