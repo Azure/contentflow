@@ -26,12 +26,13 @@ ContentFlow Web is a comprehensive platform for creating, managing, and executin
 
 ## Tech Stack
 
-- **Frontend**: React 18 with TypeScript
+- **Frontend**: React 19 with TypeScript 6
 - **UI Components**: Shadcn/ui with Radix UI
-- **Styling**: Tailwind CSS with PostCSS
-- **Build Tool**: Vite
-- **Graph Visualization**: ReactFlow
+- **Styling**: Tailwind CSS 4 (CSS-first configuration in `src/index.css`, `@tailwindcss/vite` plugin, `tw-animate-css`)
+- **Build Tool**: Vite 8
+- **Graph Visualization**: React Flow (`@xyflow/react`)
 - **State Management**: React Query (TanStack Query)
+- **Linting**: ESLint 10 (flat config) with typescript-eslint and eslint-plugin-react-hooks
 - **Formatting**: js-yaml for pipeline definitions
 - **Code Editor**: Monaco Editor for YAML editing
 
@@ -39,7 +40,7 @@ ContentFlow Web is a comprehensive platform for creating, managing, and executin
 
 ### Prerequisites
 
-- Node.js 18+ and npm/yarn
+- Node.js 20.19+ or 22.12+ (the container build uses Node.js 24) and npm
 - ContentFlow API running (typically on `http://localhost:8000`)
 
 ### Installation
@@ -128,11 +129,12 @@ contentflow-web/
 │   │   └── components.ts
 │   ├── hooks/                # Custom React hooks
 │   ├── App.tsx               # Root component
+│   ├── index.css             # Tailwind CSS 4 theme, design tokens and React Flow styles
 │   └── main.tsx              # Application entry point
 ├── public/                   # Static assets
 ├── index.html                # HTML entry point
-├── vite.config.ts            # Vite configuration
-├── tailwind.config.ts        # Tailwind CSS configuration
+├── vite.config.ts            # Vite configuration (React SWC + Tailwind CSS plugins)
+├── eslint.config.js          # ESLint flat config
 └── package.json              # Dependencies
 ```
 

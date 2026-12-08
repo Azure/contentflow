@@ -1,10 +1,10 @@
 import { PipelineTemplate } from "@/types/pipeline";
-import yaml from "js-yaml";
+import { load } from "js-yaml";
 import type { PipelineYamlFormat } from "@/lib/pipelineYamlConverter";
 
 // Helper function to create pipeline from YAML
 function createPipelineFromYaml(yamlString: string): { nodes: any[]; edges: any[] } {
-  const data = yaml.load(yamlString) as PipelineYamlFormat;
+  const data = load(yamlString) as PipelineYamlFormat;
   const { pipeline } = data;
 
   // Convert executors to nodes (simplified for template purposes)

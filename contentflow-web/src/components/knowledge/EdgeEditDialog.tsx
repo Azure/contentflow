@@ -12,14 +12,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { Edge as FlowEdge } from "reactflow";
+import type { Edge as FlowEdge } from "@xyflow/react";
 
-interface EdgeData {
+type EdgeData = {
   label?: string;
   description?: string;
   type?: string;
   strength?: number;
-}
+};
 
 interface EdgeEditDialogProps {
   open: boolean;

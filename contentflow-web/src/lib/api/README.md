@@ -13,7 +13,6 @@ lib/api/
 ├── pipelinesApi.ts       # Pipeline CRUD and execution
 ├── templatesApi.ts       # Pipeline templates management
 ├── vaultsApi.ts          # Secrets/vault management
-├── connectorsApi.ts      # Connector configurations
 ├── systemApi.ts          # Health checks and system info
 └── useApi.ts             # React hooks for API calls
 ```
@@ -282,18 +281,6 @@ function ExecutionMonitor({ executionId }: { executionId: string }) {
 - `deleteVaultSecret(vaultId, name)` - Delete secret
 - `rotateVaultSecret(vaultId, name)` - Rotate secret
 
-### Connectors API
-
-- `getConnectors()` - List all connectors
-- `getConnectorById(id)` - Get specific connector
-- `getConnectorsByType(type)` - Filter by type
-- `createConnector(data)` - Create connector
-- `updateConnector(id, data)` - Update connector
-- `deleteConnector(id)` - Delete connector
-- `testConnectorConnection(id)` - Test connection
-- `activateConnector(id)` - Activate connector
-- `deactivateConnector(id)` - Deactivate connector
-
 ### System API
 
 - `getHealthCheck()` - Basic health check
@@ -374,7 +361,6 @@ import {
   ExecutorType,
   PipelineTemplate,
   Vault,
-  Connector,
   CreatePipelineRequest,
   UpdatePipelineRequest,
   // ... and more
@@ -403,7 +389,6 @@ The API client expects the following FastAPI endpoints:
 - `/api/pipelines/*` - Pipeline operations
 - `/api/templates/*` - Template operations
 - `/api/vaults/*` - Vault operations
-- `/api/connectors/*` - Connector operations
 - `/api/health` - Health checks
 - `/api/system/*` - System information
 

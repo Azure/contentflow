@@ -1,4 +1,5 @@
-
+import type { Node } from "@xyflow/react";
+import type { ExecutorWithUI } from "@/lib/executorUiMapper";
 
 // ============================================================================
 // Executor Types (for component display and interaction)
@@ -263,6 +264,22 @@ export interface TemplateNode {
     savedPipelines?: Pipeline[];
   };
 }
+
+// ============================================================================
+// Pipeline Canvas (React Flow) Types
+// ============================================================================
+
+export type PipelineNodeData = {
+  label: string;
+  executor: ExecutorWithUI;
+  config?: Record<string, any>;
+  onDelete?: () => void;
+  selectedPipelineId?: string;
+  selectedPipelineName?: string;
+  availablePipelines?: Pipeline[];
+};
+
+export type PipelineNode = Node<PipelineNodeData>;
 
 export interface TemplateEdge {
   id: string;

@@ -1,15 +1,25 @@
+import type { CSSProperties } from "react"
 import { useTheme } from "next-themes"
 import { Toaster as Sonner, toast } from "sonner"
 
 type ToasterProps = React.ComponentProps<typeof Sonner>
 
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
+  // Without a next-themes ThemeProvider the app always renders light, so don't follow the OS theme.
+  const { theme = "light" } = useTheme()
 
   return (
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      // Sonner injects unlayered CSS that beats Tailwind v4's layered utilities; theme it via its variables.
+      style={
+        {
+          "--normal-bg": "hsl(var(--background))",
+          "--normal-text": "hsl(var(--foreground))",
+          "--normal-border": "hsl(var(--border))",
+        } as CSSProperties
+      }
       toastOptions={{
         classNames: {
           toast:

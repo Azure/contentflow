@@ -1,11 +1,12 @@
 import { memo } from "react";
-import { Handle, Position, NodeProps } from "reactflow";
+import { Handle, Position, type NodeProps } from "@xyflow/react";
+import type { PipelineNode } from "@/types/components";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Repeat, X, ChevronRight } from "lucide-react";
 
-export const ForEachContentNode = memo(({ data }: NodeProps) => {
+export const ForEachContentNode = memo(({ data }: NodeProps<PipelineNode>) => {
   const { label, config, onDelete, executor } = data;
   const steps = config?.settings?.steps || [];
   const maxConcurrent = config?.settings?.max_concurrent || 5;
@@ -18,13 +19,13 @@ export const ForEachContentNode = memo(({ data }: NodeProps) => {
         type="target"
         position={Position.Top}
         id="target-top"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
       <Handle
         type="target"
         position={Position.Left}
         id="target-left"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
 
       {/* Delete Button */}
@@ -40,7 +41,7 @@ export const ForEachContentNode = memo(({ data }: NodeProps) => {
         <X className="h-3 w-3" />
       </Button>
 
-      <div className="p-4 bg-gradient-to-br from-amber-500/10 to-transparent">
+      <div className="p-4 bg-linear-to-br from-amber-500/10 to-transparent">
         {/* Header */}
         <div className="flex items-start gap-3 mb-3">
           <div className="bg-amber-500 text-white p-2.5 rounded-xl group-hover:scale-110 transition-transform">
@@ -110,13 +111,13 @@ export const ForEachContentNode = memo(({ data }: NodeProps) => {
         type="source"
         position={Position.Bottom}
         id="source-bottom"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
       <Handle
         type="source"
         position={Position.Right}
         id="source-right"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
     </Card>
   );

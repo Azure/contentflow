@@ -6,23 +6,23 @@ import { Network, Maximize2, Download, Plus, Edit, Trash2, Link as LinkIcon, Zoo
 import { NodeEditDialog } from "@/components/knowledge/NodeEditDialog";
 import { EdgeEditDialog } from "@/components/knowledge/EdgeEditDialog";
 import { toast } from "sonner";
-import ReactFlow, {
-  Node as FlowNode,
-  Edge as FlowEdge,
+import {
+  ReactFlow,
+  type Node as FlowNode,
+  type Edge as FlowEdge,
   Controls,
   Background,
   BackgroundVariant,
   useNodesState,
   useEdgesState,
   addEdge,
-  Connection,
+  type Connection,
   MarkerType,
   Panel,
-  NodeMouseHandler,
-  EdgeMouseHandler,
+  type NodeMouseHandler,
+  type EdgeMouseHandler,
   MiniMap,
-} from "reactflow";
-import "reactflow/dist/style.css";
+} from "@xyflow/react";
 import { knowledgeGraphTemplates, getNodeColor, NodeData, EdgeData } from "@/data/knowledgeGraphData";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -54,13 +54,13 @@ export const KnowledgeGraph = () => {
     [setEdges]
   );
 
-  const handleNodeClick: NodeMouseHandler = useCallback((event, node) => {
-    setSelectedNode(node as FlowNode<NodeData>);
+  const handleNodeClick: NodeMouseHandler<FlowNode<NodeData>> = useCallback((event, node) => {
+    setSelectedNode(node);
     setSelectedEdge(null);
   }, []);
 
-  const handleEdgeClick: EdgeMouseHandler = useCallback((event, edge) => {
-    setSelectedEdge(edge as FlowEdge<EdgeData>);
+  const handleEdgeClick: EdgeMouseHandler<FlowEdge<EdgeData>> = useCallback((event, edge) => {
+    setSelectedEdge(edge);
     setSelectedNode(null);
   }, []);
 
@@ -237,8 +237,8 @@ export const KnowledgeGraph = () => {
             >
               <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
               <Controls />
-              <MiniMap
-                nodeColor={(node) => getNodeColor((node.data as NodeData).type)}
+              <MiniMap<FlowNode<NodeData>>
+                nodeColor={(node) => getNodeColor(node.data.type)}
                 nodeStrokeWidth={3}
                 zoomable
                 pannable

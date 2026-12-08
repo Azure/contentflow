@@ -258,7 +258,7 @@ export const VaultExecutionsView = ({
         
         {/* Crawl Checkpoints Display */}
         {crawlCheckpoints.length > 0 && (
-          <div className="flex-shrink-0 bg-slate-50 rounded-lg p-4 border border-slate-200 min-w-80">
+          <div className="shrink-0 bg-slate-50 rounded-lg p-4 border border-slate-200 min-w-80">
             <h3 className="text-sm font-semibold mb-3">Latest Crawl Checkpoint</h3>
             <div className="space-y-2">
               {crawlCheckpoints.slice(0, 1).map((checkpoint) => (
@@ -406,7 +406,7 @@ export const VaultExecutionsView = ({
                                 <AlertCircle className="w-4 h-4 text-red-600" />
                                 <h4 className="font-semibold text-xs text-red-900">Error</h4>
                               </div>
-                              <pre className="bg-white rounded p-2 text-xs text-red-900 overflow-y-auto overflow-x-hidden max-h-32 whitespace-pre-wrap break-words">
+                              <pre className="bg-white rounded p-2 text-xs text-red-900 overflow-y-auto overflow-x-hidden max-h-32 whitespace-pre-wrap wrap-break-word">
                                 {execution.error}
                               </pre>
                             </div>
@@ -554,7 +554,7 @@ export const VaultExecutionsView = ({
                     <AlertCircle className="w-4 h-4 text-red-600" />
                     <h4 className="font-semibold text-sm text-red-900">Error</h4>
                   </div>
-                  <pre className="bg-white rounded p-2 text-xs text-red-900 overflow-y-auto overflow-x-hidden max-h-40 whitespace-pre-wrap break-words">
+                  <pre className="bg-white rounded p-2 text-xs text-red-900 overflow-y-auto overflow-x-hidden max-h-40 whitespace-pre-wrap wrap-break-word">
                     {selectedExecution.error}
                   </pre>
                 </div>
@@ -597,13 +597,13 @@ export const VaultExecutionsView = ({
                         e.preventDefault();
                         handleCopyToClipboard(formatJson(selectedExecution.content), "Content");
                       }}
-                      className="h-6 w-6 p-0 flex-shrink-0 ml-2"
+                      className="h-6 w-6 p-0 shrink-0 ml-2"
                     >
                       <Copy className="w-4 h-4" />
                     </Button>
                   </summary>
                   <div className="p-3 border-t border-slate-200">
-                    <pre className="bg-slate-900 text-slate-50 rounded p-3 text-xs overflow-x-auto max-h-96 whitespace-pre-wrap break-words">
+                    <pre className="bg-slate-900 text-slate-50 rounded p-3 text-xs overflow-x-auto max-h-96 whitespace-pre-wrap wrap-break-word">
                       {formatJson(selectedExecution.content)}
                     </pre>
                   </div>

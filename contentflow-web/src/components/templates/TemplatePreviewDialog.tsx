@@ -96,7 +96,7 @@ export const TemplatePreviewDialog = ({
               <div className="space-y-2">
                 {template.useCases.map((useCase, idx) => (
                   <div key={idx} className="flex items-start gap-3 p-3 rounded-lg bg-muted/50">
-                    <div className="w-6 h-6 rounded-full bg-secondary/20 text-secondary flex items-center justify-center text-xs font-semibold flex-shrink-0">
+                    <div className="w-6 h-6 rounded-full bg-secondary/20 text-secondary flex items-center justify-center text-xs font-semibold shrink-0">
                       {idx + 1}
                     </div>
                     <p className="text-sm text-foreground">{useCase}</p>

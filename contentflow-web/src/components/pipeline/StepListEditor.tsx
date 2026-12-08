@@ -201,19 +201,19 @@ function StepCard({
       <Collapsible open={expanded} onOpenChange={setExpanded}>
         <div className="flex items-center gap-2 p-3">
           {/* Grip / index */}
-          <div className="flex-shrink-0 text-muted-foreground">
+          <div className="shrink-0 text-muted-foreground">
             <GripVertical className="w-4 h-4" />
           </div>
 
           {/* Step number */}
-          <Badge variant="outline" className="text-xs font-mono flex-shrink-0">
+          <Badge variant="outline" className="text-xs font-mono shrink-0">
             {index + 1}
           </Badge>
 
           {/* Icon from executor */}
           {executorDef && (
             <div
-              className={`${executorDef.color} text-white p-1 rounded flex-shrink-0`}
+              className={`${executorDef.color} text-white p-1 rounded shrink-0`}
             >
               {executorDef.icon}
             </div>
@@ -228,7 +228,7 @@ function StepCard({
           </div>
 
           {/* Reorder buttons */}
-          <div className="flex items-center gap-0.5 flex-shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             <Button
               variant="ghost"
               size="icon"
@@ -259,7 +259,7 @@ function StepCard({
           <Button
             variant="ghost"
             size="icon"
-            className="h-6 w-6 text-destructive hover:text-destructive flex-shrink-0"
+            className="h-6 w-6 text-destructive hover:text-destructive shrink-0"
             onClick={(e) => {
               e.stopPropagation();
               onRemove(index);
@@ -270,7 +270,7 @@ function StepCard({
 
           {/* Expand toggle */}
           <CollapsibleTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-6 w-6 flex-shrink-0">
+            <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0">
               {expanded ? (
                 <ChevronDown className="h-3 w-3" />
               ) : (
@@ -415,7 +415,7 @@ function AddStepPalette({
                   className="w-full justify-start gap-2 h-auto py-1.5 px-2 text-left"
                   onClick={() => onAdd(ex)}
                 >
-                  <div className={`${ex.color} text-white p-0.5 rounded flex-shrink-0`}>
+                  <div className={`${ex.color} text-white p-0.5 rounded shrink-0`}>
                     {ex.icon}
                   </div>
                   <span className="text-xs flex-1 truncate">{ex.name}</span>

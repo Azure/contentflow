@@ -1,18 +1,17 @@
 import { useState, useCallback, useEffect } from "react";
-import ReactFlow, {
-  Node,
-  Edge,
+import {
+  ReactFlow,
+  type Edge,
   Controls,
   Background,
   useNodesState,
   useEdgesState,
   addEdge,
-  Connection,
+  type Connection,
   MarkerType,
   BackgroundVariant,
-  useReactFlow, useNodesInitialized
-} from "reactflow";
-import "reactflow/dist/style.css";
+  type ReactFlowInstance,
+} from "@xyflow/react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,7 +51,7 @@ import { PipelineYamlEditor } from "@/components/pipeline/PipelineYamlEditor";
 import { PipelineExecutionStatus } from "@/components/pipeline/PipelineExecutionStatus";
 import { PipelineExecutionsListDialog } from "@/components/pipeline/PipelineExecutionsListDialog";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { PipelineTemplate, ExecutorCatalogDefinition, Pipeline, SavePipelineRequest } from "@/types/components";
+import { PipelineTemplate, Pipeline, PipelineNode, SavePipelineRequest } from "@/types/components";
 import { nodesToYaml, yamlToNodes } from "@/lib/pipelineYamlConverter";
 import { getPipelines, savePipeline as savePipelineApi, deletePipeline as deletePipelineApi, executePipeline, getExecutionHistory, approvePipeline } from "@/lib/api/pipelinesApi";
 import { getExecutors } from "@/lib/api/executorsApi";
@@ -66,11 +65,11 @@ const nodeTypes = {
 };
 
 export const PipelineBuilder = () => {
-  const [nodes, setNodes, onNodesChange] = useNodesState([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<PipelineNode>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [selectedExecutor, setSelectedExecutor] = useState<ExecutorWithUI | null>(null);
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
-  const [selectedNode, setSelectedNode] = useState<Node | null>(null);
+  const [selectedNode, setSelectedNode] = useState<PipelineNode | null>(null);
   const [selectedEdges, setSelectedEdges] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
@@ -244,7 +243,7 @@ export const PipelineBuilder = () => {
         ...node,
         data: {
           ...node.data,
-          executor: fullExecutor || node.data.executor,
+          executor: (fullExecutor || node.data.executor) as ExecutorWithUI,
           onDelete: () => handleDeleteNode(node.id),
           ...(node.type === "subpipeline" && {
             selectedPipelineId: node.data.selectedPipelineId || "",
@@ -295,7 +294,7 @@ export const PipelineBuilder = () => {
 
   const addExecutorNode = (executor: ExecutorWithUI, config?: any) => {
     const nodeId = `${executor.id}-${Date.now()}`;
-    const newNode: Node = {
+    const newNode: PipelineNode = {
       id: nodeId,
       type: getNodeType(executor),
       position: { x: Math.random() * 400 + 100, y: Math.random() * 300 + 100 },
@@ -385,7 +384,7 @@ export const PipelineBuilder = () => {
     setHasUnsavedChanges(true);
   };
 
-  const handleNodeDoubleClick = useCallback((_event: React.MouseEvent, node: Node) => {
+  const handleNodeDoubleClick = useCallback((_event: React.MouseEvent, node: PipelineNode) => {
     setSelectedNode(node);
     setSelectedExecutor(node.data.executor);
     setConfigDialogOpen(true);
@@ -662,7 +661,10 @@ export const PipelineBuilder = () => {
   };
 
   const loadPipeline = (pipeline: Pipeline) => {
-    setNodes(pipeline.nodes.map(node => {
+    setNodes(pipeline.nodes.map(storedNode => {
+      // Pipelines saved with React Flow 11 persisted measured width/height, which React Flow 12+
+      // would treat as fixed node dimensions; let the canvas measure the nodes instead.
+      const { width: _width, height: _height, positionAbsolute: _positionAbsolute, ...node } = storedNode;
       // Re-hydrate executor with full details from catalog
       const fullExecutor = executorTypes.find(et => et.id === node.data.executor?.id);
       
@@ -670,7 +672,7 @@ export const PipelineBuilder = () => {
         ...node,
         data: {
           ...node.data,
-          executor: fullExecutor || node.data.executor,
+          executor: (fullExecutor || node.data.executor) as ExecutorWithUI,
           onDelete: () => handleDeleteNode(node.id),
           ...(node.type === "subpipeline" && {
             selectedPipelineId: node.data.selectedPipelineId || "",
@@ -769,7 +771,7 @@ export const PipelineBuilder = () => {
     }
   };
 
-  const onReactFlowInitialized = useCallback((reactFlowInstance) => {
+  const onReactFlowInitialized = useCallback((reactFlowInstance: ReactFlowInstance<PipelineNode, Edge>) => {
     reactFlowInstance.fitView();
   }, []);
 
@@ -923,7 +925,7 @@ export const PipelineBuilder = () => {
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded text-[10px]">
+                          <span className="text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
                             {executors.length}
                           </span>
                           {isExpanded ? (
@@ -946,13 +948,13 @@ export const PipelineBuilder = () => {
                               draggable
                               onDragStart={(e) => handleExecutorDragStart(e, executor)}
                             >
-                              <div className={`${executor.color} text-white p-1 rounded flex-shrink-0`}>
+                              <div className={`${executor.color} text-white p-1 rounded shrink-0`}>
                                 {executor.icon}
                               </div>
                               <span className="text-[11px] font-medium flex-1 leading-tight truncate">
                                 {executor.name}
                               </span>
-                              <Plus className="w-3 h-3 flex-shrink-0" />
+                              <Plus className="w-3 h-3 shrink-0" />
                             </Button>
                           </HoverCardTrigger>
                           <HoverCardContent side="right" align="start" className="w-80">

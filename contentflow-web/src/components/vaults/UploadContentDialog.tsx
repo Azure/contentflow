@@ -195,7 +195,7 @@ export const UploadContentDialog = ({
                   key={file.id}
                   className="flex items-center gap-3 p-3 bg-muted rounded-lg"
                 >
-                  <FileText className="w-5 h-5 text-muted-foreground flex-shrink-0" />
+                  <FileText className="w-5 h-5 text-muted-foreground shrink-0" />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium truncate">{file.file.name}</p>
                     <p className="text-xs text-muted-foreground">

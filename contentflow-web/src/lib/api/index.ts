@@ -22,9 +22,6 @@ export * from './templatesApi';
 // Vaults API
 export * from './vaultsApi';
 
-// Connectors API
-export * from './connectorsApi';
-
 // System/Health API
 export * from './systemApi';
 

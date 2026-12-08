@@ -21,6 +21,46 @@ export interface PaginatedResponse<T> {
 }
 
 // ============================================================================
+// Template Types (Backend API)
+// ============================================================================
+
+export interface PipelineTemplate {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  thumbnail?: string;
+  yaml: string;
+  nodes?: unknown[];
+  edges?: unknown[];
+  tags?: string[];
+  usageCount?: number;
+  createdAt: string;
+  updatedAt: string;
+  author?: string;
+  difficulty?: 'beginner' | 'intermediate' | 'advanced';
+}
+
+export interface TemplateCategory {
+  id: string;
+  name: string;
+  description: string;
+  icon?: string;
+  templateCount: number;
+}
+
+export interface TemplateListQuery {
+  page?: number;
+  pageSize?: number;
+  category?: string;
+  search?: string;
+  tags?: string[];
+  difficulty?: 'beginner' | 'intermediate' | 'advanced';
+  sortBy?: 'name' | 'usageCount' | 'createdAt';
+  sortOrder?: 'asc' | 'desc';
+}
+
+// ============================================================================
 // System Types
 // ============================================================================
 

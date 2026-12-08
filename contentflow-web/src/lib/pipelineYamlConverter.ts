@@ -1,7 +1,7 @@
-import { Node, Edge } from "reactflow";
-import yaml from "js-yaml";
+import { MarkerType, type Edge } from "@xyflow/react";
+import { dump, load } from "js-yaml";
 import type { ExecutorWithUI } from "./executorUiMapper";
-import { pipeline } from "stream";
+import type { PipelineNode } from "@/types/components";
 
 export interface PipelineYamlFormat {
   pipeline: {
@@ -29,7 +29,7 @@ export interface PipelineYamlFormat {
  * Convert ReactFlow nodes and edges to YAML format
  */
 export function nodesToYaml(
-  nodes: Node[],
+  nodes: PipelineNode[],
   edges: Edge[],
   pipelineName?: string,
   pipelineDescription?: string
@@ -144,7 +144,7 @@ export function nodesToYaml(
     },
   };
 
-  return yaml.dump(pipelineData, {
+  return dump(pipelineData, {
     indent: 2,
     lineWidth: 120,
     noRefs: true,
@@ -159,13 +159,13 @@ export function yamlToNodes(
   yamlString: string,
   executorTypes: ExecutorWithUI[]
 ): {
-  nodes: Node[];
+  nodes: PipelineNode[];
   edges: Edge[];
   pipelineName: string;
   pipelineDescription: string;
 } {
   try {
-    const data = yaml.load(yamlString) as PipelineYamlFormat;
+    const data = load(yamlString) as PipelineYamlFormat;
 
     if (!data.pipeline) {
       throw new Error("Invalid pipeline YAML: missing 'pipeline' key");
@@ -174,7 +174,7 @@ export function yamlToNodes(
     const { pipeline } = data;
 
     // Convert executors to nodes
-    const nodes: Node[] = (pipeline.executors || []).map((executor) => {
+    const nodes: PipelineNode[] = (pipeline.executors || []).map((executor) => {
       // Find the executor type from the catalog
       const executorType = executorTypes.find((et) => et.id === executor.type);
 
@@ -240,7 +240,7 @@ export function yamlToNodes(
               target: target,
               type: "default",
               animated: true,
-              markerEnd: { type: "arrowclosed" as any },
+              markerEnd: { type: MarkerType.ArrowClosed },
               style: { stroke: "hsl(var(--secondary))", strokeWidth: 2 },
             });
             edgeMap.set(edgeKey, true);
@@ -258,7 +258,7 @@ export function yamlToNodes(
               target: to,
               type: "default",
               animated: true,
-              markerEnd: { type: "arrowclosed" as any },
+              markerEnd: { type: MarkerType.ArrowClosed },
               style: { stroke: "hsl(var(--secondary))", strokeWidth: 2 },
             });
             edgeMap.set(edgeKey, true);
@@ -275,7 +275,7 @@ export function yamlToNodes(
             target: to,
             type: "default",
             animated: true,
-            markerEnd: { type: "arrowclosed" as any },
+            markerEnd: { type: MarkerType.ArrowClosed },
             style: { stroke: "hsl(var(--secondary))", strokeWidth: 2 },
           });
           edgeMap.set(edgeKey, true);
@@ -291,7 +291,8 @@ export function yamlToNodes(
     };
   } catch (error) {
     throw new Error(
-      `Failed to parse YAML: ${error instanceof Error ? error.message : "Unknown error"}`
+      `Failed to parse YAML: ${error instanceof Error ? error.message : "Unknown error"}`,
+      { cause: error }
     );
   }
 }
@@ -304,7 +305,7 @@ export function validateYaml(yamlString: string): {
   error?: string;
 } {
   try {
-    yaml.load(yamlString);
+    load(yamlString);
     return { isValid: true };
   } catch (error) {
     return {

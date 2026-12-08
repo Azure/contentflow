@@ -32,7 +32,7 @@ export const Hero = ({ onGetStarted }: HeroProps) => {
         </div>
 
           <hr className="my-16 border-border" />
-          <h1 className="font-display text-6xl md:text-7xl font-bold mt-8 mb-6 text-foreground leading-tight">
+          <h1 className="font-display text-6xl md:text-7xl font-bold mt-8 mb-6 text-foreground leading-tight md:leading-none">
             Transform Content Into
             <span className="block bg-gradient-secondary bg-clip-text text-transparent">
               <img src="/contentflow.svg" alt="Connected Knowledge" className="inline-block w-16 h-16 ml-1" /> Connected Knowledge

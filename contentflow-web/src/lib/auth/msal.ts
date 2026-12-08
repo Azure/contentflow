@@ -70,7 +70,7 @@ export async function getAccessToken(): Promise<string | null> {
   } catch (error) {
     if (error instanceof InteractionRequiredAuthError) {
       await msalInstance.acquireTokenRedirect({ scopes: apiScopes, account });
-      throw new Error("Sign-in required");
+      throw new Error("Sign-in required", { cause: error });
     }
     throw error;
   }

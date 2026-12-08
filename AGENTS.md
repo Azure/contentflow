@@ -45,15 +45,14 @@ Transform unstructured content (PDFs, Word docs, Excel files, web content, etc.)
 ### Frontend (TypeScript/React)
 
 #### Core Framework
-- **React**: 18+ with TypeScript 5.8+
-- **Vite**: Modern build tool with HMR and optimized production builds
+- **React**: 19 with TypeScript 6
+- **Vite**: 8, modern build tool with HMR and optimized production builds
 - **Node.js**: 18+ runtime
 
 #### UI & Styling
 - **Shadcn/ui**: High-quality accessible component library
 - **Radix UI**: Unstyled, accessible component primitives
-- **Tailwind CSS**: Utility-first CSS framework
-- **PostCSS**: CSS processing and optimization
+- **Tailwind CSS**: 4, utility-first CSS framework (CSS-first configuration in `src/index.css`, `@tailwindcss/vite` plugin)
 
 #### State Management & Data
 - **TanStack Query (React Query)**: Server state management and caching
@@ -61,7 +60,7 @@ Transform unstructured content (PDFs, Word docs, Excel files, web content, etc.)
 - **Zod**: TypeScript-first schema validation
 
 #### Specialized Libraries
-- **ReactFlow**: Visual pipeline builder and graph visualization
+- **React Flow** (`@xyflow/react`): Visual pipeline builder and graph visualization
 - **Monaco Editor**: YAML/code editor with syntax highlighting
 - **js-yaml**: YAML parsing and serialization
 - **Lucide React**: Icon library
@@ -234,7 +233,7 @@ Categories include:
 
 **Purpose:** Modern web UI for visual pipeline building, vault management, and execution monitoring.
 
-**Technology:** React 18, TypeScript, Vite, Tailwind CSS, ReactFlow
+**Technology:** React 19, TypeScript, Vite, Tailwind CSS 4, React Flow (`@xyflow/react`)
 
 ```
 contentflow-web/
@@ -242,8 +241,6 @@ contentflow-web/
 ├── package.json             # npm dependencies and scripts
 ├── vite.config.ts          # Vite build configuration
 ├── tsconfig.json           # TypeScript configuration
-├── tailwind.config.ts      # Tailwind CSS configuration
-├── postcss.config.js       # PostCSS plugins
 ├── eslint.config.js        # ESLint rules
 ├── components.json         # Shadcn/ui configuration
 ├── Dockerfile
@@ -272,7 +269,7 @@ contentflow-web/
 ```
 
 **Key Features:**
-- **Pipeline Builder**: Visual drag-and-drop interface using ReactFlow
+- **Pipeline Builder**: Visual drag-and-drop interface using React Flow
 - **YAML Editor**: Monaco-based editor with syntax highlighting
 - **Template Gallery**: Pre-built pipeline templates
 - **Vault Management**: Document upload, organization, and browsing

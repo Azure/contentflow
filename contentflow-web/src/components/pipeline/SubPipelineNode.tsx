@@ -1,12 +1,13 @@
 import { memo } from "react";
-import { Handle, Position, NodeProps } from "reactflow";
+import { Handle, Position, type NodeProps } from "@xyflow/react";
+import type { PipelineNode } from "@/types/components";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Workflow, ExternalLink, X } from "lucide-react";
 
 
-export const SubPipelineNode = ({ data, id }: NodeProps) => {
+export const SubPipelineNode = ({ data }: NodeProps<PipelineNode>) => {
   const { label, config, selectedPipelineId, availablePipelines, onDelete, selectedPipelineName } = data;
 
   // Find the selected pipeline
@@ -19,13 +20,13 @@ export const SubPipelineNode = ({ data, id }: NodeProps) => {
         type="target" 
         position={Position.Top}
         id="target-top"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
       <Handle 
         type="target" 
         position={Position.Left}
         id="target-left"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
       
       {/* Delete Button */}
@@ -41,7 +42,7 @@ export const SubPipelineNode = ({ data, id }: NodeProps) => {
         <X className="h-3 w-3" />
       </Button>
       
-      <div className="p-4 bg-gradient-to-br from-secondary/10 to-transparent">
+      <div className="p-4 bg-linear-to-br from-secondary/10 to-transparent">
         <div className="flex items-start gap-3 mb-3">
           <div className="bg-gradient-secondary text-white p-2.5 rounded-xl">
             <Workflow className="w-5 h-5" />
@@ -109,13 +110,13 @@ export const SubPipelineNode = ({ data, id }: NodeProps) => {
         type="source" 
         position={Position.Bottom}
         id="source-bottom"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
       <Handle 
         type="source" 
         position={Position.Right}
         id="source-right"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
     </Card>
   );
