@@ -231,13 +231,20 @@ crawl drops discovered items that match before queuing them, and counts them in 
 | Size | At most 5,000 remembered items per checkpoint (the newest are kept). If more items were queued inside the window, the worker logs a warning, sets `boundary_items_truncated`, and the forgotten items are queued once more by the next crawl. |
 | Failed, interrupted or incomplete crawl | The previous checkpoint **and** the previous remembered items are kept. |
 | Items without a last-modified time | Not remembered, so an input executor that doesn't report `last_modified` can queue items inside the overlap twice. |
-| Checkpoints written by an earlier worker version | They hold the raw crawl start. The worker applies the overlap to them on the next crawl, so blobs missed by that race are discovered once. |
+| Checkpoints written by an earlier worker version | They hold the raw crawl start; the worker applies the overlap to them on the next crawl. That only recovers a blob missed by the race if no crawl completed since. For blobs missed earlier, update the blob's metadata (which changes its `Last-Modified`), re-upload it, or reset the checkpoint. |
 
 Keep `CHECKPOINT_OVERLAP_SECONDS` above the expected clock difference between the worker and the source (a few
 seconds is plenty for Azure Storage).
 
 To **re-crawl everything**, for example after changing the pipeline, delete the vault's checkpoint document from
 `vault_crawl_checkpoints`. This needs Cosmos DB data-plane write access. No API exists for it.
+
+To **reprocess one document**, change its `Last-Modified` time so the next crawl discovers it again, for example:
+
+```bash
+az storage blob metadata update --auth-mode login --account-name <storage-account> \
+  --container-name <container> --name <path/to/document.pdf> --metadata reprocess=$(date +%s)
+```
 
 ## Queue message model
 

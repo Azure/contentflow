@@ -115,6 +115,7 @@ The [Executor reference](07-executor-reference.md) lists known catalog/code disc
 | Symptom | Cause | Fix |
 |---|---|---|
 | New documents aren't processed | Vault disabled, documents outside the watched prefix or older than the checkpoint, polling interval not elapsed | See [The vault isn't processing new documents](11-operations.md#the-vault-isnt-processing-new-documents) |
+| A document uploaded right after a vault was created (or while a crawl started) was never processed | Deployments before the checkpoint-overlap fix could skip a blob committed in the same second a crawl started | Update the blob's metadata to change its `Last-Modified` ([reprocess one document](10-worker-and-vaults.md#crawl-checkpoints)) |
 | `skipped` vault executions | The vault's pipeline is disabled, has no approved revision (with `PIPELINE_APPROVAL_REQUIRED`), or uses `${inputs.*}` placeholders, which vaults can't supply | Read `status_message`; enable or approve the pipeline, or remove the placeholders |
 | A task ends `failed` after several attempts | The pipeline failed `1 + MAX_TASK_RETRIES` times or exceeded `TASK_TIMEOUT_SECONDS` | Read `error` on the record; fix the pipeline or data. Create `<queue>-poison` to keep the failed messages |
 | The same document processed twice | A processing worker was stopped mid-task and the task was retried; pipelines must be idempotent | Write outputs with deterministic paths (`${execution.id}` per vault execution) |
