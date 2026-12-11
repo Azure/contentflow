@@ -256,8 +256,9 @@ source. The worker container runs two kinds of processes in every replica:
 - **Processing workers** (`NUM_PROCESSING_WORKERS`, 4 by default) receive messages, run the pipeline's processing
   executors and record the result in `vault_executions`.
 
-The queue decouples discovery from processing so processing capacity can scale independently (more replicas or
-processes). See [Worker and vaults](10-worker-and-vaults.md#scaling-and-tuning) for sizing and the known limits of
+The queue decouples discovery from processing so processing capacity scales independently: the worker app has a KEDA
+`azure-queue` scale rule (authenticated with the workload identity) that adds a replica for every
+`WORKER_QUEUE_LENGTH_PER_REPLICA` (20) queued tasks, up to `WORKER_MAX_REPLICAS` (5). See [Worker and vaults](10-worker-and-vaults.md#scaling-and-tuning) for sizing and the known limits of
 the current retry logic.
 
 ## Data model and storage layout
@@ -270,8 +271,8 @@ the current retry logic.
 | `pipelines` | Pipeline documents: current YAML, revision number, approval state, approved YAML snapshot, author and approver | — |
 | `pipeline_executions` | Execution jobs: status, owner/lease, attempts, request hash, inputs, bounded events, outputs, result artifact | TTL = `EXECUTION_RETENTION_DAYS` (90) |
 | `vaults` | Vault definitions (pipeline binding, enabled flag, metadata) | — |
-| `vault_executions` | Per-batch vault processing records | — |
-| `vault_exec_locks` | Source worker locks | — |
+| `vault_executions` | Per-batch vault processing records | TTL = `EXECUTION_RETENTION_DAYS` (90) |
+| `vault_exec_locks` | Source worker locks | Per-item TTL (container default `-1`): a lock expires on its own `ttl` |
 | `vault_crawl_checkpoints` | Last crawl time per pipeline | — |
 
 **Blob Storage** (container `content`):

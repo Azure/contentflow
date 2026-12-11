@@ -61,6 +61,7 @@ without redeploying.
 | Deployment profile | `full` (UI, worker, vaults) or `api-only` | Yes |
 | Approval policy | `PIPELINE_APPROVAL_REQUIRED`, `PIPELINE_ALLOW_SELF_APPROVAL` | Yes |
 | Retention | `EXECUTION_RETENTION_DAYS` (90) | Yes |
+| Worker scaling | `WORKER_MAX_REPLICAS` (5), `WORKER_QUEUE_LENGTH_PER_REPLICA` (20) | Yes |
 
 **Quota.** The default model deployments need, in the AI region: 100K TPM GlobalStandard for the chat model
 (`gpt-6.1-sol`), 100K for `gpt-5.2` and 100K for `text-embedding-3-large`. Private mode with a created hub also needs

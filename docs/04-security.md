@@ -218,7 +218,7 @@ wildcards, enforced at both the Container Apps ingress and the application. Topo
 | Encryption at rest | Platform-managed keys on Storage, Cosmos DB, Key Vault, AI Foundry | Customer-managed keys aren't configured by the template; add them if required |
 | Encryption in transit | TLS on all endpoints; `allowInsecure` disabled on ingress | — |
 | Data residency | Resources in `AZURE_LOCATION`; AI in `AZURE_AI_FOUNDRY_LOCATION` | `GlobalStandard` model deployments may process prompts in any Azure region. For residency requirements use `DataZoneStandard` or `Standard` (`AI_MODEL_SKU_NAME`, `AI_CU_*_SKU_NAME`) where available |
-| Retention | Execution records: Cosmos DB TTL; result artifacts: blob lifecycle rule (`EXECUTION_RETENTION_DAYS`, 90); blob soft delete 7 days | Set retention to policy; vault execution records and pipeline outputs follow your own policies |
+| Retention | Execution and vault execution records: Cosmos DB TTL; result artifacts: blob lifecycle rule (`EXECUTION_RETENTION_DAYS`, 90); blob soft delete 7 days | Set retention to policy; pipeline outputs and source documents follow your own policies |
 | Isolation of results | Operators see only their own executions; outputs can be scoped per execution with `${execution.id}` | Use separate containers or accounts per business unit if required |
 | Backup | Cosmos DB continuous backup (7 days); blob soft delete | Define RPO/RTO; multi-region isn't configured |
 | Logging of content | Executor logs and events are size-bounded and redacted; document content isn't logged by default | Avoid `debug_mode` on production pipelines that handle sensitive data |

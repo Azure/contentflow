@@ -38,7 +38,7 @@ common incidents.
 | Container platform events (pulls, probes, restarts, scaling) | Log Analytics `ContainerAppSystemLogs` | Workspace retention |
 | Key Vault access | Log Analytics `AzureDiagnostics` (`ResourceProvider == "MICROSOFT.KEYVAULT"`) | Workspace retention |
 | Execution status, events, outputs | Cosmos DB `pipeline_executions`; API `GET /api/pipelines/executions/{id}` | `EXECUTION_RETENTION_DAYS` |
-| Vault processing records | Cosmos DB `vault_executions`; API `GET /api/vaults/executions/{vault_id}` | Not expired |
+| Vault processing records | Cosmos DB `vault_executions`; API `GET /api/vaults/executions/{vault_id}` | `EXECUTION_RETENTION_DAYS` |
 
 > [!NOTE]
 > Container logs reach Log Analytics through an Azure Monitor diagnostic setting on the Container Apps environment
@@ -132,7 +132,7 @@ Azure OpenAI throttling (`AppDependencies` 429s) and Container Apps restarts (`C
 | Component | Default | Scale levers |
 |---|---|---|
 | API | 1–2 replicas (min 3 with zone redundancy), HTTP rule at 10 concurrent requests | Replica range in `main.bicep`; `EXECUTION_RUNNER_CONCURRENCY` (4 executions per replica); CPU/memory |
-| Worker | 1–3 replicas (min 3 with ZR); 2 source + 4 processing processes per replica | `NUM_PROCESSING_WORKERS`, `NUM_SOURCE_WORKERS`, replicas, `QUEUE_MAX_MESSAGES`, polling intervals |
+| Worker | 1–5 replicas (min 3 with ZR), scaled on queue length (one replica per 20 queued tasks); 2 source + 4 processing processes per replica | `WORKER_MAX_REPLICAS`, `WORKER_QUEUE_LENGTH_PER_REPLICA`, `NUM_PROCESSING_WORKERS`, `NUM_SOURCE_WORKERS`, `QUEUE_MAX_MESSAGES`, polling intervals |
 | Web | 1 replica (3 with ZR) | Rarely needed |
 | Azure OpenAI | 100K TPM per deployment (GlobalStandard) | `AI_MODEL_CAPACITY`, `AI_CU_*_CAPACITY`; executor `max_concurrent` |
 | Cosmos DB | Serverless | Serverless suits bursty, moderate load; move to provisioned or autoscale throughput for sustained high volume |
@@ -163,11 +163,11 @@ Vault processing has different semantics (queue visibility, no automatic retry o
 
 | Data | Mechanism | Setting |
 |---|---|---|
-| Execution records | Cosmos DB TTL on `pipeline_executions` | `EXECUTION_RETENTION_DAYS` (90; `0` = keep) |
+| Execution records | Cosmos DB TTL on `pipeline_executions` and `vault_executions` | `EXECUTION_RETENTION_DAYS` (90; `0` = keep) |
 | Result artifacts `content/executions/<id>/result.json` | Blob lifecycle rule | Same setting |
 | Deleted blobs and containers | Soft delete | 7 days |
 | Pipelines, revisions, vaults | Kept until deleted | — |
-| Vault execution records, pipeline outputs, source documents | Not managed by ContentFlow | Add lifecycle rules for your output paths |
+| Pipeline outputs, source documents, uploads | Not managed by ContentFlow | Add lifecycle rules for your output paths |
 | Logs | Log Analytics retention | 30 days by default |
 
 ## Backup and recovery

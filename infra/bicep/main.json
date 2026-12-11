@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "7723751245954607854"
+      "templateHash": "5151932292137460883"
     }
   },
   "parameters": {
@@ -540,6 +540,30 @@
         "description": "Minimum replicas of the API and web apps (and worker) when zone redundancy is enabled (one per zone)"
       }
     },
+    "rateLimitPerMinute": {
+      "type": "int",
+      "defaultValue": 300,
+      "minValue": 0,
+      "metadata": {
+        "description": "Requests per minute allowed per authenticated caller on the API (0 disables the limit)"
+      }
+    },
+    "uploadMaxFileBytes": {
+      "type": "int",
+      "defaultValue": 104857600,
+      "minValue": 1,
+      "metadata": {
+        "description": "Maximum size in bytes of each file uploaded through the API"
+      }
+    },
+    "uploadMaxFiles": {
+      "type": "int",
+      "defaultValue": 20,
+      "minValue": 1,
+      "metadata": {
+        "description": "Maximum number of files per upload request"
+      }
+    },
     "workerMaxReplicas": {
       "type": "int",
       "defaultValue": 5,
@@ -673,53 +697,7 @@
     "apiAllowedApplications": "[filter(split(variables('apiAllowedClientAppIds'), ','), lambda('id', not(empty(lambdaVariables('id')))))]",
     "apiAuthConfig": "[if(parameters('enableContainerAppsAuth'), createObject('platform', createObject('enabled', true()), 'globalValidation', createObject('unauthenticatedClientAction', 'Return401', 'excludedPaths', createArray('/', '/healthz', '/readyz')), 'httpSettings', createObject('requireHttps', true()), 'login', createObject('tokenStore', createObject('enabled', false())), 'identityProviders', createObject('azureActiveDirectory', createObject('enabled', true(), 'registration', createObject('clientId', parameters('entraApiClientId'), 'openIdIssuer', variables('entraOpenIdIssuer')), 'validation', createObject('allowedAudiences', createArray(format('api://{0}', parameters('entraApiClientId')), parameters('entraApiClientId')), 'defaultAuthorizationPolicy', if(empty(variables('apiAllowedApplications')), null(), createObject('allowedApplications', variables('apiAllowedApplications'))))))), createObject())]",
     "webAuthConfig": "[if(and(parameters('enableContainerAppsAuth'), not(empty(parameters('entraWebClientId')))), createObject('platform', createObject('enabled', true()), 'globalValidation', createObject('unauthenticatedClientAction', 'RedirectToLoginPage', 'redirectToProvider', 'azureactivedirectory'), 'httpSettings', createObject('requireHttps', true()), 'login', createObject('tokenStore', createObject('enabled', false()), 'preserveUrlFragmentsForLogins', true()), 'identityProviders', createObject('azureActiveDirectory', createObject('enabled', true(), 'registration', createObject('clientId', parameters('entraWebClientId'), 'openIdIssuer', variables('entraOpenIdIssuer')), 'validation', createObject('allowedAudiences', createArray(parameters('entraWebClientId')))))), createObject())]",
-    "minReplicas": "[if(parameters('enableZoneRedundancy'), parameters('zoneRedundantMinReplicas'), 1)]",
-    "apiSecurityEnvironmentVariables": [
-      {
-        "name": "ENVIRONMENT",
-        "value": "production"
-      },
-      {
-        "name": "AUTH_ENABLED",
-        "value": "true"
-      },
-      {
-        "name": "AUTH_TENANT_ID",
-        "value": "[parameters('entraTenantId')]"
-      },
-      {
-        "name": "AUTH_API_CLIENT_ID",
-        "value": "[parameters('entraApiClientId')]"
-      },
-      {
-        "name": "AUTH_ALLOWED_CLIENT_APP_IDS",
-        "value": "[variables('apiAllowedClientAppIds')]"
-      },
-      {
-        "name": "PIPELINE_APPROVAL_REQUIRED",
-        "value": "[string(parameters('pipelineApprovalRequired'))]"
-      },
-      {
-        "name": "PIPELINE_ALLOW_SELF_APPROVAL",
-        "value": "[string(parameters('pipelineAllowSelfApproval'))]"
-      },
-      {
-        "name": "FEATURE_VAULTS_ENABLED",
-        "value": "[string(variables('isFullProfile'))]"
-      },
-      {
-        "name": "FEATURE_PIPELINE_AUTHORING_ENABLED",
-        "value": "[string(parameters('pipelineAuthoringEnabled'))]"
-      },
-      {
-        "name": "EXECUTION_RESULT_PREFIX",
-        "value": "[variables('executionArtifactsPrefix')]"
-      },
-      {
-        "name": "EXECUTION_DRAIN_SECONDS",
-        "value": "240"
-      }
-    ]
+    "minReplicas": "[if(parameters('enableZoneRedundancy'), parameters('zoneRedundantMinReplicas'), 1)]"
   },
   "resources": {
     "userAssignedIdentity": {
@@ -20381,7 +20359,7 @@
             "value": "[reference('appConfigStore').outputs.name.value]"
           },
           "configurationKeyValues": {
-            "value": "[concat(map(items(createObject('COSMOS_DB_ENDPOINT', reference('cosmos').outputs.cosmosEndpoint.value, 'COSMOS_DB_NAME', parameters('cosmosDbName'), 'BLOB_STORAGE_ACCOUNT_NAME', variables('storageAccountName'), 'BLOB_STORAGE_CONTAINER_NAME', parameters('docsContainerName'), 'STORAGE_ACCOUNT_WORKER_QUEUE_URL', reference('storage').outputs.primaryQueueEndpoint.value, 'STORAGE_WORKER_QUEUE_NAME', parameters('workerQueueName'))), lambda('s', createObject('name', format('contentflow.common.{0}', lambdaVariables('s').key), 'value', lambdaVariables('s').value, 'contentType', 'text/plain'))), map(items(createObject('API_ENABLED', 'True', 'DEBUG', 'False', 'LOG_LEVEL', 'INFO', 'API_SERVER_HOST', '0.0.0.0', 'API_SERVER_PORT', format('{0}', parameters('apiContainerAppTargetPort')), 'API_SERVER_WORKERS', '1', 'CORS_ALLOW_CREDENTIALS', 'false', 'CORS_ALLOW_ORIGINS', join(concat(if(variables('isFullProfile'), createArray(format('https://{0}.{1}', variables('webContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value)), createArray()), map(filter(split(parameters('apiAdditionalCorsOrigins'), ','), lambda('origin', not(empty(trim(lambdaVariables('origin')))))), lambda('origin', trim(lambdaVariables('origin'))))), ','), 'WORKER_ENGINE_API_ENDPOINT', if(variables('isFullProfile'), format('https://{0}.internal.{1}', variables('workerContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value), ''))), lambda('s', createObject('name', format('contentflow.api.{0}', lambdaVariables('s').key), 'value', lambdaVariables('s').value, 'contentType', 'text/plain'))), map(items(variables('workerSettings')), lambda('s', createObject('name', format('contentflow.worker.{0}', lambdaVariables('s').key), 'value', lambdaVariables('s').value, 'contentType', 'text/plain'))), createArray(createObject('name', 'sentinel', 'value', '1', 'contentType', 'text/plain')))]"
+            "value": "[concat(map(items(createObject('COSMOS_DB_ENDPOINT', reference('cosmos').outputs.cosmosEndpoint.value, 'COSMOS_DB_NAME', parameters('cosmosDbName'), 'BLOB_STORAGE_ACCOUNT_NAME', variables('storageAccountName'), 'BLOB_STORAGE_CONTAINER_NAME', parameters('docsContainerName'), 'STORAGE_ACCOUNT_WORKER_QUEUE_URL', reference('storage').outputs.primaryQueueEndpoint.value, 'STORAGE_WORKER_QUEUE_NAME', parameters('workerQueueName'))), lambda('s', createObject('name', format('contentflow.common.{0}', lambdaVariables('s').key), 'value', lambdaVariables('s').value, 'contentType', 'text/plain'))), map(items(createObject('API_ENABLED', 'True', 'LOG_LEVEL', 'INFO', 'API_SERVER_HOST', '0.0.0.0', 'API_SERVER_PORT', format('{0}', parameters('apiContainerAppTargetPort')), 'API_SERVER_WORKERS', '1', 'WORKER_ENGINE_API_ENDPOINT', if(variables('isFullProfile'), format('https://{0}.internal.{1}', variables('workerContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value), ''))), lambda('s', createObject('name', format('contentflow.api.{0}', lambdaVariables('s').key), 'value', lambdaVariables('s').value, 'contentType', 'text/plain'))), map(items(variables('workerSettings')), lambda('s', createObject('name', format('contentflow.worker.{0}', lambdaVariables('s').key), 'value', lambdaVariables('s').value, 'contentType', 'text/plain'))), createArray(createObject('name', 'sentinel', 'value', '1', 'contentType', 'text/plain')))]"
           }
         },
         "template": {
@@ -45200,7 +45178,7 @@
             "value": "[max(variables('minReplicas'), 2)]"
           },
           "environmentVariables": {
-            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_KEY_VAULT_URL', 'value', reference('keyVault').outputs.vaultUri.value), createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)), variables('apiSecurityEnvironmentVariables'), map(items(union(createObject('COSMOS_DB_ENDPOINT', reference('cosmos').outputs.cosmosEndpoint.value, 'COSMOS_DB_NAME', parameters('cosmosDbName'), 'BLOB_STORAGE_ACCOUNT_NAME', variables('storageAccountName'), 'BLOB_STORAGE_CONTAINER_NAME', parameters('docsContainerName'), 'STORAGE_ACCOUNT_WORKER_QUEUE_URL', reference('storage').outputs.primaryQueueEndpoint.value, 'STORAGE_WORKER_QUEUE_NAME', parameters('workerQueueName')), createObject('API_ENABLED', 'True', 'DEBUG', 'False', 'LOG_LEVEL', 'INFO', 'API_SERVER_HOST', '0.0.0.0', 'API_SERVER_PORT', format('{0}', parameters('apiContainerAppTargetPort')), 'API_SERVER_WORKERS', '1', 'CORS_ALLOW_CREDENTIALS', 'false', 'CORS_ALLOW_ORIGINS', join(concat(if(variables('isFullProfile'), createArray(format('https://{0}.{1}', variables('webContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value)), createArray()), map(filter(split(parameters('apiAdditionalCorsOrigins'), ','), lambda('origin', not(empty(trim(lambdaVariables('origin')))))), lambda('origin', trim(lambdaVariables('origin'))))), ','), 'WORKER_ENGINE_API_ENDPOINT', if(variables('isFullProfile'), format('https://{0}.internal.{1}', variables('workerContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value), '')))), lambda('s', createObject('name', lambdaVariables('s').key, 'value', lambdaVariables('s').value))))]"
+            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_KEY_VAULT_URL', 'value', reference('keyVault').outputs.vaultUri.value), createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)), createArray(createObject('name', 'ENVIRONMENT', 'value', 'production'), createObject('name', 'AUTH_ENABLED', 'value', 'true'), createObject('name', 'AUTH_TENANT_ID', 'value', parameters('entraTenantId')), createObject('name', 'AUTH_API_CLIENT_ID', 'value', parameters('entraApiClientId')), createObject('name', 'AUTH_ALLOWED_CLIENT_APP_IDS', 'value', variables('apiAllowedClientAppIds')), createObject('name', 'PIPELINE_APPROVAL_REQUIRED', 'value', string(parameters('pipelineApprovalRequired'))), createObject('name', 'PIPELINE_ALLOW_SELF_APPROVAL', 'value', string(parameters('pipelineAllowSelfApproval'))), createObject('name', 'FEATURE_VAULTS_ENABLED', 'value', string(variables('isFullProfile'))), createObject('name', 'FEATURE_PIPELINE_AUTHORING_ENABLED', 'value', string(parameters('pipelineAuthoringEnabled'))), createObject('name', 'EXECUTION_RESULT_PREFIX', 'value', variables('executionArtifactsPrefix')), createObject('name', 'EXECUTION_DRAIN_SECONDS', 'value', '240'), createObject('name', 'DEBUG', 'value', 'false'), createObject('name', 'CORS_ALLOW_CREDENTIALS', 'value', 'false'), createObject('name', 'CORS_ALLOW_ORIGINS', 'value', join(concat(if(variables('isFullProfile'), createArray(format('https://{0}.{1}', variables('webContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value)), createArray()), map(filter(split(parameters('apiAdditionalCorsOrigins'), ','), lambda('origin', not(empty(trim(lambdaVariables('origin')))))), lambda('origin', trim(lambdaVariables('origin'))))), ',')), createObject('name', 'RATE_LIMIT_PER_MINUTE', 'value', string(parameters('rateLimitPerMinute'))), createObject('name', 'UPLOAD_MAX_FILE_BYTES', 'value', string(parameters('uploadMaxFileBytes'))), createObject('name', 'UPLOAD_MAX_FILES', 'value', string(parameters('uploadMaxFiles')))), map(items(union(createObject('COSMOS_DB_ENDPOINT', reference('cosmos').outputs.cosmosEndpoint.value, 'COSMOS_DB_NAME', parameters('cosmosDbName'), 'BLOB_STORAGE_ACCOUNT_NAME', variables('storageAccountName'), 'BLOB_STORAGE_CONTAINER_NAME', parameters('docsContainerName'), 'STORAGE_ACCOUNT_WORKER_QUEUE_URL', reference('storage').outputs.primaryQueueEndpoint.value, 'STORAGE_WORKER_QUEUE_NAME', parameters('workerQueueName')), createObject('API_ENABLED', 'True', 'LOG_LEVEL', 'INFO', 'API_SERVER_HOST', '0.0.0.0', 'API_SERVER_PORT', format('{0}', parameters('apiContainerAppTargetPort')), 'API_SERVER_WORKERS', '1', 'WORKER_ENGINE_API_ENDPOINT', if(variables('isFullProfile'), format('https://{0}.internal.{1}', variables('workerContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value), '')))), lambda('s', createObject('name', lambdaVariables('s').key, 'value', lambdaVariables('s').value))))]"
           },
           "tags": {
             "value": "[union(variables('tags'), createObject('azd-service-name', 'api'))]"

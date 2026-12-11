@@ -246,6 +246,18 @@ param cosmosZoneRedundant string = ''
 @minValue(2)
 param zoneRedundantMinReplicas int = 3
 
+@description('Requests per minute allowed per authenticated caller on the API (0 disables the limit)')
+@minValue(0)
+param rateLimitPerMinute int = 300
+
+@description('Maximum size in bytes of each file uploaded through the API')
+@minValue(1)
+param uploadMaxFileBytes int = 104857600
+
+@description('Maximum number of files per upload request')
+@minValue(1)
+param uploadMaxFiles int = 20
+
 @description('Maximum worker replicas; the worker scales out with the length of the vault task queue')
 @minValue(1)
 param workerMaxReplicas int = 5
@@ -622,13 +634,10 @@ var commonSettings = {
 
 var apiSettings = {
   API_ENABLED: 'True'
-  DEBUG: 'False'
   LOG_LEVEL: 'INFO'
   API_SERVER_HOST: '0.0.0.0'
   API_SERVER_PORT: '${apiContainerAppTargetPort}'
   API_SERVER_WORKERS: '1'
-  CORS_ALLOW_CREDENTIALS: 'false'
-  CORS_ALLOW_ORIGINS: join(apiCorsAllowedOrigins, ',')
   // Internal ingress FQDN of the worker
   WORKER_ENGINE_API_ENDPOINT: isFullProfile ? 'https://${workerContainerAppName}.internal.${containerAppsEnvironment.outputs.defaultDomain}' : ''
 }
@@ -954,6 +963,13 @@ var apiSecurityEnvironmentVariables = [
   { name: 'FEATURE_PIPELINE_AUTHORING_ENABLED', value: string(pipelineAuthoringEnabled) }
   { name: 'EXECUTION_RESULT_PREFIX', value: executionArtifactsPrefix }
   { name: 'EXECUTION_DRAIN_SECONDS', value: '240' }
+  // Security-relevant settings are read from the environment only; the API ignores them in App Configuration
+  { name: 'DEBUG', value: 'false' }
+  { name: 'CORS_ALLOW_CREDENTIALS', value: 'false' }
+  { name: 'CORS_ALLOW_ORIGINS', value: join(apiCorsAllowedOrigins, ',') }
+  { name: 'RATE_LIMIT_PER_MINUTE', value: string(rateLimitPerMinute) }
+  { name: 'UPLOAD_MAX_FILE_BYTES', value: string(uploadMaxFileBytes) }
+  { name: 'UPLOAD_MAX_FILES', value: string(uploadMaxFiles) }
 ]
 
 // ========== AI MODEL SETTINGS FOR API AND WORKER ==========

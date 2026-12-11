@@ -52,7 +52,7 @@ flowchart LR
 
 | Component | Resolution order | Scope |
 |---|---|---|
-| API | 1. App Configuration (`contentflow.common.*`, then `contentflow.api.*`, with the prefix stripped) → 2. environment variable (including a local `.env` file) → 3. `AppSettings` default | Every `AppSettings` field. Empty values are ignored. |
+| API | 1. App Configuration (`contentflow.common.*`, then `contentflow.api.*`, with the prefix stripped) → 2. environment variable (including a local `.env` file) → 3. `AppSettings` default | Every `AppSettings` field except the [environment-only settings](#environment-only-api-settings). Empty values are ignored. |
 | Worker | 1. App Configuration (`contentflow.common.*` plus `APP_CONFIG_KEY_FILTERS`, default `contentflow.worker.*`) → 2. environment variable (including `.env`) → 3. `WorkerSettings` default | Only the [overridable worker keys](#worker-settings). Other worker settings come from the environment only. |
 | Executors (library) | Environment variable → executor default | `${ENV_VAR}` setting references and the `AZURE_*` variables in [Library and executor environment variables](#library-and-executor-environment-variables) |
 | Web | `/config.js` (generated from container environment variables) → `VITE_*` build-time variables → default | See [Web runtime configuration](#web-runtime-configuration) |
@@ -60,12 +60,22 @@ flowchart LR
 App Configuration is used only when `AZURE_APP_CONFIG_ENDPOINT` is set. The identity needs **App Configuration Data
 Reader**. App Configuration Key Vault references are resolved with the same identity.
 
-> [!WARNING]
-> App Configuration takes precedence over the environment for **every** API setting, including `ENVIRONMENT`,
-> `AUTH_ENABLED`, `AUTH_*`, `CORS_ALLOW_ORIGINS` and `PIPELINE_*`, even though the template sets those as environment
-> variables only. Anyone who can write keys in the store (for example **App Configuration Data Owner**, which the
-> deploying principal receives) can change the API's security posture. Grant write access to App Configuration as
-> you would to production configuration. See the [Security model](04-security.md).
+### Environment-only API settings
+
+Settings that change the API's security posture are read **only** from the container environment. If App
+Configuration holds one of them, the API ignores it and logs a warning each time it loads settings:
+
+- `ENVIRONMENT`, `DEBUG`, `API_DOCS_ENABLED`, `MAX_REQUEST_BODY_BYTES`
+- every setting that starts with `AUTH_`, `CORS_`, `PIPELINE_`, `FEATURE_`, `EXECUTION_`, `RATE_LIMIT_` or `UPLOAD_`
+
+Changing them therefore needs a change to the container app (azd variable and `azd provision`, or a new revision),
+which is governed by Azure RBAC on the container app rather than by write access to App Configuration. Operational
+settings (log level, data store names, server settings) can still be overridden in App Configuration.
+
+> [!NOTE]
+> Deployments provisioned before this change have `contentflow.api.DEBUG`, `contentflow.api.CORS_ALLOW_ORIGINS` and
+> `contentflow.api.CORS_ALLOW_CREDENTIALS` keys in App Configuration. `azd provision` doesn't delete them; they're
+> ignored, and you can delete them to silence the warning.
 
 ### Key layout (basic mode)
 
@@ -80,13 +90,10 @@ All keys have no label and content type `text/plain`. These keys are written at 
 | `contentflow.common.STORAGE_ACCOUNT_WORKER_QUEUE_URL` | `https://<storage-account>.queue.core.windows.net/` |
 | `contentflow.common.STORAGE_WORKER_QUEUE_NAME` | `contentflow-execution-requests` |
 | `contentflow.api.API_ENABLED` | `True` (not used by the API) |
-| `contentflow.api.DEBUG` | `False` |
 | `contentflow.api.LOG_LEVEL` | `INFO` |
 | `contentflow.api.API_SERVER_HOST` | `0.0.0.0` |
 | `contentflow.api.API_SERVER_PORT` | `8090` |
 | `contentflow.api.API_SERVER_WORKERS` | `1` |
-| `contentflow.api.CORS_ALLOW_CREDENTIALS` | `false` |
-| `contentflow.api.CORS_ALLOW_ORIGINS` | Web app origin plus `API_ADDITIONAL_CORS_ORIGINS`, comma-separated |
 | `contentflow.api.WORKER_ENGINE_API_ENDPOINT` | `https://<worker-app>.internal.<environment-domain>` (empty for `api-only`) |
 | `contentflow.worker.NUM_PROCESSING_WORKERS` | `4` |
 | `contentflow.worker.NUM_SOURCE_WORKERS` | `2` |
@@ -105,12 +112,13 @@ All keys have no label and content type `text/plain`. These keys are written at 
 | `contentflow.worker.LOCK_TTL_SECONDS` | `300` |
 | `sentinel` | `1`. Change it to signal a configuration refresh. |
 
-To override any other API setting, add a key with the matching prefix, for example
-`contentflow.api.RATE_LIMIT_EXECUTE_PER_MINUTE = 60` or `contentflow.api.EXECUTION_RUNNER_CONCURRENCY = 8`.
+To override another operational API setting, add a key with the matching prefix, for example
+`contentflow.api.LOG_LEVEL = DEBUG`. [Environment-only settings](#environment-only-api-settings) such as
+`RATE_LIMIT_*` or `EXECUTION_*` are ignored in App Configuration; change them on the container app instead.
 
 ```bash
 az appconfig kv set --endpoint "$(azd env get-value APP_CONFIG_ENDPOINT)" --auth-mode login \
-  --key contentflow.api.RATE_LIMIT_EXECUTE_PER_MINUTE --value 60 --yes
+  --key contentflow.api.LOG_LEVEL --value DEBUG --yes
 az appconfig kv set --endpoint "$(azd env get-value APP_CONFIG_ENDPOINT)" --auth-mode login \
   --key sentinel --value "$(date +%s)" --yes
 ```
@@ -123,8 +131,8 @@ az appconfig kv set --endpoint "$(azd env get-value APP_CONFIG_ENDPOINT)" --auth
 
 | Component | Behavior |
 |---|---|
-| API, per-request settings | The API reloads its settings at most every 10 minutes. On reload it asks the App Configuration provider to refresh, and the provider reloads keys when the `sentinel` key has changed (checked at most every 5 minutes). Settings read on each request then apply: `PIPELINE_APPROVAL_REQUIRED`, `PIPELINE_ALLOW_SELF_APPROVAL`, `FEATURE_PIPELINE_AUTHORING_ENABLED`, `EXECUTION_ALLOWED_*`, `EXECUTION_MAX_CONTENT_ITEMS`, `EXECUTION_MAX_ATTEMPTS`, `EXECUTION_RETRY_AFTER_SECONDS` and `RATE_LIMIT_*`. Expect up to about 15 minutes. |
-| API, startup-only settings | Restart the API (for example, create a new revision) for: `AUTH_TENANT_ID`, `AUTH_API_CLIENT_ID`, `AUTH_AUDIENCES`, `AUTH_ALLOWED_CLIENT_APP_IDS`, `AUTH_REQUIRED_SCOPE` and `AUTH_AUTHORITY_HOST` (the token validator is created once), `CORS_*`, `MAX_REQUEST_BODY_BYTES`, `API_DOCS_ENABLED`, `FEATURE_VAULTS_ENABLED`, all `EXECUTION_RUNNER_*`, `EXECUTION_LEASE_SECONDS`, `EXECUTION_POLL_INTERVAL_SECONDS`, `EXECUTION_DRAIN_SECONDS`, `EXECUTION_MAX_EVENTS`, `EXECUTION_*_BYTES`, `EXECUTION_RESULT_*`, `COSMOS_DB_*`, `BLOB_STORAGE_*`, `LOG_LEVEL` and `API_SERVER_*` |
+| API, environment-only settings | Change the container app's environment variables (azd variable and `azd provision`, or a new revision). The new revision restarts the API. |
+| API, App Configuration overrides | The API reloads its settings at most every 10 minutes. On reload it asks the App Configuration provider to refresh, and the provider reloads keys when the `sentinel` key has changed (checked at most every 5 minutes). Most operational settings (`COSMOS_DB_*`, `BLOB_STORAGE_*`, `LOG_LEVEL`, `API_SERVER_*`) are read at startup, so restart the API after changing them. |
 | Worker | Settings are loaded once per process start. Restart the worker. |
 | Executors | Environment only. Change the container app's environment variables, which creates a new revision. |
 | Web | `/config.js` is regenerated at container start |
@@ -236,6 +244,11 @@ network settings that basic mode uses only when zone redundancy is enabled. For 
 | `ENABLE_ZONE_REDUNDANCY` | `enableZoneRedundancy` | bool | `false` | both | Zone redundancy for the Container Apps environment (creates a virtual network in basic mode), Cosmos DB, Storage and the Container Registry. Set it before the first deployment: these settings cannot be changed in place. |
 | `COSMOS_ZONE_REDUNDANT` | `cosmosZoneRedundant` | string | *(empty)* | both | Cosmos DB zone redundancy override: empty follows enableZoneRedundancy; false where zone-redundant Cosmos DB capacity is not available in the region (request access at https://aka.ms/cosmosdbquota). Allowed: *(empty)*, `true`, `false`. |
 | `ZONE_REDUNDANT_MIN_REPLICAS` | `zoneRedundantMinReplicas` | int | `3` | both | Minimum replicas of the API and web apps (and worker) when zone redundancy is enabled (one per zone). Minimum: 2. |
+| `RATE_LIMIT_PER_MINUTE` | `rateLimitPerMinute` | int | `300` | both | Requests per minute allowed per authenticated caller on the API (0 disables the limit). Minimum: 0. |
+| `UPLOAD_MAX_FILE_BYTES` | `uploadMaxFileBytes` | int | `104857600` | both | Maximum size in bytes of each file uploaded through the API. Minimum: 1. |
+| `UPLOAD_MAX_FILES` | `uploadMaxFiles` | int | `20` | both | Maximum number of files per upload request. Minimum: 1. |
+| `WORKER_MAX_REPLICAS` | `workerMaxReplicas` | int | `5` | both | Maximum worker replicas; the worker scales out with the length of the vault task queue. Minimum: 1. |
+| `WORKER_QUEUE_LENGTH_PER_REPLICA` | `workerQueueLengthPerReplica` | int | `20` | both | Queued vault tasks per worker replica before the worker scales out (KEDA `azure-queue` rule using the workload identity). Minimum: 1. |
 | `ENABLE_CONTAINER_APPS_AUTH` | `enableContainerAppsAuth` | bool | `true` | both | Enable Container Apps built-in authentication (EasyAuth): Entra ID token validation for the API and sign-in for the web app |
 | `EXECUTION_RETENTION_DAYS` | `executionRetentionDays` | int | `90` | both | Days to retain execution records and result artifacts (0 keeps them indefinitely). Minimum: 0. |
 | `ALERT_EMAIL` | `alertEmail` | string | *(empty)* | both | Email address that receives operational alerts (optional) |
@@ -248,6 +261,10 @@ network settings that basic mode uses only when zone redundancy is enabled. For 
 | `SERVICE_API_IMAGE_NAME` | `apiImageName` | string | *(set by `azd deploy`)* | both | Deployed API image |
 | `SERVICE_WORKER_IMAGE_NAME` | `workerImageName` | string | *(set by `azd deploy`)* | both | Deployed worker image |
 | `SERVICE_WEB_IMAGE_NAME` | `webImageName` | string | *(set by `azd deploy`)* | both | Deployed web image |
+
+The API and worker images include Playwright's headless Chromium (about 300 MB) for the `web_scraper` executor. To
+build smaller images when you don't use web scraping, build with `--build-arg INSTALL_BROWSER=false` (for azd, add
+`buildArgs: ["INSTALL_BROWSER=false"]` under the service's `docker` section in `azure.yaml`).
 
 ### Bicep parameters without an azd variable
 
@@ -264,8 +281,8 @@ These keep their template defaults unless you edit `main.parameters.json` or `ma
 | `workerQueueName` | string | `'contentflow-execution-requests'` | Queue name for worker tasks |
 
 The template's Cosmos DB containers (all partitioned on `/id`) are `executor_catalog`, `pipelines`, `vaults`,
-`pipeline_executions` (default TTL `EXECUTION_RETENTION_DAYS × 86400` when that's above 0), `vault_exec_locks`,
-`vault_crawl_checkpoints` and `vault_executions`.
+`pipeline_executions` and `vault_executions` (default TTL `EXECUTION_RETENTION_DAYS × 86400` when that's above 0),
+`vault_exec_locks` (per-item TTL enabled, default `-1`) and `vault_crawl_checkpoints`.
 
 ### Variables used by the azd hooks (not Bicep parameters)
 
@@ -305,7 +322,7 @@ means it's also written to App Configuration in basic mode.
 | `API_SERVER_HOST` | string | `0.0.0.0` | `0.0.0.0` (env + AppCS; also image `ENV`) | Bind address when started with `python main.py` |
 | `API_SERVER_PORT` | int | `8090` | `8090` (env + AppCS; also image `ENV`) | Port |
 | `API_SERVER_WORKERS` | int | `1` | `1` (env + AppCS) | Uvicorn worker processes. Each process runs its own execution runner and in-memory rate limiter. |
-| `DEBUG` | bool | `false` | `False` (env + AppCS) | FastAPI debug mode. With a development `ENVIRONMENT`, it also enables auto-reload in `python main.py`. |
+| `DEBUG` | bool | `false` | `false` (env) | FastAPI debug mode. With a development `ENVIRONMENT`, it also enables auto-reload in `python main.py`. |
 | `LOG_LEVEL` | string | `INFO` | `INFO` (env + AppCS) | `DEBUG` or `INFO`. Any other value means `INFO`. |
 | `TITLE`, `VERSION`, `DESCRIPTION` | string | `ContentFlow API`, `0.2.0`, … | – | OpenAPI metadata |
 
@@ -325,12 +342,14 @@ means it's also written to App Configuration in basic mode.
 
 | Name | Type | Default | Deployed | Description |
 |---|---|---|---|---|
-| `CORS_ALLOW_ORIGINS` | list | empty (CORS off) | web origin + `API_ADDITIONAL_CORS_ORIGINS` (env + AppCS) | Explicit origin allowlist. `*` and non-HTTP(S) entries are dropped, and trailing `/` is trimmed. |
-| `CORS_ALLOW_CREDENTIALS` | bool | `false` | `false` (env + AppCS) | Allow credentialed CORS requests (not needed for bearer tokens) |
-| `MAX_REQUEST_BODY_BYTES` | int | `2097152` | – | Maximum request body (`413` above it). `0` disables the limit. |
+| `CORS_ALLOW_ORIGINS` | list | empty (CORS off) | web origin + `API_ADDITIONAL_CORS_ORIGINS` (env) | Explicit origin allowlist. `*` and non-HTTP(S) entries are dropped, and trailing `/` is trimmed. |
+| `CORS_ALLOW_CREDENTIALS` | bool | `false` | `false` (env) | Allow credentialed CORS requests (not needed for bearer tokens) |
+| `MAX_REQUEST_BODY_BYTES` | int | `2097152` | – | Maximum request body (`413` above it). `0` disables the limit. The upload routes are exempt and use the upload limits instead. |
+| `UPLOAD_MAX_FILE_BYTES` | int | `104857600` | `UPLOAD_MAX_FILE_BYTES` (env) | Maximum size of each uploaded file (`POST /api/content/uploads`, `POST /api/vaults/{id}/content`) |
+| `UPLOAD_MAX_FILES` | int | `20` | `UPLOAD_MAX_FILES` (env) | Maximum files per upload request |
 | `RATE_LIMIT_EXECUTE_PER_MINUTE` | int | `30` | – | Executions per caller per minute per replica. `0` disables the limit. |
 | `RATE_LIMIT_AUTH_FAILURES_PER_MINUTE` | int | `30` | – | Failed authentications per client IP per minute per replica |
-| `RATE_LIMIT_PER_MINUTE` | int | `300` | – | Reserved. **Not enforced** by the current code. |
+| `RATE_LIMIT_PER_MINUTE` | int | `300` | `RATE_LIMIT_PER_MINUTE` (env) | Requests per authenticated caller per minute per replica on every authenticated route (`429` with `Retry-After`). `0` disables the limit. |
 
 ### Deployment profile and governance
 

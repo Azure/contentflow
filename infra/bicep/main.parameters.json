@@ -176,6 +176,15 @@
     "zoneRedundantMinReplicas": {
       "value": "${ZONE_REDUNDANT_MIN_REPLICAS=3}"
     },
+    "rateLimitPerMinute": {
+      "value": "${RATE_LIMIT_PER_MINUTE=300}"
+    },
+    "uploadMaxFileBytes": {
+      "value": "${UPLOAD_MAX_FILE_BYTES=104857600}"
+    },
+    "uploadMaxFiles": {
+      "value": "${UPLOAD_MAX_FILES=20}"
+    },
     "workerMaxReplicas": {
       "value": "${WORKER_MAX_REPLICAS=5}"
     },

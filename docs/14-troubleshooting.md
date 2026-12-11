@@ -90,7 +90,7 @@ Every error response includes `x-correlation-id`; search for it in `AppTraces` /
 | AI executor `DeploymentNotFound` | `deployment_name` points at a deployment that doesn't exist | Leave it empty to use `AZURE_OPENAI_DEPLOYMENT_NAME`, or deploy the model |
 | AI executor `429` | Throttling | Lower `max_concurrent`, raise capacity |
 | Content Understanding rejects `subscription_key` credential type | Only `default_azure_credential` / `azure_key_credential` are supported | Use `default_azure_credential` |
-| `web_scraper` fails to launch a browser | Container images don't include Chromium | Build a custom image with `playwright install chromium`, or run scraping elsewhere |
+| `web_scraper` fails to launch a browser | Image built with `INSTALL_BROWSER=false`, or a local environment without a browser | Rebuild with the default `INSTALL_BROWSER=true`; locally run `python -m playwright install chromium` |
 | A setting that takes a list behaves oddly (`pii_types`, `entity_types`, `separators`…) | Some catalog settings typed `string` are parsed per character | See the known issues table in the [Executor reference](07-executor-reference.md) |
 | Output written to an unexpected path | Path templates not using execution scoping | Use `${execution.id}` in `path_template` |
 
