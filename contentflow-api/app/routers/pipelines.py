@@ -28,9 +28,9 @@ from app.services.content_store import BlobNotFoundError, ContentStore
 from app.services.pipeline_definition import (
     ExecutionRequestError,
     PipelineDefinitionError,
-    get_pipeline_definition,
-    parse_pipeline_yaml,
     redact_pipeline_document,
+    resolve_saved_pipeline_references,
+    runnable_definition,
     runnable_parameters,
     runnable_yaml,
     validate_execution_inputs,
@@ -237,8 +237,11 @@ async def execute_pipeline(
         raise HTTPException(status_code=409, detail="Pipeline has no approved revision")
 
     try:
-        definition = get_pipeline_definition(parse_pipeline_yaml(yaml_snapshot), pipeline.name)
-        inputs = validate_execution_inputs(request.inputs, definition, settings)
+        runnable = runnable_definition(yaml_snapshot, pipeline.name)
+        inputs = validate_execution_inputs(request.inputs, runnable, settings)
+        subpipeline_snapshots = await resolve_saved_pipeline_references(
+            runnable, pipeline.id, pipeline_service.get_pipeline_by_id, settings.PIPELINE_APPROVAL_REQUIRED,
+            allowed_pipelines=settings.EXECUTION_ALLOWED_PIPELINES)
     except (PipelineDefinitionError, ExecutionRequestError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -252,6 +255,7 @@ async def execute_pipeline(
             idempotency_key=idempotency_key,
             max_attempts=settings.EXECUTION_MAX_ATTEMPTS,
             timeout_seconds=pipeline.timeout,
+            subpipeline_snapshots=subpipeline_snapshots,
         )
     except IdempotencyConflictError as e:
         raise HTTPException(status_code=409, detail=str(e))
@@ -262,6 +266,7 @@ async def execute_pipeline(
             runner.notify()
         audit("execution.accepted", principal, resource_type="execution", resource_id=execution.id,
               pipeline_id=pipeline.id, pipeline_revision=revision,
+              subpipelines={pid: s["revision"] for pid, s in subpipeline_snapshots.items()},
               content_items=len(inputs["content"]), idempotency_key=bool(idempotency_key))
 
     status_url = EXECUTION_ROUTE.format(execution_id=execution.id)

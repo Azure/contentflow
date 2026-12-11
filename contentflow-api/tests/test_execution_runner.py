@@ -52,7 +52,7 @@ async def _accept(store, label="x", paths=("a.pdf",), oid="op-1", max_attempts=3
 def _runner(store, owner="replica-1", factory=None, writer=None, **kwargs):
     kwargs.setdefault("lease_seconds", 30)
     return ExecutionRunner(store, artifact_writer=writer if writer is not None else FakeArtifactWriter(),
-                           pipeline_factory=factory or (lambda definition: EchoPipeline(definition)),
+                           pipeline_factory=factory or (lambda definition, resolver: EchoPipeline(definition)),
                            owner_id=owner, poll_interval=0.01, **kwargs)
 
 
@@ -69,7 +69,7 @@ async def _wait(cosmos, execution_id, statuses, timeout=5.0):
 async def test_concurrent_runs_with_different_inputs_are_distinct_and_attributed(cosmos, store):
     writer = FakeArtifactWriter()
     runner = _runner(store, writer=writer, concurrency=2,
-                     factory=lambda d: EchoPipeline(d, delay=0.05))
+                     factory=lambda d, r: EchoPipeline(d, delay=0.05))
     run_a = await _accept(store, label="applicant-A", paths=["a/doc1.pdf"], oid="caller-A")
     run_b = await _accept(store, label="applicant-B", paths=["b/doc1.pdf", "b/doc2.pdf"], oid="caller-B")
     runner.start()
@@ -146,7 +146,7 @@ async def test_execution_is_failed_after_max_attempts(cosmos, store):
 
 async def test_cancellation_requested_on_another_replica_stops_execution(cosmos, store):
     execution_id = await _accept(store)
-    runner = _runner(store, lease_seconds=3, factory=lambda d: EchoPipeline(d, delay=30))
+    runner = _runner(store, lease_seconds=3, factory=lambda d, r: EchoPipeline(d, delay=30))
     runner.start()
     try:
         await _wait(cosmos, execution_id, {"running"})
@@ -160,7 +160,7 @@ async def test_cancellation_requested_on_another_replica_stops_execution(cosmos,
 
 async def test_graceful_shutdown_returns_work_to_the_queue(cosmos, store):
     execution_id = await _accept(store)
-    draining = _runner(store, owner="old-revision", drain_seconds=0.1, factory=lambda d: EchoPipeline(d, delay=30))
+    draining = _runner(store, owner="old-revision", drain_seconds=0.1, factory=lambda d, r: EchoPipeline(d, delay=30))
     draining.start()
     await _wait(cosmos, execution_id, {"running"})
     await draining.stop()
@@ -201,7 +201,7 @@ async def test_orphaned_legacy_running_record_is_reconciled(cosmos, store):
 
 async def test_workflow_failure_marks_execution_failed(cosmos, store):
     execution_id = await _accept(store)
-    runner = _runner(store, factory=lambda d: EchoPipeline(d, fail=True))
+    runner = _runner(store, factory=lambda d, r: EchoPipeline(d, fail=True))
     await runner.poll_once()
     doc = await _wait(cosmos, execution_id, {"failed"})
     await runner.stop()
@@ -210,7 +210,7 @@ async def test_workflow_failure_marks_execution_failed(cosmos, store):
 
 async def test_timeout_marks_execution_failed(cosmos, store):
     execution_id = await _accept(store, timeout=0.2)
-    runner = _runner(store, factory=lambda d: EchoPipeline(d, delay=5))
+    runner = _runner(store, factory=lambda d, r: EchoPipeline(d, delay=5))
     await runner.poll_once()
     doc = await _wait(cosmos, execution_id, {"failed"})
     await runner.stop()
@@ -224,7 +224,7 @@ async def test_event_data_is_bounded_and_errors_redacted(cosmos, store):
             yield FakeEvent("failed", None, error="Upload failed: AccountKey=c2VjcmV0 sig=abc&x")
 
     execution_id = await _accept(store)
-    runner = _runner(store, factory=lambda d: NoisyPipeline(d), event_max_bytes=1024)
+    runner = _runner(store, factory=lambda d, r: NoisyPipeline(d), event_max_bytes=1024)
     await runner.poll_once()
     doc = await _wait(cosmos, execution_id, {"failed"})
     await runner.stop()
@@ -276,3 +276,72 @@ async def test_pipelines_list_format_is_supported(cosmos, store):
     doc = await _wait(cosmos, execution.id, {"completed"})
     await runner.stop()
     assert doc["outputs"]["content"][0]["data"]["label"] == "L"
+
+
+# region sibling pipelines and saved-pipeline references (contract 10) with the real library
+
+SAVED_YAML = """
+pipeline:
+  name: shared-tagging
+  executors:
+    - id: tag
+      type: field_mapper
+      settings:
+        mappings: '{"kind": "saved_${execution.id}"}'
+  execution_sequence: [tag]
+"""
+
+DOCUMENT_YAML = """
+pipelines:
+  - name: helper
+    executors:
+      - id: helper_tag
+        type: field_mapper
+        settings:
+          mappings: '{"kind": "sibling_${inputs.suffix}"}'
+    execution_sequence: [helper_tag]
+  - name: main
+    executors:
+      - id: use_sibling
+        type: subpipeline
+        settings:
+          pipeline: helper
+      - id: use_saved
+        type: subpipeline
+        settings:
+          pipeline: Shared tagging
+          pipeline_id: shared_1
+    execution_sequence: [use_sibling, use_saved]
+"""
+
+
+async def test_real_workflow_runs_sibling_and_frozen_saved_pipelines(cosmos, store):
+    from app.services.execution_runner import _default_pipeline_factory
+
+    pipeline = Pipeline(id="main_1", name="main", yaml=DOCUMENT_YAML)
+    item = {**_content("inbox/one.pdf"), "data": {"kind": "invoice"}}
+    execution, _ = await store.create_execution(
+        pipeline, DOCUMENT_YAML, 1, {"content": [item], "parameters": {"suffix": "s"}}, {"object_id": "op"},
+        subpipeline_snapshots={"shared_1": {"name": "shared-tagging", "revision": 3, "yaml": SAVED_YAML}})
+    built = []
+
+    def factory(definition, resolver):
+        built.append(definition)
+        return _default_pipeline_factory(definition, resolver)
+
+    runner = ExecutionRunner(store, artifact_writer=FakeArtifactWriter(), pipeline_factory=factory,
+                             owner_id="real", poll_interval=0.01)
+    runner.start()
+    try:
+        doc = await _wait(cosmos, execution.id, {"completed", "failed"}, timeout=30)
+    finally:
+        await runner.stop()
+
+    assert doc["status"] == "completed", doc.get("error")
+    assert set(built[0]) == {"pipeline", "pipelines"}
+    assert built[0]["pipeline"]["name"] == "main" and [p["name"] for p in built[0]["pipelines"]] == ["helper"]
+    data = doc["outputs"]["content"][0]["data"]
+    assert data["sibling_s"] == "invoice"
+    assert data[f"saved_{execution.id}"] == "invoice"
+
+# endregion

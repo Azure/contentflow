@@ -11,7 +11,7 @@ class ExecutorSettingsSchema(BaseModel):
     description: Optional[str] = None
     placeholder: Optional[str] = None
     required: Optional[bool] = None
-    default: Optional[str | int | float | bool | None] = None
+    default: Optional[str | int | float | bool | List[Any] | None] = None
     ui_component: Optional[str] = None
     options: Optional[List[str]] = None
     min: Optional[int | float] = None

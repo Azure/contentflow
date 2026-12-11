@@ -60,6 +60,13 @@ class ResultArtifact(BaseModel):
     reused: bool = False
 
 
+class SubpipelineRevision(BaseModel):
+    """A saved pipeline referenced by a ``subpipeline`` step, and the revision frozen for the execution."""
+    pipeline_id: str
+    name: str
+    revision: Optional[int] = None
+
+
 class PipelineExecution(CosmosBaseModel):
     """Model for tracking pipeline execution state.
 
@@ -79,6 +86,9 @@ class PipelineExecution(CosmosBaseModel):
     pipeline_revision: Optional[int] = None
     pipeline_yaml_sha256: Optional[str] = None
     pipeline_snapshot: Optional[str] = None
+    # Saved pipelines referenced by subpipeline steps, frozen when accepted: {pipeline_id: {name, revision, yaml}}
+    subpipeline_snapshots: Optional[Dict[str, Dict[str, Any]]] = None
+    subpipelines: List[SubpipelineRevision] = Field(default_factory=list)
 
     # Request identity and idempotency
     idempotency_key: Optional[str] = None
@@ -116,7 +126,7 @@ class PipelineExecution(CosmosBaseModel):
 
 
 # Internal fields that are never returned to API callers
-EXECUTION_PRIVATE_FIELDS = {"pipeline_snapshot", "request_sha256"}
+EXECUTION_PRIVATE_FIELDS = {"pipeline_snapshot", "subpipeline_snapshots", "request_sha256"}
 
 
 def public_execution(execution: PipelineExecution) -> dict:

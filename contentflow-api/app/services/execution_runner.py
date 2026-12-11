@@ -32,8 +32,8 @@ from app.core.audit import audit
 from app.models import ExecutionStatus, ExecutorStatus
 from app.services.pipeline_definition import (
     apply_runtime_values,
-    get_pipeline_definition,
-    parse_pipeline_yaml,
+    make_saved_pipeline_resolver,
+    runnable_definition,
 )
 from app.services.pipeline_execution_service import PipelineExecutionService
 from app.services.result_artifacts import ResultArtifactWriter
@@ -47,11 +47,14 @@ EXECUTOR_EVENT_STATUS = {
     "executor_failed": ExecutorStatus.FAILED,
 }
 
-PipelineFactory = Callable[[dict], AsyncContextManager[Any]]
+PipelineResolver = Callable[[dict], Optional[dict]]
+# Builds the workflow from the runnable definition and the resolver for saved-pipeline references
+PipelineFactory = Callable[[dict, PipelineResolver], AsyncContextManager[Any]]
 
 
-def _default_pipeline_factory(definition: dict) -> AsyncContextManager[Any]:
-    return ContentFlowPipelineExecutor.from_pipeline_definition_dict(pipeline_definition=definition)
+def _default_pipeline_factory(definition: dict, resolver: PipelineResolver) -> AsyncContextManager[Any]:
+    return ContentFlowPipelineExecutor.from_pipeline_definition_dict(pipeline_definition=definition,
+                                                                    pipeline_resolver=resolver)
 
 
 def _bounded(value: Any, max_bytes: int) -> Any:
@@ -291,16 +294,18 @@ class ExecutionRunner:
         execution_id = doc["id"]
         inputs = doc.get("inputs") or {}
         definition = apply_runtime_values(
-            get_pipeline_definition(parse_pipeline_yaml(doc["pipeline_snapshot"]), doc.get("pipeline_name")),
+            runnable_definition(doc["pipeline_snapshot"], doc.get("pipeline_name")),
             inputs.get("parameters") or {},
             execution_id,
             doc["pipeline_id"],
         )
+        # Saved pipelines referenced by subpipeline steps come only from the snapshots frozen at acceptance
+        resolver = make_saved_pipeline_resolver(doc.get("subpipeline_snapshots") or {}, execution_id, doc["pipeline_id"])
         content = [Content(**item) for item in inputs.get("content") or []]
 
         final_output: Any = None
         failure: Optional[str] = None
-        async with self.pipeline_factory(definition) as pipeline:
+        async with self.pipeline_factory(definition, resolver) as pipeline:
             async for event in pipeline.execute_stream(content):
                 await self._record_event(execution_id, event)
                 if event.event_type == "output" and event.data is not None:

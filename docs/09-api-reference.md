@@ -63,7 +63,7 @@ Some design choices shape the whole API:
 |---|---|
 | `DEPLOYMENT_PROFILE=api-only` → `FEATURE_VAULTS_ENABLED=false` | The `/api/vaults/*` routes aren't registered (`404`). No worker or web app is deployed. |
 | `PIPELINE_AUTHORING_ENABLED=false` → `FEATURE_PIPELINE_AUTHORING_ENABLED=false` | `POST /api/pipelines/`, `POST /api/pipelines/{id}/approve` and `DELETE /api/pipelines/{id}` return `404` with `"<feature> is not enabled in this deployment profile"`. Pipelines are then managed directly in Cosmos DB by a controlled process. |
-| `EXECUTION_ALLOWED_PIPELINES` (API setting) | When set, only the listed pipeline IDs or names can be executed. Other pipelines return `404 Pipeline not found` on `execute`. |
+| `EXECUTION_ALLOWED_PIPELINES` (API setting) | When set, only the listed pipeline IDs or names can be executed. Other pipelines return `404 Pipeline not found` on `execute`, and [sub-pipeline steps](#sub-pipelines) that reference them return `400`. |
 
 See the [Configuration reference](12-configuration-reference.md) for every setting.
 
@@ -279,7 +279,7 @@ in their canonical trailing-slash form; they also answer without it.
 | `enabled` | bool | A disabled pipeline can't be executed (`409`) |
 | `timeout` | int (s) | 1–86400, default 600. Becomes the execution timeout. |
 | `version` | string | Free-text version label (≤ 64 characters), stored as sent. Default `1.0`. An update without `version` keeps the stored label. |
-| `declared_parameters` | string[] | Read-only. Sorted names of the `${inputs.<name>}` placeholders in the revision that would run: `approved_yaml` when `PIPELINE_APPROVAL_REQUIRED=true` (empty until a revision is approved), otherwise `yaml`. Every name is a required `inputs.parameters` entry on [execute](#execution-contract). |
+| `declared_parameters` | string[] | Read-only. Sorted names of the `${inputs.<name>}` placeholders in the revision that would run: `approved_yaml` when `PIPELINE_APPROVAL_REQUIRED=true` (empty until a revision is approved), otherwise `yaml`. Placeholders in the document's other pipelines (a `pipelines:` list) count too, because they run as [sibling pipelines](#sub-pipelines). Every name is a required `inputs.parameters` entry on [execute](#execution-contract). |
 | `revision` | int | Starts at 1. Incremented whenever `yaml` changes. |
 | `yaml_sha256` | string | SHA-256 of the current `yaml` |
 | `approval_status` | string | `draft` or `approved`. Applies to the **current** revision. |
@@ -485,12 +485,63 @@ Other rules:
 - `configuration` (per-executor overrides) is **rejected** with `400`. Declare `${inputs.<name>}` parameters in the pipeline instead.
 - The definition that runs is the approved snapshot (`approved_yaml`) when `PIPELINE_APPROVAL_REQUIRED=true`,
   otherwise the current `yaml`. The snapshot and its SHA-256 are stored on the execution, so later edits never
-  change what an accepted execution runs.
+  change what an accepted execution runs. The same applies to saved pipelines referenced by
+  [sub-pipeline steps](#sub-pipelines).
 
 Checks run in this order. First come authentication (`401`), the Operator role (`403`) and the per-caller rate limit
 (`429`). Then: pipeline exists and is allowed (`404`), pipeline enabled (`409 Pipeline is disabled`), no
 `configuration` (`400`), approved revision present (`409 Pipeline has no approved revision`), definition and inputs
-valid (`400`), and idempotency (`409`).
+valid (`400`), saved-pipeline references runnable (`400`), and idempotency (`409`).
+
+### Sub-pipelines
+
+A `subpipeline` step runs another pipeline for each item (see
+[Pipeline authoring](06-pipeline-authoring.md#per-item-processing-for_each_content-and-sub-pipelines)). The
+API runs these sub-pipelines:
+
+- **Pipelines of the same document.** When the stored YAML has a `pipelines:` list, the pipeline selected by name runs
+  and the document's other pipelines are passed along as siblings, so steps can use them with
+  `settings.pipeline: <name>`. Inline definitions and a pipeline's own `subpipelines:` list work as well.
+  `${inputs.<name>}` placeholders in siblings are parameters of the execution like any other.
+- **Saved pipelines.** A step with `settings.pipeline_id: <id>` runs another saved pipeline (the web UI also writes
+  `settings.pipeline: <display name>`; with `pipeline_id` present the name is only a label).
+
+  ```yaml
+  - id: shared_tagging
+    type: subpipeline
+    settings:
+      pipeline: Shared tagging          # display name
+      pipeline_id: shared-tagging_1a2b3c4d
+  ```
+
+Saved-pipeline references are resolved when the execution is **accepted**, recursively (references inside the
+referenced pipelines, inline definitions, `subpipelines:` lists and siblings), under the same governance as the
+executed pipeline. Steps with `enabled: false` are ignored.
+
+| Rule | `400` message (examples) |
+|---|---|
+| `pipeline_id` is the literal ID of a saved pipeline (no `${...}`, ≤ 255 characters) | `Sub-pipeline step 'shared_tagging': settings.pipeline_id must be the literal id of a saved pipeline` |
+| The pipeline exists | `Sub-pipeline step 'shared_tagging' references pipeline '<id>', which does not exist` |
+| When `EXECUTION_ALLOWED_PIPELINES` is set, the pipeline's ID or name is on it | `Sub-pipeline step 'shared_tagging' references pipeline '<id>', which is not allowed by EXECUTION_ALLOWED_PIPELINES` |
+| The pipeline is enabled | `... references pipeline '<id>' ('Shared tagging'), which is disabled` |
+| With `PIPELINE_APPROVAL_REQUIRED=true` it has an approved revision, and `approved_yaml` runs; otherwise the current `yaml` runs | `... which has no approved revision` |
+| Its definition is valid | `... whose definition is invalid: <reason>` |
+| It declares no `${inputs.*}` parameters (referenced pipelines can't receive parameters) | `... which declares input parameters (${inputs.region}); referenced pipelines cannot receive parameters` |
+| It defines the sub-pipelines it uses by name itself (inline or under `subpipelines:`); its own `pipelines:` siblings aren't available | `... which uses sub-pipelines it doesn't define (<names>); ...` |
+| References nest at most 5 levels deep | `Sub-pipeline references are nested more than 5 levels deep: <id> -> <id> -> ...` |
+| No cycles, including back to the executed pipeline | `Sub-pipeline references form a cycle: <id> -> <id> -> <id>` |
+
+The resolved revisions are frozen on the execution record, and every attempt, including recovery on another
+replica, runs exactly those revisions without reading the pipelines again. `${execution.id}` and
+`${execution.pipeline_id}` in a referenced pipeline are filled with the values of the execution that runs it. The
+status resource lists the frozen references in `subpipelines`:
+
+```json
+"subpipelines": [ { "pipeline_id": "shared-tagging_1a2b3c4d", "name": "Shared tagging", "revision": 3 } ]
+```
+
+`EXECUTION_ALLOWED_PIPELINES` applies to every referenced pipeline as well as to the pipeline named in the `execute`
+path, so an allowlisted pipeline can't be used to run pipelines outside the list.
 
 ### 202 Accepted
 
@@ -539,6 +590,7 @@ execution isn't terminal, the response includes `Retry-After`.
 | `status` | `pending`, `running`, `completed`, `failed` or `cancelled`. The last three are terminal. |
 | `inputs` | Normalized inputs, as stored |
 | `pipeline_revision`, `pipeline_yaml_sha256` | The exact revision that runs |
+| `subpipelines` | Saved pipelines referenced by [sub-pipeline steps](#sub-pipelines) and the revisions frozen for this execution: `pipeline_id`, `name`, `revision`. Empty when there are none. |
 | `idempotency_key`, `caller`, `created_by` | Request identity |
 | `attempts`, `max_attempts` | Claim attempts by runners. `max_attempts` = `EXECUTION_MAX_ATTEMPTS` (default 3). |
 | `lease_owner`, `lease_expires_at`, `heartbeat_at` | Which replica is running the job, and its lease (epoch seconds) |
@@ -551,8 +603,8 @@ execution isn't terminal, the response includes `Retry-After`.
 | `outputs` | When `completed`: `content_count`, plus `content` (inline result) if the result payload is ≤ `EXECUTION_INLINE_RESULT_MAX_BYTES` (256 KiB), otherwise `content_truncated: true` |
 | `result_artifact` | When `completed`: an immutable result descriptor (see below) |
 
-The internal fields `pipeline_snapshot` and `request_sha256` are returned neither by this endpoint nor by
-[execution history](#execution-history).
+The internal fields `pipeline_snapshot`, `subpipeline_snapshots` and `request_sha256` are returned neither by this
+endpoint nor by [execution history](#execution-history).
 
 ```json
 {
@@ -697,7 +749,7 @@ data: {"event_type":"executor_completed","executor_id":"retrieve","timestamp":"�
 
 `GET /api/pipelines/{pipeline_id}/executions?limit=20` (`limit` 1–100, default 20). Results are newest first.
 Readers see all executions of the pipeline. Operators see only their own. Each item has the same fields as
-[the status resource](#poll-the-execution-status); `pipeline_snapshot` and `request_sha256` are omitted.
+[the status resource](#poll-the-execution-status); `pipeline_snapshot`, `subpipeline_snapshots` and `request_sha256` are omitted.
 
 ## Content
 
@@ -837,7 +889,7 @@ the `executor_catalog` Cosmos DB container at API startup. A definition is inser
 ```
 
 Each `settings_schema` entry has `type`, `title` and optionally `description`, `placeholder`, `required`,
-`default`, `ui_component`, `options`, `min`, `max` and `increment`. The catalog is cached per API service
+`default` (a string, number, boolean or list), `ui_component`, `options`, `min`, `max` and `increment`. The catalog is cached per API service
 instance for up to 10 minutes.
 
 ## Vaults
@@ -962,8 +1014,14 @@ total bytes and blob paths.
 ### Vault executions and crawl checkpoints
 
 `GET /api/vaults/executions/{vault_id}?start_date=<iso>&end_date=<iso>` returns the worker's execution records
-for the vault from the `vault_executions` container. The dates filter on `created_at`, and `end_date` applies
-only when `start_date` is also supplied.
+for the vault from the `vault_executions` container. A record matches `start_date` when it was created or last
+updated at or after it; `end_date` filters on `created_at` and applies only when `start_date` is also supplied.
+
+`status` is `pending`, `running`, `completed`, `failed` or `skipped`. A `skipped` record means the worker didn't
+run the vault's pipeline and carries `skip_reason`, a `status_message` that explains what to fix, `occurrences`
+(how often the condition was seen) and `last_checked_at`. When the pipeline uses
+[saved-pipeline references](#sub-pipelines), `subpipeline_revisions` maps each referenced pipeline ID to the
+revision the worker ran. See [Skipped pipelines](10-worker-and-vaults.md#skipped-pipelines) for the skip reasons.
 
 ```json
 [

@@ -225,7 +225,8 @@ class EchoPipeline:
         return False
 
     async def execute_stream(self, content: list[Content]):
-        settings = self.definition["executors"][0].get("settings", {})
+        main = self.definition["pipeline"] if "executors" not in self.definition else self.definition
+        settings = main["executors"][0].get("settings", {})
         EchoPipeline.calls.append({"definition": self.definition, "content": [c.id.canonical_id for c in content]})
         yield FakeEvent("executor_invoked", "echo")
         if self.delay:

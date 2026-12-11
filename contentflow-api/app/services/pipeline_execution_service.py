@@ -65,8 +65,14 @@ class PipelineExecutionService(BaseService):
         idempotency_key: Optional[str] = None,
         max_attempts: int = 3,
         timeout_seconds: Optional[float] = None,
+        subpipeline_snapshots: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> tuple[PipelineExecution, bool]:
-        """Persist an accepted execution. Returns (execution, created)."""
+        """Persist an accepted execution. Returns (execution, created).
+
+        ``subpipeline_snapshots`` freezes the saved pipelines referenced by subpipeline steps
+        (``{pipeline_id: {name, revision, yaml}}``) so every attempt runs the same revisions.
+        """
+        subpipeline_snapshots = subpipeline_snapshots or {}
         request_sha256 = hashlib.sha256(
             json.dumps({"pipeline_id": pipeline.id, "inputs": inputs}, sort_keys=True, default=str).encode()
         ).hexdigest()
@@ -87,6 +93,9 @@ class PipelineExecutionService(BaseService):
             pipeline_revision=revision,
             pipeline_yaml_sha256=hashlib.sha256(yaml_snapshot.encode()).hexdigest(),
             pipeline_snapshot=yaml_snapshot,
+            subpipeline_snapshots=subpipeline_snapshots or None,
+            subpipelines=[{"pipeline_id": pid, "name": s["name"], "revision": s.get("revision")}
+                          for pid, s in sorted(subpipeline_snapshots.items())],
             idempotency_key=idempotency_key,
             request_sha256=request_sha256,
             caller=caller,

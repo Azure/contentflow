@@ -21,6 +21,14 @@ Execution request contract (``POST /api/pipelines/{id}/execute``)::
   and values cannot contain ``${`` references.
 - ``${execution.id}`` and ``${execution.pipeline_id}`` are replaced at run time so output
   locations can be scoped to the execution.
+
+What an execution runs (the *runnable*): the pipeline selected from the stored document by name and,
+when the document has a ``pipelines:`` list, the document's other pipelines as siblings that
+``subpipeline`` steps can use by name (``{"pipeline": selected, "pipelines": siblings}``).
+``subpipeline`` steps can also reference a saved pipeline with ``settings.pipeline_id``. These
+references are resolved when the execution is accepted, under the same governance as the executed
+pipeline, and the resolved revisions are frozen on the execution record (see
+``resolve_saved_pipeline_references``).
 """
 
 import copy
@@ -29,7 +37,7 @@ import json
 import os
 import posixpath
 import re
-from typing import Any, Iterable, Optional
+from typing import Any, Awaitable, Callable, Iterable, Optional
 
 import yaml
 
@@ -51,6 +59,11 @@ _PATH_LIKE_TOKENS = {"path", "paths", "file", "files", "filepath", "dir", "direc
 _IDENTIFIER_KEYS = {"canonical_id", "unique_id", "source_name", "source_type", "container", "path", "filename", "metadata"}
 MAX_PARAMETER_LENGTH = 1024
 MAX_PATH_LENGTH = 1024
+SUBPIPELINE_TYPES = frozenset({"subpipeline", "sub-pipeline", "sub_pipeline"})
+NESTED_PIPELINES_KEY = "subpipelines"
+SAVED_PIPELINE_NAME_PREFIX = "saved_"
+MAX_SUBPIPELINE_DEPTH = 5
+MAX_PIPELINE_ID_LENGTH = 255
 
 
 def sha256_text(text: str) -> str:
@@ -99,16 +112,40 @@ def runnable_yaml(pipeline: Any, approval_required: bool) -> tuple[Optional[str]
     return pipeline.yaml, pipeline.revision
 
 
+def build_runnable(document: dict, name: Optional[str] = None) -> dict:
+    """The definition an execution runs, as a copy.
+
+    The selected pipeline alone, or ``{"pipeline": selected, "pipelines": siblings}`` when the document
+    defines other pipelines, so ``subpipeline`` steps can use them by name.
+    """
+    selected = get_pipeline_definition(document, name)
+    candidates = []
+    if isinstance(document.get("pipeline"), dict):
+        candidates.append(document["pipeline"])
+    if isinstance(document.get("pipelines"), list):
+        candidates.extend(document["pipelines"])
+    siblings = [copy.deepcopy(d) for d in candidates if isinstance(d, dict) and d is not selected]
+    selected = copy.deepcopy(selected)
+    if name and not selected.get("name"):
+        selected["name"] = name
+    return {"pipeline": selected, "pipelines": siblings} if siblings else selected
+
+
+def runnable_definition(yaml_text: str, name: Optional[str] = None) -> dict:
+    """Parse stored pipeline YAML and return its runnable (see ``build_runnable``)."""
+    return build_runnable(parse_pipeline_yaml(yaml_text), name)
+
+
 def runnable_parameters(pipeline: Any, approval_required: bool) -> list[str]:
-    """Sorted ``${inputs.<name>}`` parameters of the revision an execution would run."""
+    """Sorted ``${inputs.<name>}`` parameters of the runnable of the revision an execution would run."""
     yaml_text, _ = runnable_yaml(pipeline, approval_required)
     if not yaml_text:
         return []
     try:
-        definition = get_pipeline_definition(parse_pipeline_yaml(yaml_text), pipeline.name)
+        runnable = runnable_definition(yaml_text, pipeline.name)
     except PipelineDefinitionError:
         return []
-    return sorted(declared_parameters(definition))
+    return sorted(declared_parameters(runnable))
 
 
 def resolve_environment_reference(value: Any, settings) -> Optional[str]:
@@ -324,3 +361,178 @@ def apply_runtime_values(definition: dict, parameters: dict, execution_id: str, 
         return EXECUTION_PLACEHOLDER.sub(lambda m: execution_values[m.group(1)], value)
 
     return _fill(copy.deepcopy(definition))
+
+
+# region saved-pipeline references (subpipeline steps with settings.pipeline_id)
+
+SavedPipelineLoader = Callable[[str], Awaitable[Any]]
+
+
+class SubpipelineReferenceError(ExecutionRequestError):
+    """A ``subpipeline`` step references a saved pipeline that cannot run."""
+
+
+def _is_disabled(settings: dict) -> bool:
+    enabled = settings.get("enabled", True)
+    if isinstance(enabled, str):
+        return enabled.strip().lower() in ("false", "0", "no", "off")
+    return enabled is False
+
+
+def _walk_subpipeline_steps(value: Any) -> Iterable[dict]:
+    """Every enabled ``subpipeline`` step anywhere in a definition (inline, nested and sibling pipelines)."""
+    if isinstance(value, list):
+        for item in value:
+            yield from _walk_subpipeline_steps(item)
+    elif isinstance(value, dict):
+        settings = value.get("settings")
+        if value.get("type") in SUBPIPELINE_TYPES and isinstance(settings, dict):
+            if _is_disabled(settings):
+                return
+            yield value
+            if settings.get("pipeline_id") not in (None, ""):
+                return  # the reference is authoritative; an inline definition next to it never runs
+        for item in value.values():
+            yield from _walk_subpipeline_steps(item)
+
+
+def saved_pipeline_references(definition: Any) -> list[tuple[str, Any]]:
+    """``(step id, pipeline_id)`` of every enabled ``subpipeline`` step that references a saved pipeline."""
+    return [(str(step.get("id") or "?"), step["settings"]["pipeline_id"])
+            for step in _walk_subpipeline_steps(definition)
+            if step["settings"].get("pipeline_id") not in (None, "")]
+
+
+def _undefined_named_subpipelines(definition: dict) -> list[str]:
+    """Sub-pipelines a definition uses by name that it doesn't define itself (inline or under ``subpipelines:``)."""
+    defined: set[str] = set()
+
+    def collect(value: Any) -> None:
+        if isinstance(value, dict):
+            for nested in value.get(NESTED_PIPELINES_KEY) or []:
+                if isinstance(nested, dict) and isinstance(nested.get("name"), str):
+                    defined.add(nested["name"])
+            for item in value.values():
+                collect(item)
+        elif isinstance(value, list):
+            for item in value:
+                collect(item)
+
+    collect(definition)
+    used = {step["settings"]["pipeline"] for step in _walk_subpipeline_steps(definition)
+            if step["settings"].get("pipeline_id") in (None, "") and isinstance(step["settings"].get("pipeline"), str)}
+    return sorted(used - defined)
+
+
+def _check_pipeline_id(step_id: str, pipeline_id: Any) -> str:
+    if (not isinstance(pipeline_id, str) or not pipeline_id.strip() or len(pipeline_id) > MAX_PIPELINE_ID_LENGTH
+            or "${" in pipeline_id or any(ord(ch) < 32 for ch in pipeline_id)):
+        raise SubpipelineReferenceError(f"Sub-pipeline step '{step_id}': settings.pipeline_id must be the literal id "
+                                        "of a saved pipeline")
+    return pipeline_id.strip()
+
+
+async def resolve_saved_pipeline_references(
+    runnable: dict,
+    root_pipeline_id: str,
+    load_pipeline: SavedPipelineLoader,
+    approval_required: bool,
+    max_depth: int = MAX_SUBPIPELINE_DEPTH,
+    allowed_pipelines: Iterable[str] = (),
+) -> dict[str, dict]:
+    """Resolve the saved pipelines referenced (recursively) by ``subpipeline`` steps of a runnable.
+
+    Each referenced pipeline must exist, be on ``allowed_pipelines`` (by id or name) when that list is
+    not empty, and be enabled; the approved revision is used when approval is required, otherwise the
+    current one. Referenced pipelines may not declare ``${inputs.*}``
+    parameters and must define the sub-pipelines they use by name themselves. References are followed
+    at most ``max_depth`` levels deep; cycles are rejected.
+
+    Returns the snapshots to freeze on the execution: ``{pipeline_id: {name, revision, yaml}}``.
+
+    Raises:
+        SubpipelineReferenceError: with a message that names the step and the referenced pipeline.
+    """
+    snapshots: dict[str, dict] = {}
+    heights: dict[str, int] = {}
+    allowed = set(allowed_pipelines or ())
+
+    async def load(step_id: str, pipeline_id: str) -> dict:
+        pipeline = await load_pipeline(pipeline_id)
+        label = f"Sub-pipeline step '{step_id}' references pipeline '{pipeline_id}'"
+        if pipeline is None:
+            raise SubpipelineReferenceError(f"{label}, which does not exist")
+        if allowed and pipeline.id not in allowed and pipeline.name not in allowed:
+            raise SubpipelineReferenceError(f"{label}, which is not allowed by EXECUTION_ALLOWED_PIPELINES")
+        label = f"{label} ('{pipeline.name}')"
+        if pipeline.enabled is False:
+            raise SubpipelineReferenceError(f"{label}, which is disabled")
+        yaml_text, revision = runnable_yaml(pipeline, approval_required)
+        if not yaml_text:
+            raise SubpipelineReferenceError(f"{label}, which has no approved revision")
+        try:
+            definition = get_pipeline_definition(parse_pipeline_yaml(yaml_text), pipeline.name)
+        except PipelineDefinitionError as e:
+            raise SubpipelineReferenceError(f"{label}, whose definition is invalid: {e}") from e
+        parameters = declared_parameters(definition)
+        if parameters:
+            placeholders = ", ".join("${inputs.%s}" % p for p in sorted(parameters))
+            raise SubpipelineReferenceError(f"{label}, which declares input parameters ({placeholders}); "
+                                            "referenced pipelines cannot receive parameters")
+        undefined = _undefined_named_subpipelines(definition)
+        if undefined:
+            raise SubpipelineReferenceError(
+                f"{label}, which uses sub-pipelines it doesn't define ({', '.join(undefined)}); a referenced "
+                "pipeline must define its sub-pipelines inline or under 'subpipelines:', or reference saved "
+                "pipelines by pipeline_id")
+        snapshots[pipeline_id] = {"name": pipeline.name, "revision": revision, "yaml": yaml_text}
+        return definition
+
+    async def visit(step_id: str, pipeline_id: str, ancestors: list[str]) -> int:
+        """Height of the reference tree below ``pipeline_id`` (1 for a pipeline without references)."""
+        chain = " -> ".join([*ancestors, pipeline_id])
+        if pipeline_id in ancestors:
+            raise SubpipelineReferenceError(f"Sub-pipeline references form a cycle: {chain}")
+        depth = len(ancestors)
+        if depth + heights.get(pipeline_id, 1) - 1 > max_depth:
+            raise SubpipelineReferenceError(
+                f"Sub-pipeline references are nested more than {max_depth} levels deep: {chain}")
+        if pipeline_id in heights:
+            return heights[pipeline_id]
+        definition = await load(step_id, pipeline_id)
+        height = 1
+        for child_step, child_id in saved_pipeline_references(definition):
+            child_id = _check_pipeline_id(child_step, child_id)
+            height = max(height, 1 + await visit(child_step, child_id, [*ancestors, pipeline_id]))
+        heights[pipeline_id] = height
+        return height
+
+    for step_id, pipeline_id in saved_pipeline_references(runnable):
+        await visit(step_id, _check_pipeline_id(step_id, pipeline_id), [root_pipeline_id])
+    return snapshots
+
+
+def make_saved_pipeline_resolver(snapshots: dict, execution_id: str, pipeline_id: str) -> Callable[[dict], Optional[dict]]:
+    """A library ``pipeline_resolver`` that serves saved-pipeline references from frozen snapshots.
+
+    Returns the referenced definition named ``saved_<pipeline_id>`` with ``${execution.*}`` filled
+    with the parent execution's values, or None for steps without ``pipeline_id``. No database access.
+    """
+    snapshots = dict(snapshots or {})
+
+    def resolve(settings: dict) -> Optional[dict]:
+        reference = (settings or {}).get("pipeline_id")
+        if reference in (None, ""):
+            return None
+        snapshot = snapshots.get(str(reference).strip())
+        if snapshot is None:
+            raise PipelineDefinitionError(f"Sub-pipeline reference '{reference}' was not resolved when the "
+                                          "execution was accepted")
+        definition = get_pipeline_definition(parse_pipeline_yaml(snapshot["yaml"]), snapshot.get("name"))
+        definition = apply_runtime_values(definition, {}, execution_id, pipeline_id)
+        definition["name"] = f"{SAVED_PIPELINE_NAME_PREFIX}{str(reference).strip()}"
+        return definition
+
+    return resolve
+
+# endregion
