@@ -79,6 +79,15 @@ class ParallelExecutor(BaseExecutor, ABC):
         """
         Process content items in parallel.
         
+        Error handling per item:
+        - Each failed item keeps its data and gets a ``failed`` log entry with the error.
+        - ``continue_on_error: true`` keeps processing the other items after a failure;
+          ``false`` stops starting new items (items not started get a ``failed`` log entry).
+        - After the batch, the executor raises the first error when ``fail_pipeline_on_error``
+          is true (the run fails) or when ``continue_on_error`` is false (the original input then
+          passes through as a non-fatal executor failure). Otherwise the batch is returned with the
+          failed items marked.
+        
         Args:
             input: Content item or list of content items to process
             ctx: Workflow context
@@ -86,38 +95,68 @@ class ParallelExecutor(BaseExecutor, ABC):
         Returns:
             Content item or list of content items with processed content
         """
-        # Handle list of content items with parallel processing
-        if isinstance(input, list):
-            if self.max_concurrent <= 1:
-                # Sequential processing
-                results = []
-                for doc in input:
-                    result = await self._process_content_item_internal(doc)
-                    results.append(result)
-                return results
-            else:
-                # Parallel processing with concurrency control
-                import asyncio
-                
-                semaphore = asyncio.Semaphore(self.max_concurrent)
-                
-                async def process_with_semaphore(doc: Content) -> Content:
-                    async with semaphore:
-                        return await self._process_content_item_internal(doc)
-                
-                tasks = [process_with_semaphore(doc) for doc in input]
-                results = await asyncio.gather(*tasks)
-                return results
+        items = input if isinstance(input, list) else [input]
+        results: List[Optional[Content]] = [None] * len(items)
+        errors: List[BaseException] = []
+        stopped = False
         
-        # Single content item processing
-        return await self._process_content_item_internal(input)
+        async def run(index: int, doc: Content) -> None:
+            nonlocal stopped
+            if stopped:
+                self._log_item(doc, datetime.now(), "failed", [
+                    "Not processed: an earlier item failed and continue_on_error is false"
+                ])
+                results[index] = doc
+                return
+            result, error = await self._process_content_item_internal(doc)
+            results[index] = result
+            if error is not None:
+                errors.append(error)
+                if not self.continue_on_error:
+                    stopped = True
+        
+        if self.max_concurrent <= 1 or len(items) == 1:
+            for index, doc in enumerate(items):
+                await run(index, doc)
+        else:
+            semaphore = asyncio.Semaphore(self.max_concurrent)
+            
+            async def run_with_semaphore(index: int, doc: Content) -> None:
+                async with semaphore:
+                    await run(index, doc)
+            
+            await asyncio.gather(*(run_with_semaphore(i, doc) for i, doc in enumerate(items)))
+        
+        if errors:
+            logger.warning(
+                f"{self.id}: {len(errors)} of {len(items)} content item(s) failed "
+                f"(continue_on_error={self.continue_on_error}, fail_pipeline_on_error={self.fail_pipeline_on_error})"
+            )
+            if self.fail_pipeline_on_error or not self.continue_on_error:
+                raise errors[0]
+        
+        return results if isinstance(input, list) else results[0]
+    
+    def _log_item(self, content: Content, start_time: datetime, status: str, errors: List[str]) -> None:
+        content.executor_logs.append(ExecutorLogEntry(
+            executor_id=self.id,
+            start_time=start_time,
+            end_time=datetime.now(),
+            status=status,
+            details={},
+            errors=errors
+        ))
     
     async def _process_content_item_internal(
         self,
         content: Content
-    ) -> Content:
+    ) -> tuple:
         """
         Wraps the method process_content_item and adds timeout and error handling.
+        
+        Returns:
+            ``(content, None)`` on success or ``(original content, exception)`` on failure; the
+            item gets a ``completed`` or ``failed`` log entry.
         """
         start_time = datetime.now()
         
@@ -126,37 +165,19 @@ class ParallelExecutor(BaseExecutor, ABC):
                 self.process_content_item(content),
                 timeout=self.timeout_secs
             )
-            
-            result.executor_logs.append(ExecutorLogEntry(
-                executor_id=self.id,
-                start_time=start_time,
-                end_time=datetime.now(),
-                status="completed",
-                details={},
-                errors=[]
-            ))
-            
-            return result
+            self._log_item(result, start_time, "completed", [])
+            return result, None
             
         except Exception as e:
+            if isinstance(e, asyncio.TimeoutError) and not str(e):
+                e = asyncio.TimeoutError(f"{self.id}: processing timed out after {self.timeout_secs}s")
             logger.error(
                 f"Content item failed in executor {self.id}: "
                 f"{content.id.canonical_id if content.id else 'unknown'}: {str(e)}",
                 exc_info=True
-            )            
-            content.executor_logs.append(ExecutorLogEntry(
-                executor_id=self.id,
-                start_time=start_time,
-                end_time=datetime.now(),
-                status="failed",
-                details={},
-                errors=[str(e)]
-            ))
-            
-            if self.fail_pipeline_on_error:
-                raise e
-            else:
-                return content  # Return original content on error"
+            )
+            self._log_item(content, start_time, "failed", [str(e)])
+            return content, e
         
     @abstractmethod
     async def process_content_item(

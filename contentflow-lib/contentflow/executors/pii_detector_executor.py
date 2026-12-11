@@ -7,6 +7,8 @@ from typing import Dict, Any, Optional
 from .azure_openai_agent_executor import AzureOpenAIAgentExecutor
 from ..models import Content
 
+from ..utils.settings_parsing import parse_list_setting
+
 logger = logging.getLogger("contentflow.executors.pii_detector")
 
 
@@ -77,12 +79,13 @@ class PIIDetectorExecutor(AzureOpenAIAgentExecutor):
     ):
         # Extract PII-specific settings
         settings = settings or {}
-        pii_types = settings.get("pii_types", 
-            ["name", "email", "phone", "ssn", "credit_card", "address"])
+        # Lists may be given as YAML lists or comma-separated text
+        pii_types = parse_list_setting(settings.get("pii_types")) or [
+            "name", "email", "phone", "ssn", "credit_card", "address"]
         action = settings.get("action", "detect")
         include_positions = settings.get("include_positions", True)
         confidence_threshold = settings.get("confidence_threshold", 0.7)
-        custom_patterns = settings.get("custom_patterns", None)
+        custom_patterns = parse_list_setting(settings.get("custom_patterns"))
         
         # Build specialized instructions
         instructions = "You are an expert PII (Personally Identifiable Information) detection system. "

@@ -128,7 +128,8 @@ class CosmosDBLookupExecutor(ParallelExecutor):
                 "query_template is required when lookup_mode is 'query'."
             )
 
-        self.field_mappings: Dict[str, str] = self.get_setting("field_mappings", default={})
+        # A mapping or JSON text (the catalog and the web UI store it as JSON text)
+        self.field_mappings: Dict[str, str] = self.get_json_setting("field_mappings", default={}) or {}
         self.partition_key_field: Optional[str] = self.get_setting("partition_key_field", default=None)
         self.output_field: str = self.get_setting("output_field", default="cosmos_lookup_result")
         self.result_mode: str = self.get_setting("result_mode", default="all")

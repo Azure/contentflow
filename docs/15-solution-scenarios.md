@@ -18,7 +18,7 @@ matching sample lives, and how to customise it.
 | 7 | [Web scraping and monitoring](#7-web-scraping-and-monitoring) | API | Web scraper, summarizer |
 | 8 | [Document-set comparison](#8-document-set-comparison) | API | Document-set executors, cross-document comparison |
 | 9 | [Batch and per-document processing](#9-batch-and-per-document-processing) | Vault | `for_each_content` |
-| 10 | [Conditional routing](#10-conditional-routing) | Any | Classifier, `condition`, fan-in |
+| 10 | [Conditional routing](#10-conditional-routing) | Any | Classifier, conditional edges, fan-in |
 
 Before you start:
 
@@ -150,9 +150,8 @@ documents was verified locally with `pdf_extractor` in place of Document Intelli
 | AI Services / Document Intelligence | Azure AI User (granted) or Cognitive Services User on a separate resource |
 | Azure AI Search (yours) | Search Index Data Contributor; service API access set to RBAC or *both* |
 
-**Samples.** [`samples/14-gpt-rag-ingestion`](../contentflow-lib/samples/14-gpt-rag-ingestion) and the web UI
-template *GPT-RAG Document Ingestion* (Content Understanding variant). The sample's embedding step reads a
-`text` field that the previous steps do not produce; use scenario 2's pattern for per-chunk vectors.
+**Samples.** [`samples/14-gpt-rag-ingestion`](../contentflow-lib/samples/14-gpt-rag-ingestion) (this pipeline with
+`samples/.env` variables) and the web UI template *GPT-RAG Document Ingestion* (Content Understanding variant).
 
 **Customise.**
 
@@ -164,7 +163,8 @@ template *GPT-RAG Document Ingestion* (Content Understanding variant). The sampl
 - Use `${keyvault:<name>}` with `ai_search_credential_type: azure_key_credential` only if the search service
   cannot use Entra ID.
 - Re-indexing a changed blob uses `mergeOrUpload` with deterministic ids; deletions are not propagated — plan a
-  periodic clean-up job or an `index_action_type: delete` pipeline.
+  periodic clean-up job, or a pipeline with the same mappings and `index_action_type: delete` fed with the items to
+  remove.
 
 ---
 
@@ -407,9 +407,10 @@ Content-Type: application/json
 | Storage account | Storage Blob Data Contributor (granted) |
 | AI Services (chat deployment) | Azure AI User (granted) |
 
-**Samples.** [`06-ai-analysis`](../contentflow-lib/samples/06-ai-analysis) (one folder per AI executor) and
-[`15-document-analysis`](../contentflow-lib/samples/15-document-analysis). Note that sample 15 passes lists to
-`string` settings such as `entity_types`; use comma-separated strings as above.
+**Samples.** [`06-ai-analysis`](../contentflow-lib/samples/06-ai-analysis) (one folder per AI executor),
+[`15-document-analysis`](../contentflow-lib/samples/15-document-analysis) (blob discovery + three parallel
+analyses) and [`32-parallel-processing`](../contentflow-lib/samples/32-parallel-processing) (four parallel analyses of a
+local PDF). List settings such as `entity_types` and `pii_types` accept YAML lists or comma-separated text.
 
 **Customise.**
 
@@ -583,16 +584,14 @@ item has `data.row_data` (column → value), `data.headers`, `data.row_index`, `
 **Samples.** [`10-table-row-splitter`](../contentflow-lib/samples/10-table-row-splitter),
 [`11-excel-extractor`](../contentflow-lib/samples/11-excel-extractor),
 [`12-field-transformation`](../contentflow-lib/samples/12-field-transformation),
-[`16-spreadsheet-pipeline`](../contentflow-lib/samples/16-spreadsheet-pipeline). Sample 16's YAML uses
-several settings that are not in the catalog (for example `table_format` on `excel_extractor`, `output_mode`
-and `key_field` on `table_row_splitter`) and a `sheets.0.table` path that dot-path lookup cannot resolve; follow
-the YAML above instead.
+[`16-spreadsheet-pipeline`](../contentflow-lib/samples/16-spreadsheet-pipeline) (one worksheet → one record per row,
+runs locally).
 
 **Customise.**
 
 - Excel: `word_tables` treats every table in `excel_output.tables` as one table and uses the **first** table's
-  header row for all of them. For workbooks whose sheets have different columns, export sheets to CSV or write a
-  small custom executor ([Custom executors](08-custom-executors.md)).
+  header row for all of them. For workbooks whose sheets have different columns, split one sheet at a time with a
+  numeric path segment — `table_field: excel_output.tables.1.data`, `table_format: list_of_lists` (sample 16).
 - Rename or reshape columns with `field_mapper` (`mappings`, `case_transform: snake`) and keep only required
   columns with `field_selector` (`mode: include`).
 - Enrich each row from reference data with `cosmos_db_lookup`, or validate rows with `azure_openai_agent`
@@ -608,12 +607,11 @@ documents relate to each other — for due diligence, expertise location or impa
 into a graph store.
 
 > [!NOTE]
-> **Experimental sample.** [`samples/17-knowledge-graph`](../contentflow-lib/samples/17-knowledge-graph) uses
-> `knowledge_graph_entity_extractor`, `knowledge_graph_writer`, `knowledge_graph_query` and
-> `knowledge_graph_enrichment`. These executors are **not registered in the catalog**, are not exported by
-> `contentflow.executors`, and do not import in the current code (they depend on a missing
-> `contentflow.connectors.ai_inference_connector`). They cannot be used in deployed pipelines. The pattern below
-> uses supported executors.
+> [`samples/17-knowledge-graph`](../contentflow-lib/samples/17-knowledge-graph) runs this pattern locally and merges
+> the per-document graphs into one graph file. The preview Gremlin executors in the library
+> (`knowledge_graph_entity_extractor`, `knowledge_graph_writer`, `knowledge_graph_query`,
+> `knowledge_graph_enrichment`) import but are **not registered in the catalog** and are not supported in deployed
+> pipelines.
 
 ```mermaid
 flowchart LR
@@ -728,22 +726,22 @@ Content-Type: application/json
 
 The scraper emits one item per page (`id.canonical_id` = URL) with `data.web_scraping_output.url`, `title`,
 `extracted_fields` (first match of each CSS selector; `selector@attribute` reads an attribute) and optional
-`html`/screenshot fields. `start_urls` and `link_patterns` are comma-separated strings; only patterns containing
-`*` are applied.
+`html`/screenshot fields. `start_urls` and `link_patterns` take YAML lists or comma-separated text; in
+`link_patterns`, `*` matches any characters and a pattern without `*` must match the whole URL. `render_js: true`
+waits for network idle (up to 15 seconds) so client-rendered content is present.
 
 **Deployment considerations.**
 
-- The container images install the `playwright` Python package but not a browser. Add
-  `playwright install --with-deps chromium` to the API (and worker) Dockerfile before using `web_scraper` in a
-  deployed environment ([Packaging and deployment](08-custom-executors.md#packaging-and-deployment)).
+- `web_scraper` needs a Chromium browser in the API (and worker) image
+  (`playwright install --with-deps chromium`; see [Packaging and deployment](08-custom-executors.md#packaging-and-deployment)).
 - Run it through the API, not a vault: the worker treats `web_scraper` (category `input`) as a crawler and fails
   because it is not an `InputExecutor`. The API rejects `url` keys in `inputs.content.data`, hence the
   `${inputs.start_urls}` parameter.
 - Private mode requires outbound internet egress for the target sites through your hub firewall or NAT.
 - Respect site terms of use and robots policies; keep `rate_limit` low.
 
-**Samples.** [`18-web-scraping`](../contentflow-lib/samples/18-web-scraping) (the YAML files there use
-`url_pattern` and YAML lists, which the catalog does not accept; use the settings above).
+**Samples.** [`18-web-scraping`](../contentflow-lib/samples/18-web-scraping) (single page with screenshot, crawling,
+multi-domain patterns, news aggregation, element screenshots; needs Chromium and internet access).
 
 ---
 
@@ -845,7 +843,7 @@ fields), `data.field_aggregations.aggregations.<output_key>` and `data.cross_doc
 [`21-document-set-comparison`](../contentflow-lib/samples/21-document-set-comparison) (AI comparison),
 [`22-document-set-dynamic`](../contentflow-lib/samples/22-document-set-dynamic) (one run per folder, orchestrated
 by the script), [`23-inline-document-set`](../contentflow-lib/samples/23-inline-document-set)
-(`for_each_content`). Sample 21 uses `type: sub-pipeline`, which is not registered — use `for_each_content`.
+(`for_each_content`). Sample 21 runs the per-document step as a `subpipeline`.
 
 **Customise.**
 
@@ -920,7 +918,7 @@ How it scales: the worker's source process lists new blobs since the last checkp
 batch of 10; content workers (`NUM_PROCESSING_WORKERS` per replica) take tasks in parallel; inside a task,
 `for_each_content` runs four documents at a time. A document that fails is returned with a `failed` log entry
 (`continue_on_error: true`) and the batch completes. The per-item chain was verified locally with local
-executors; `${execution.*}` is not used because vault runs do not substitute it.
+executors.
 
 | Azure resource | Role |
 |---|---|
@@ -929,19 +927,20 @@ executors; `${execution.*}` is not used because vault runs do not substitute it.
 
 **Samples.** [`02-batch-processing`](../contentflow-lib/samples/02-batch-processing),
 [`23-inline-document-set`](../contentflow-lib/samples/23-inline-document-set) (`for_each_content`),
-[`19-sub-pipelines`](../contentflow-lib/samples/19-sub-pipelines). Samples
-[`27-subpipeline-processing`](../contentflow-lib/samples/27-subpipeline-processing) and
-[`28-advanced-batch`](../contentflow-lib/samples/28-advanced-batch) and the root-level `*subworkflow*.yaml` files
-describe executors (`subworkflow`, `batch_processor`, `filter_processor`, `batch_aggregator`) that are not in the
-catalog; they are kept for history only.
+[`19-sub-pipelines`](../contentflow-lib/samples/19-sub-pipelines) (nested sub-pipelines),
+[`27-subpipeline-processing`](../contentflow-lib/samples/27-subpipeline-processing) (page-level processing in a
+sub-pipeline), [`28-advanced-batch`](../contentflow-lib/samples/28-advanced-batch) (`for_each_content` with step
+conditions, merge and aggregation) and the root-level
+[`batch_subworkflow_example.yaml`](../contentflow-lib/samples/batch_subworkflow_example.yaml) — all run locally.
 
 **Customise.**
 
 - Throughput ≈ worker replicas × `NUM_PROCESSING_WORKERS` × `for_each_content.max_concurrent` × step
   concurrency. Start low and raise it while watching service throttling (HTTP 429) in Application Insights
   ([Operations](11-operations.md)).
-- Library-only alternative: a `subpipeline` step in a multi-pipeline file
-  ([Pipeline authoring](06-pipeline-authoring.md#subpipeline-library-only)); not supported by the worker or API.
+- To reuse the per-document chain in several pipelines or branches, declare it under `subpipelines:` and call
+  it with a `subpipeline` step ([Pipeline authoring](06-pipeline-authoring.md#subpipeline)); the step after it runs
+  once per batch.
 - Need per-run grouping instead of polling? Trigger the API with up to 100 items per call.
 
 ---
@@ -954,7 +953,9 @@ extract invoice fields, review contract clauses, and only summarise the rest —
 ```mermaid
 flowchart LR
     retrieve[content_retriever] --> extract[pdf_extractor] --> classify[content_classifier]
-    classify --> inv[azure_openai_agent<br/>if invoice] & con[azure_openai_agent<br/>if contract] & other[text_summarizer<br/>otherwise]
+    classify -- "invoice" --> inv[azure_openai_agent<br/>invoice fields]
+    classify -- "contract" --> con[azure_openai_agent<br/>contract review]
+    classify -- "otherwise" --> other[text_summarizer]
     inv & con & other --> merge[fan_in_aggregator] --> save[azure_blob_output]
 ```
 
@@ -979,7 +980,6 @@ pipeline:
     - id: invoice_fields
       type: azure_openai_agent
       settings:
-        condition: "data.classification.category == 'invoice'"
         input_field: pdf_output.text
         output_field: invoice
         parse_response_as_json: true
@@ -989,7 +989,6 @@ pipeline:
     - id: contract_review
       type: azure_openai_agent
       settings:
-        condition: "data.classification.category == 'contract'"
         input_field: pdf_output.text
         output_field: contract_review
         parse_response_as_json: true
@@ -999,7 +998,6 @@ pipeline:
     - id: summary_only
       type: text_summarizer
       settings:
-        condition: "data.classification.category != 'invoice' and data.classification.category != 'contract'"
         input_field: pdf_output.text
         output_field: summary
     - id: merge
@@ -1017,8 +1015,13 @@ pipeline:
     - from: extract
       to: classify
     - from: classify
-      to: [invoice_fields, contract_review, summary_only]
-      type: parallel
+      to:
+        - target: invoice_fields
+          condition: "data.classification.category == 'invoice' and data.classification.confidence >= 0.6"
+        - target: contract_review
+          condition: "data.classification.category == 'contract'"
+        - target: summary_only
+          default: true
     - from: [invoice_fields, contract_review, summary_only]
       to: merge
       type: join
@@ -1026,27 +1029,30 @@ pipeline:
       to: save
 ```
 
-How routing works: every branch receives every item; the `condition` makes each branch process only its items
-and pass the others through unchanged; `fan_in_aggregator` merges the branches per item (`id.canonical_id`),
-so each item ends up with exactly one of `invoice`, `contract_review` or `summary`. The single-label classifier
-writes `{"category": ..., "confidence": ...}` to `data.classification`. The same mechanics were verified locally
-with file-type conditions (see the [multi-format example](06-pipeline-authoring.md#parallel-processing-fan-out-and-fan-in)).
+How routing works: the conditional edges send each item only to the branch whose condition matches; the
+`default: true` target receives every item that matches neither condition (including low-confidence invoices).
+Every branch receives a list — possibly empty — so the join into `fan_in_aggregator` always completes and each
+item ends up with exactly one of `invoice`, `contract_review` or `summary`, without paying for the branches it
+skipped. The single-label classifier writes `{"category": ..., "confidence": ...}` to `data.classification`. The
+routing mechanics were verified locally with file-type conditions
+([`samples/conditional_routing.yaml`](../contentflow-lib/samples/conditional_routing.yaml)).
 
 | Azure resource | Role |
 |---|---|
 | Storage account | Storage Blob Data Contributor (granted) |
 | AI Services (chat deployment) | Azure AI User (granted) |
 
-**Samples.** The web UI template *GPT-RAG Document Ingestion* routes by `id.metadata.content_type`.
-[`samples/44-conditional-routing`](../contentflow-lib/samples/44-conditional-routing) and the root-level
-`conditional_routing.yaml` use conditional edges, `custom_ai_prompt` and `document_intelligence_extractor`, none
-of which exist in the current engine; follow the pattern above.
+**Samples.** [`samples/44-conditional-routing`](../contentflow-lib/samples/44-conditional-routing) (this pattern
+on local PDFs) and [`samples/conditional_routing.yaml`](../contentflow-lib/samples/conditional_routing.yaml)
+(file-type routing into sub-pipelines, no Azure). The web UI template *GPT-RAG Document Ingestion* routes by
+`id.metadata.content_type` with step conditions.
 
 **Customise.**
 
 - Route on file type (`id.filename regex_match '(?i)\.pdf$'`), blob metadata
-  (`id.metadata.content_type == 'application/pdf'`), language (`summary_data.*` from `language_detector`) or a
-  confidence threshold (`data.classification.confidence >= 0.8`).
+  (`id.metadata.content_type == 'application/pdf'`), language (`data.language.language == 'fr'` after
+  `language_detector`) or a confidence threshold (`data.classification.confidence >= 0.8`); group conditions with
+  parentheses and `not` ([expression syntax](06-pipeline-authoring.md#expression-syntax)).
 - Add a low-confidence branch that writes to a review folder for human-in-the-loop handling.
-- Check the [condition syntax limitations](06-pipeline-authoring.md#expression-syntax) — for example, avoid
-  `in` on field names that contain the letters `in`.
+- Put a longer per-type chain into a [sub-pipeline](06-pipeline-authoring.md#subpipeline) and make it the edge's
+  target.

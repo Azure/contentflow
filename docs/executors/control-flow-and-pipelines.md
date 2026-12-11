@@ -17,9 +17,10 @@ Back to the [executor reference](../07-executor-reference.md)
 | Need | Use | Works in hosted runs (API and worker) |
 |---|---|---|
 | Skip a step for some items | `condition` on that step ([common settings](../07-executor-reference.md#common-settings)) | Yes |
+| Send each item to one of several branches | Conditional edges (`to: [{target, condition}, {target, default: true}]`) ([Pipeline authoring](../06-pipeline-authoring.md#conditional-edges)) | Yes |
 | Run independent steps concurrently on the same items, then continue | `edges` with `type: parallel` and `type: join` → `fan_in_aggregator` | Yes |
 | Run a short chain of steps per item with bounded concurrency and per-item isolation of failures | `for_each_content` | Yes |
-| Reuse a whole named pipeline inside another | `subpipeline` | **No** — library runs with a multi-pipeline file only |
+| Reuse a named chain of steps inside another pipeline | `subpipeline` | Yes — sub-pipeline under the pipeline's `subpipelines:` key or inline |
 | A named no-op node (start, join target, placeholder) | `pass_through` | Yes |
 
 ## Pass Through (`pass_through`)
@@ -113,7 +114,8 @@ pipeline:
 **Notes and gotchas**
 
 - Within one process, parallel branches receive the **same `Content` objects**, so branches write into the same items concurrently. Give every branch its own `output_field`. Shared `summary_data` keys (both chunkers above write `chunks_created`) end up with whichever branch wrote last.
-- `condition` is not evaluated by this executor's join handler; `enabled: false` passes the input through.
+- `condition` is not evaluated by this executor's join handler. With `enabled: false` the join is connected directly to the next step when possible; otherwise the step stays as a pass-through.
+- Branches fed by conditional edges always deliver a list (possibly empty), so the join completes even when no item took a branch.
 - The `duplicate_field_merge_strategy` setting mentioned in the source docstring is not implemented.
 
 ## For Each Content (`for_each_content`)
@@ -163,7 +165,7 @@ pipeline:
             type: recursive_text_chunker
             settings:
               input_field: pdf_output.text
-              separators: ".\n ,"
+              separators: ["\n\n", "\n", ". ", " "]
           - id: summarize
             type: text_summarizer
             settings:
@@ -178,7 +180,7 @@ pipeline:
 
 **Notes and gotchas**
 
-- Inner steps are invoked directly, bypassing the normal executor wrapper: their `enabled` and `condition` settings are **ignored** — a step with `enabled: false` still runs (verified). Put conditions on the `for_each_content` executor itself or split the chain.
+- Inner steps honour their own settings: a step with `enabled: false` is skipped (and not created, so it may lack required settings), and a step's `condition` is evaluated per item — non-matching items skip that step unchanged and get a `skipped` log entry (`<for_each_id>.<step_id>`).
 - **Failure handling.** A failing step fails that item. With `continue_on_error: true` (default) the original item is passed through with a `failed` log entry. With `continue_on_error: false` the error propagates, but because this executor's catalog default is `fail_pipeline_on_error: false`, the run still completes and the batch moves on as it was when the error occurred (items are modified in place, so earlier steps' results remain; verified). To make one bad item fail the run, set both `continue_on_error: false` and `fail_pipeline_on_error: true`.
 - `timeout_per_item_secs` covers all steps for one item; inner `ParallelExecutor` steps also apply their own `timeout_secs`.
 - Steps are resolved from the library's default `executor_catalog.yaml`, not from a custom catalog passed to the pipeline factory.
@@ -186,53 +188,58 @@ pipeline:
 
 ## Sub-pipeline (`subpipeline`)
 
-**Type:** `subpipeline` · **Catalog category:** `pipeline` · **Implementation:** built into the pipeline factory ([pipeline_factory.py](../../contentflow-lib/contentflow/pipeline/pipeline_factory.py))
+**Type:** `subpipeline` · **Catalog category:** `pipeline` · **Class:** `SubPipelineExecutor` (BaseExecutor) · **Source:** [subpipeline_executor.py](../../contentflow-lib/contentflow/executors/subpipeline_executor.py)
 
-Embeds another pipeline defined in the **same YAML file** (`pipelines:` list) as a single step, wrapped in the Agent Framework `WorkflowExecutor`. The catalog entry has no settings schema; the pipeline factory reads these settings directly:
+Runs another pipeline as a single step. The nested pipeline is built from a definition in the same YAML document — under the current pipeline's `subpipelines:` key (works in every host), in the document's `pipelines:` list, or inline under `settings.pipeline` — and runs once per incoming batch. Only the outputs of the nested pipeline's **final** executors are passed on, so the next step runs once per batch.
+
+**When to use:** to reuse or encapsulate a named chain of steps (for example one extraction chain shared by several branches, or a type-specific branch behind a [conditional edge](../06-pipeline-authoring.md#conditional-edges)). For per-item chains with bounded concurrency and per-item failure isolation, [`for_each_content`](#for-each-content-for_each_content) is usually simpler.
+
+**Reads / Writes:** whatever the nested pipeline reads and writes; the step adds no fields of its own.
+
+**Common settings** ([semantics](../07-executor-reference.md#common-settings)): `enabled` (`true`), `condition`, `fail_pipeline_on_error` (`true`), `debug_mode` (`false`).
 
 | Setting | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `pipeline` | string | — | **yes** | Name of the pipeline (in the same file) to run as this step. |
-| `max_iterations` | integer | `100` | no | Superstep limit for the nested workflow. |
-| `allow_direct_output` | boolean | `false` | no | `false`: outputs of the nested pipeline are sent to the next executor in the parent. `true`: they become outputs of the parent workflow and are not sent downstream. |
+| `pipeline` | string | — | no | Name of the nested pipeline (defined under 'subpipelines' of this pipeline or in the document's 'pipelines' list), or an inline pipeline definition (mapping with executors and execution_sequence or edges) |
+| `pipeline_id` | string | — | no | ID of a saved pipeline; resolved by the API/worker under the same approval rules. Takes precedence over 'pipeline', which is then only a display name. Library runs need the pipeline defined in the document instead. |
+| `max_iterations` | integer | `100` | no | Maximum supersteps of the nested pipeline. Minimum: 1. |
+| `allow_direct_output` | boolean | `false` | no | Emit the nested pipeline's result as pipeline output only, without sending it to the next executor |
 
-**Example — library run with a multi-pipeline file** (verified locally)
+**Example — sub-pipeline declared under `subpipelines:`** (runs in the library, through the API and in a vault; verified locally)
 
 ```yaml
-pipelines:
-  - name: extract_and_chunk
-    executors:
-      - id: extract
-        type: pdf_extractor
-      - id: chunk
-        type: recursive_text_chunker
-        settings:
-          input_field: pdf_output.text
-    execution_sequence: [extract, chunk]
-
-  - name: main
-    executors:
-      - id: retrieve
-        type: content_retriever
-        settings:
-          temp_folder: ./tmp/contentflow
-      - id: per_document
-        type: subpipeline
-        settings:
-          pipeline: extract_and_chunk
-    execution_sequence: [retrieve, per_document]
-```
-
-```python
-from contentflow.pipeline import PipelineExecutor
-
-async with PipelineExecutor.from_config_file(config_path="pipelines.yaml", pipeline_name="main") as runner:
-    result = await runner.execute(items)
+pipeline:
+  name: main
+  subpipelines:
+    - name: extract_and_chunk
+      executors:
+        - id: extract
+          type: pdf_extractor
+        - id: chunk
+          type: recursive_text_chunker
+          settings:
+            input_field: pdf_output.text
+      execution_sequence: [extract, chunk]
+  executors:
+    - id: retrieve
+      type: content_retriever
+      settings:
+        blob_storage_account: "${BLOB_STORAGE_ACCOUNT_NAME}"
+        blob_container_name: "${BLOB_STORAGE_CONTAINER_NAME}"
+    - id: per_document
+      type: subpipeline
+      settings:
+        pipeline: extract_and_chunk
+    - id: done
+      type: pass_through
+  execution_sequence: [retrieve, per_document, done]
 ```
 
 **Notes and gotchas**
 
-- **Not available in hosted runs.** The API execution runner and the worker load a single pipeline definition, so a `subpipeline` step fails at build time with `Subworkflow '<name>' not found in pipelines configuration` (verified). Use [`for_each_content`](#for-each-content-for_each_content) for pipelines that run in a deployment.
-- **Every nested output is forwarded.** Each executor inside the nested pipeline emits an output, and with `allow_direct_output: false` each of those outputs is sent to the parent's next executor — a step after a three-step sub-pipeline runs three times (verified locally). Make the sub-pipeline the last step, or make the following steps idempotent.
-- The type must be exactly `subpipeline`; some older samples use `sub-pipeline`, which is rejected as an unknown type.
-- `enabled: false` is not honoured for this type, and the step's settings are not validated against the catalog.
+- **Where the definition can live.** `subpipelines:` inside the `pipeline:` definition, the other pipelines of a `pipelines:` document (the API and worker pass the selected pipeline together with its siblings), or inline (`pipeline: {executors: [...], execution_sequence: [...]}`, also usable as a `for_each_content` step).
+- **Saved pipelines (`pipeline_id`).** The web UI's sub-pipeline node references another saved pipeline with `pipeline_id` (and writes its display name to `pipeline`). `pipeline_id` takes precedence: the API and worker resolve it under the same rules as the pipeline itself — it must exist and be enabled and, when approval is required, its approved revision is used — and fill its `${execution.*}` placeholders with the parent run's values; a referenced pipeline may not use `${inputs.*}`, nesting is limited to five levels and cycles are rejected. The API freezes the resolved revisions on the execution record (see [API reference](../09-api-reference.md)). Library runs have no resolver, so a `pipeline_id` step fails the build (*pipeline_id references are resolved by the API/worker; define the pipeline in the document for library runs*).
+- `type: sub-pipeline` is accepted as an alias of `subpipeline`. Sub-pipeline cycles (a pipeline that reaches itself) fail the build.
+- With several final executors in the nested pipeline (unjoined branches), their outputs are concatenated into one list.
+- `allow_direct_output: true` makes the nested result a pipeline output only (nothing is sent to the next step).
+- Executors inside the sub-pipeline keep their own error handling; if the nested run fails, this step fails according to its `fail_pipeline_on_error`.

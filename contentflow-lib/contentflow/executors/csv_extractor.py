@@ -88,13 +88,9 @@ class CSVExtractorExecutor(ParallelExecutor):
         self.content_field = self.get_setting("content_field", default="content")
         self.temp_file_field = self.get_setting("temp_file_path_field", default="temp_file_path")
         self.output_field = self.get_setting("output_field", default="csv_output")
-        # Whitespace delimiters (e.g. "\t" for TSV) are valid, so they bypass get_setting's stripping
-        raw_delimiter = self.settings.get("delimiter")
-        if isinstance(raw_delimiter, str) and raw_delimiter != "" and raw_delimiter.strip() == "":
-            self.delimiter = raw_delimiter
-        else:
-            self.delimiter = self.get_setting("delimiter", default=",")
-        self.quotechar = self.get_setting("quotechar", default='"')
+        # Whitespace delimiters (a tab for TSV, typed as "\t" or a real tab) are kept as they are
+        self.delimiter = self.get_setting("delimiter", default=",", strip=False, unescape=True)
+        self.quotechar = self.get_setting("quotechar", default='"', strip=False, unescape=True)
         self.has_header = self.get_setting("has_header", default=True)
         self.encoding = self.get_setting("encoding", default="utf-8")
         self.max_rows = self.get_setting("max_rows", default=0)

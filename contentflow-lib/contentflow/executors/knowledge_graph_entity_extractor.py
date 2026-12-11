@@ -196,7 +196,7 @@ Return only valid JSON. Ensure all IDs are unique and use lowercase with hyphens
             Content with extracted entities in knowledge_graph_entities field
         """
         try:
-            logger.info(f"Extracting knowledge graph entities from content: {content.content_id}")
+            logger.info(f"Extracting knowledge graph entities from content: {content.id.canonical_id}")
             
             # Get AI connector
             connector = await self._get_connector()
@@ -260,7 +260,7 @@ Return only valid JSON. Ensure all IDs are unique and use lowercase with hyphens
             for entity in entities:
                 if "properties" not in entity:
                     entity["properties"] = {}
-                entity["properties"]["source_document_id"] = content.content_id
+                entity["properties"]["source_document_id"] = content.id.canonical_id
                 entity["properties"]["source_document_title"] = content.title or "Untitled"
             
             # Store in content
@@ -277,14 +277,14 @@ Return only valid JSON. Ensure all IDs are unique and use lowercase with hyphens
             
             logger.info(
                 f"Extracted {len(entities)} entities and {len(relationships)} relationships "
-                f"from content {content.content_id}"
+                f"from content {content.id.canonical_id}"
             )
             
             return content
             
         except json.JSONDecodeError as e:
             logger.error(
-                f"Failed to parse AI response as JSON for content {content.content_id}: {e}\n"
+                f"Failed to parse AI response as JSON for content {content.id.canonical_id}: {e}\n"
                 f"Response: {response_text[:500]}"
             )
             content.summary_data[self.output_field] = {
@@ -295,7 +295,7 @@ Return only valid JSON. Ensure all IDs are unique and use lowercase with hyphens
             return content
             
         except Exception as e:
-            logger.error(f"Error extracting entities from content {content.content_id}: {e}")
+            logger.error(f"Error extracting entities from content {content.id.canonical_id}: {e}")
             if self.fail_on_error:
                 raise
             

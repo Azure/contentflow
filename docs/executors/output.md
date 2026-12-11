@@ -33,7 +33,7 @@ Serialises each item — the whole `Content` object or one field of `data` — t
 | `path_template` | string | `"{executor_id}/{year}/{month}/{day}/"` | no | Path pattern for organizing blobs (supports content {field}, date variables: {year}, {month}, {day} and special variables {executor_id}, {timestamp}) |
 | `filename_template` | string | `"{id.unique_id}_{timestamp}.json"` | no | Filename pattern (supports content {field} placeholders, date variables: {year}, {month}, {day} and special variables {timestamp}) |
 | `content_field` | string | — | no | Field containing content data to write (null = write entire Content item). Must be a field in the 'content.data' dictionary. |
-| `metadata_fields` | string | — | no | Content fields to store as blob metadata, comma separated (null = no metadata) |
+| `metadata_fields` | array | — | no | Content fields to store as blob metadata, as a list or comma-separated text of field paths (null = no metadata) |
 | `compression` | string | — | no | Compression type for blob content. Options: `gzip`, `zip`. |
 | `overwrite_existing` | boolean | `true` | no | Whether to overwrite existing blobs |
 | `add_timestamp` | boolean | `true` | no | Add written_at timestamp to blob metadata |
@@ -53,7 +53,7 @@ Serialises each item — the whole `Content` object or one field of `data` — t
 
 Values have `/` and `\` replaced by `_` (so `{document_id}`, a URL, becomes one long segment — prefer `{id.unique_id}` or `{id.filename}`). Unknown placeholders become `unknown`.
 
-**Execution-scoped paths with `${execution.id}`.** When a pipeline runs through the API (`POST /api/pipelines/{id}/execute`), the API replaces `${execution.id}` and `${execution.pipeline_id}` anywhere in the definition before the run, which lets you write every execution's output to its own folder. This substitution happens only in the API execution runner: vault pipelines run by the worker and library runs leave the text unchanged, and the blob executor then renders it as `$unknown`. For vault pipelines use `{date}`, `{executor_id}` and item fields instead.
+**Execution-scoped paths with `${execution.id}`.** `${execution.id}` and `${execution.pipeline_id}` are replaced anywhere in the definition before the run, which lets you write every execution's output to its own folder: by the API with the execution id, by the vault worker with the vault execution id, and in library runs with a new UUID per `execute()` call (or the `execution_id` you pass to `PipelineExecutor`) and the pipeline name.
 
 **Azure prerequisites:** **Storage Blob Data Contributor** on the target container or account (granted by a ContentFlow deployment on its own storage account). The container must already exist. With `credential_type: azure_key_credential`, `credential_key` must be a secret reference. In private mode the account must be reachable through a private endpoint.
 
@@ -130,7 +130,7 @@ pipeline:
 
 **Notes and gotchas**
 
-- `metadata_fields` (known issue): the comma-separated string is iterated character by character, so no item fields are written as blob metadata; only `written_at` (from `add_timestamp`) is set.
+- `metadata_fields` takes a YAML list or comma-separated text of field paths (`title, id.filename, summary_data.pages_processed`); dots become `_` in metadata names and values are written as strings. `written_at` is added when `add_timestamp` is `true`.
 - When writing whole items, raw bytes in `data` (for example `data.content` from a retriever) are decoded as UTF-8 with replacement characters, and base64 images inflate the JSON. Remove them first with [`field_selector`](transformation.md#field-selector-field_selector) or write a single `content_field`.
 - With `overwrite_existing: false`, an existing blob makes that item fail.
 - `compression: zip` stores a single entry named `content.json`.
@@ -164,8 +164,8 @@ Maps fields from each item (or from each element of a chunk list) to index field
 | `ai_search_index` | string | — | **yes** | Name of the Azure AI Search index to write to |
 | `index_mode` | string | `"chunks"` | no | Index entire document or chunks separately. Options: `document`, `chunks`. |
 | `chunk_iterator_field` | string | `"chunks"` | no | Field containing list of chunks when indexing in 'chunks' mode |
-| `content_to_index_mappings` | object | `"None"` | no | JSON configuration for field mappings between source data and search index |
-| `index_action_type` | string | `"mergeOrUpload"` | no | Azure Search action type for indexing. Options: `upload`, `merge`, `mergeOrUpload`, `delete`. |
+| `content_to_index_mappings` | object | — | no | Source field path -> index field name mappings, as a YAML mapping or JSON text (required). In chunks mode, chunk fields win over item fields. |
+| `index_action_type` | string | `"mergeOrUpload"` | no | Azure AI Search index action for every document: upload (replace), merge (update existing documents only), mergeOrUpload, or delete (only the key field is used). Options: `upload`, `merge`, `mergeOrUpload`, `delete`. |
 | `batch_size` | integer | `100` | no | Number of documents to index per batch. Range: 1–1000. |
 | `add_timestamp` | boolean | `true` | no | Add indexed_at timestamp to documents |
 | `max_retries` | integer | `3` | no | Maximum retry attempts for failed indexing. Range: 0–10. |
@@ -191,7 +191,7 @@ pipeline:
       type: recursive_text_chunker
       settings:
         input_field: pdf_output.text
-        separators: ".\n ,"
+        separators: ["\n\n", "\n", ". ", " "]
     - id: chunk_items
       type: table_row_splitter
       settings:
@@ -230,10 +230,10 @@ pipeline:
 
 **Notes and gotchas**
 
-- `content_to_index_mappings` must be a **JSON string** and is required in practice: the catalog default is the literal string `"None"`, which fails JSON parsing, and a YAML map is rejected with `'content_to_index_mappings' must be a JSON string`.
+- `content_to_index_mappings` is required and takes a YAML mapping or JSON text; without it executor creation fails with a clear error.
 - Only `id.unique_id`, `id.canonical_id` and `id.filename` are available from the identifier. Map other identifier fields into `data` first with [`field_mapper`](transformation.md#field-mapper-field_mapper) `source_id_mappings`.
 - AI Search keys allow only letters, digits, `_`, `-` and `=`. Do not map `id.canonical_id` (a URL) to the key field.
-- `index_action_type` supports `upload` and `mergeOrUpload`; `merge` and `delete` log a warning and fall back to `mergeOrUpload`. Deleting documents for removed source files is not handled — plan an index clean-up process.
+- `index_action_type` is sent as the action of every document: `upload` (replace), `merge` (update fields of existing documents; missing documents fail), `mergeOrUpload` (default) or `delete` (only the key field is used). A pipeline with `index_action_type: delete` over the same mappings removes the documents of the given items; propagating deletions of source files still needs a process that feeds those items.
 - `chunk_iterator_field` is a top-level key (no dot paths). In chunk mode `add_timestamp` is not applied.
 - `timeout_secs` (catalog default 30 s) bounds indexing of one item including all its batches and retries; raise it for items with many chunks.
 - A partial success response (HTTP 207) is treated as a failure for the whole batch and retried.

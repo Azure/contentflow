@@ -110,7 +110,7 @@ class PowerPointExtractorExecutor(ParallelExecutor):
         self.temp_file_field = self.get_setting("temp_file_path_field", default="temp_file_path")
         self.output_field = self.get_setting("output_field", default="pptx_output")
         self.image_output_mode = self.get_setting("image_output_mode", default="base64")
-        self.slide_separator = self.get_setting("slide_separator", default="\n\n---\n\n")
+        self.slide_separator = self.get_setting("slide_separator", default="\n\n---\n\n", strip=False, unescape=True)
         self.include_slide_layouts = self.get_setting("include_slide_layouts", default=False)
         
         # Validate image output mode

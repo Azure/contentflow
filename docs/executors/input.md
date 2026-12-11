@@ -23,7 +23,7 @@ Back to the [executor reference](../07-executor-reference.md) · Related: [Pipel
 | Public web content | `web_scraper` | Headless Chromium crawl; produces one item per page. |
 
 > [!IMPORTANT]
-> Downloaded files are written to `temp_folder` (default `./tmp/contentflow`, relative to the process working directory) and are not deleted after the run. The API and worker images run as a non-root user (UID 10001) and the application directory is owned by root, so in hosted pipelines set `temp_folder` to a writable location such as `/tmp/contentflow`. Container local storage is ephemeral; plan for the size of the largest batch.
+> Downloaded files are written to `temp_folder` — by default `<system temp dir>/contentflow` (`/tmp/contentflow` in the containers, writable by the non-root user) — with a unique name per item, and are **deleted when the pipeline run ends** (set `cleanup_temp_files: false` to keep them, for example while debugging locally). `data.temp_file_path` is therefore only meaningful during the run. Container local storage is ephemeral; plan for the size of the largest batch.
 
 ## Azure Blob Input Discovery (`azure_blob_input_discovery`)
 
@@ -60,16 +60,16 @@ In `virtual_folders` mode each item has `id.canonical_id` `folder://<container>/
 | `discover_mode` | string | `"files"` | no | Discovery mode: 'files' returns one Content per blob (default), 'virtual_folders' returns one Content per unique immediate subfolder under the prefix. Options: `files`, `virtual_folders`. |
 | `prefix_from_input_field` | string | — | no | Dot-separated field path in incoming Content's data to use as dynamic prefix (e.g., 'folder_prefix'). Overrides static prefix setting when set. |
 | `prefix` | string | — | no | Blob path prefix filter (e.g., 'documents/2024/'). Empty means root. |
-| `file_extensions` | string | — | no | File extensions to include as a comma-separated list (e.g., '.pdf,.docx,.txt'). Empty means all files. |
+| `file_extensions` | array | — | no | File extensions to include, as a list or comma-separated text (e.g., '.pdf,.docx,.txt'); case-insensitive, spaces ignored. Empty means all files. |
 | `max_depth` | integer | `0` | no | Maximum folder depth to traverse (0 = unlimited). Minimum: 0. |
-| `max_results` | integer | `0` | no | Maximum number of blobs to return (0 = unlimited). Minimum: 0. |
+| `max_results` | integer | `0` | no | Maximum number of blobs to return after filtering and sorting (0 = unlimited). Minimum: 0. |
 | `batch_size` | integer | `100` | no | Number of blobs to fetch per batch. Minimum: 1. |
 | `include_metadata` | boolean | `true` | no | Include blob metadata in content data |
-| `sort_by` | string | `"name"` | no | Sort results by field. Options: `name`, `last_modified`, `size`. |
+| `sort_by` | string | `"name"` | no | Sort results by field across the whole listing. 'name' ascending streams batches as the listing arrives; other orders list the whole prefix before the first batch. Options: `name`, `last_modified`, `size`. |
 | `sort_ascending` | boolean | `true` | no | Sort in ascending order |
 | `min_size_bytes` | integer | `0` | no | Minimum file size in bytes (0 = no minimum). Minimum: 0. |
 | `max_size_bytes` | integer | `0` | no | Maximum file size in bytes (0 = no maximum). Minimum: 0. |
-| `polling_interval_seconds` | integer | `300` | no | Seconds between polling for new blobs. Range: 1–86400. |
+| `polling_interval_seconds` | integer | — | no | Seconds between vault crawls for new blobs. When not set, the worker uses its DEFAULT_POLLING_INTERVAL_SECONDS setting (60 seconds in a ContentFlow deployment). Range: 1–86400. |
 | `modified_after` | string | — | no | Only include files modified after this date (ISO format, e.g., '2025-01-01T00:00:00') |
 | `modified_before` | string | — | no | Only include files modified before this date (ISO format, e.g., '2025-12-31T23:59:59') |
 
@@ -123,10 +123,10 @@ pipeline:
 **Notes and gotchas**
 
 - **Worker behaviour.** For vault pipelines the source worker picks the *first* executor whose catalog category is `input`, requires it to be an `InputExecutor` (only this executor qualifies), calls its `crawl()` with the last successful checkpoint, and queues the discovered items. Only blobs modified after the checkpoint are emitted. The processing worker then removes the discovery step from the pipeline and runs the remaining steps on each queued batch. See [Worker and vaults](../10-worker-and-vaults.md).
-- **Polling interval.** The worker reads `polling_interval_seconds` directly from the YAML. If you omit it, the worker's `DEFAULT_POLLING_INTERVAL_SECONDS` applies (`60` in a standard deployment), not the catalog default of `300`.
+- **Polling interval.** The worker reads `polling_interval_seconds` directly from the YAML; the catalog sets no default. If you omit it, the worker's `DEFAULT_POLLING_INTERVAL_SECONDS` applies (`60` in a standard deployment).
 - **API and library runs** call `process_input()`, which lists the whole container/prefix with no checkpoint. Use `max_results` to bound the batch.
-- **`file_extensions`** is split on commas without trimming, so write `.pdf,.docx` with no spaces. A missing leading dot is added and matching is case-insensitive.
-- **Sorting is applied per listing page** (`batch_size` blobs at a time), not across the whole result.
+- **`file_extensions`** takes a YAML list or comma-separated text; spaces around items are ignored, a missing leading dot is added and matching is case-insensitive.
+- **Sorting and `max_results`.** Results are sorted across the whole listing and `max_results` keeps the first N items after filtering and sorting — `sort_by: last_modified`, `sort_ascending: false`, `max_results: 50` returns the 50 newest matching blobs. `sort_by: name` ascending (the default) streams batches as listing pages arrive; any other order lists the whole prefix (blob names and properties only) before the first batch is emitted, so prefer the default for very large containers.
 - **`max_depth`** counts `/` separators below the prefix; `0` means unlimited.
 - **`modified_after` / `modified_before`** take ISO 8601 strings; values without a time zone are treated as UTC.
 - **`prefix_from_input_field`** replaces the configured prefix for the remainder of the run when the field resolves.
@@ -145,7 +145,7 @@ Downloads each item's blob and writes it to a local temp file (default) and/or i
 
 | Field | When |
 |---|---|
-| `data.temp_file_path` | `use_temp_file_for_content: true` — `<temp_folder>/<blob path with / replaced by _>` |
+| `data.temp_file_path` | `use_temp_file_for_content: true` — `<temp_folder>/<random prefix>_<blob path with / replaced by _>`, deleted when the run ends |
 | `data.content` (bytes) | `include_content_bytes_as_field: true` |
 
 **Common settings** ([semantics](../07-executor-reference.md#common-settings)): `enabled` (`true`), `condition`, `fail_pipeline_on_error` (`true`), `debug_mode` (`false`). **Concurrency:** `max_concurrent` (`3`, 1–10), `timeout_secs` (`300`), `continue_on_error` (`true`).
@@ -154,7 +154,8 @@ Downloads each item's blob and writes it to a local temp file (default) and/or i
 |---|---|---|---|---|
 | `include_content_bytes_as_field` | boolean | `false` | no | Include retrieved content as bytes in document data |
 | `use_temp_file_for_content` | boolean | `true` | no | Save content to temporary file and provide file path |
-| `temp_folder` | string | `"./tmp/contentflow"` | no | Path to temporary folder for downloaded content |
+| `temp_folder` | string | — | no | Folder for downloaded content. Default: <system temp dir>/contentflow (/tmp/contentflow in the containers). Files get unique names and are deleted when the pipeline run ends unless Cleanup Temp Files is off. |
+| `cleanup_temp_files` | boolean | `true` | no | Delete the downloaded temporary files when the pipeline run ends |
 
 **Azure prerequisites:** **Storage Blob Data Reader** on each account referenced by the items. Authentication is always `default_azure_credential` (the workload's managed identity); this executor has no key option.
 
@@ -210,7 +211,8 @@ Retrieves content for each item from either the local file system (`id.source_ty
 |---|---|---|---|---|
 | `include_content_bytes_as_field` | boolean | `false` | no | Include retrieved content as bytes in document data |
 | `use_temp_file_for_content` | boolean | `true` | no | Save content to temporary file and provide file path |
-| `temp_folder` | string | `"./tmp/contentflow"` | no | Path to temporary folder for downloaded content |
+| `temp_folder` | string | — | no | Folder for downloaded content. Default: <system temp dir>/contentflow (/tmp/contentflow in the containers). Files get unique names and are deleted when the pipeline run ends unless Cleanup Temp Files is off. |
+| `cleanup_temp_files` | boolean | `true` | no | Delete the downloaded temporary files when the pipeline run ends |
 | `blob_storage_account` | string | — | no | Azure Blob Storage account name |
 | `blob_storage_account_credential_type` | string | `"default_azure_credential"` | no | Credential type for accessing Azure Blob Storage. Options: `default_azure_credential`, `azure_key_credential`. |
 | `blob_storage_account_key` | string | — | no | Azure Blob Storage account key (if using azure_key_credential credential type) |
@@ -288,10 +290,10 @@ Crawls pages with headless Chromium (Playwright), optionally following links, an
 
 | Setting | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `start_urls` | string | `"https://example.com, https://example.org"` | **yes** | Comma separated list of explicit URLs to start scraping from |
-| `link_patterns` | string | — | no | Comma separated list of URL patterns that followed links must match (supports wildcards) |
-| `selectors` | string | `"{"title": "title", "body": "body"}"` | no | Dictionary of field names to CSS/XPath selectors in JSON format for content extraction |
-| `render_js` | boolean | `true` | no | Whether to wait for JavaScript rendering (network idle) |
+| `start_urls` | array | — | **yes** | URLs to start scraping from, as a list or comma-separated text |
+| `link_patterns` | array | — | no | URL patterns that followed links must match, as a list or comma-separated text; '*' matches any characters and a pattern without '*' must match the whole URL |
+| `selectors` | string | `"{"title": "title", "body": "body"}"` | no | Field names mapped to CSS/XPath selectors (a YAML mapping or JSON text); append @attr to read an attribute |
+| `render_js` | boolean | `true` | no | Wait for client-side JavaScript rendering: after the DOM loads, wait up to 15 seconds for network idle before extracting |
 | `follow_links` | boolean | `false` | no | Whether to follow links matching the pattern |
 | `max_depth` | integer | `1` | no | Maximum crawl depth. Range: 0–10. |
 | `rate_limit` | number | `1.0` | no | Requests per second (approximate). Range: 0.1–10.0. |
@@ -341,8 +343,9 @@ To let callers choose the URL at run time, declare a parameter: `start_urls: "${
 
 **Notes and gotchas**
 
-- `render_js` is accepted but not used: pages are loaded with `wait_until="domcontentloaded"`. Use `wait_for_selector` for client-rendered content (the wait times out after 10 seconds with a warning).
-- `link_patterns` only applies patterns that contain `*` (converted to a regular expression); patterns without a wildcard are ignored. Start URLs are always scraped.
+- `render_js: true` (default) waits, after the DOM has loaded, up to 15 seconds for network idle so client-side rendered content is present; pages that never go idle are extracted as they are, with a warning. `render_js: false` extracts as soon as the DOM is loaded. `wait_for_selector` additionally waits (up to 10 seconds) for a specific element.
+- `start_urls` and `link_patterns` take a YAML list or comma-separated text. In `link_patterns`, `*` matches any characters and a pattern without `*` must match the whole URL. Start URLs are always scraped.
+- `selectors` takes a YAML mapping or JSON text.
 - Selectors return the text content of the first match; append `@attr` to read an attribute (`"a.download@href"`).
 - An error on any page raises and stops the crawl; there is no per-page skip.
 - When `user_agent` is empty, Playwright's default user agent is used.

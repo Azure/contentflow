@@ -1,6 +1,7 @@
 """Azure Blob Input executor for discovering and listing content files from blob storage."""
 
-from datetime import datetime
+import contextlib
+from datetime import datetime, timezone
 import logging
 from pathlib import Path
 from typing import AsyncGenerator, Dict, Any, List, Optional, Union
@@ -115,7 +116,8 @@ class AzureBlobInputDiscoveryExecutor(InputExecutor):
         
         # Filtering and traversal configuration
         self.prefix = self.get_setting("prefix", default="")
-        self.file_extensions = self.get_setting("file_extensions", default="")
+        # A YAML list or comma-separated text; spaces around items are ignored
+        self.file_extensions = self.get_list_setting("file_extensions") or []
         self.max_depth = self.get_setting("max_depth", default=0)
         
         # Document set discovery support
@@ -149,11 +151,10 @@ class AzureBlobInputDiscoveryExecutor(InputExecutor):
             )
         
         # Normalize file extensions
-        if self.file_extensions and isinstance(self.file_extensions, str):
-            self.file_extensions = [
-                ext if ext.startswith('.') else f'.{ext}' 
-                for ext in self.file_extensions.split(',')
-            ]
+        self.file_extensions = [
+            (ext if ext.startswith('.') else f'.{ext}').lower()
+            for ext in self.file_extensions
+        ]
         
         # Parse date filters
         self.modified_after_dt = None
@@ -188,13 +189,18 @@ class AzureBlobInputDiscoveryExecutor(InputExecutor):
         checkpoint_timestamp: Optional[datetime] = None,
     ) -> AsyncGenerator[tuple[List[Content] | None, Optional[bool] | None], None]:
         """
-        Crawl Azure Blob Storage and return a batch of Content items.
+        Crawl Azure Blob Storage and yield batches of Content items.
+        
+        Blobs are filtered (prefix, extensions, depth, size, dates and the checkpoint), sorted **across the whole
+        listing** by ``sort_by``/``sort_ascending``, limited to ``max_results`` items (0 = unlimited) and yielded in
+        batches of ``batch_size``. Azure lists blobs in name order, so ``sort_by: name`` ascending streams batches
+        as pages arrive; any other order lists the prefix completely before the first batch is yielded.
         
         Args:
             checkpoint_timestamp: Optional timestamp to fetch only blobs modified after this time
             
-        Returns:
-            Tuple of (List[Content], Optional continuation token)
+        Yields:
+            ``(batch, True)`` for every batch, then ``(None, False)`` at the end
         """
         try:
             # Initialize blob connector if not already done
@@ -206,42 +212,35 @@ class AzureBlobInputDiscoveryExecutor(InputExecutor):
                     f"checkpoint={checkpoint_timestamp}"
                 )
             
-            # List blobs with pagination support
-            # Note: Azure SDK returns a continuation token for pagination
-            async for blobs in self.blob_connector.list_blobs(container_name=self.blob_container_name,
-                                                                prefix=self.prefix if self.prefix else None,
-                                                                max_results=self.max_results,
-                                                                batch_size=self.batch_size
-                                                             ):
+            limit = self.max_results if self.max_results and self.max_results > 0 else None
+            batch_size = self.batch_size if self.batch_size and self.batch_size > 0 else 100
             
-                blob_list = blobs
-                
+            if self.sort_by == "name" and self.sort_ascending:
+                # The service returns blobs in name order: stream without holding the whole listing
+                pending: List[Dict[str, Any]] = []
+                emitted = 0
+                async with contextlib.aclosing(self._iter_filtered_blobs(checkpoint_timestamp)) as listing:
+                    async for blob in listing:
+                        pending.append(blob)
+                        if limit is not None and emitted + len(pending) >= limit:
+                            pending = pending[:limit - emitted]
+                            break
+                        if len(pending) >= batch_size:
+                            yield (self._to_contents(self._sort_blobs(pending)), True)
+                            emitted += len(pending)
+                            pending = []
+                if pending:
+                    yield (self._to_contents(self._sort_blobs(pending)), True)
+            else:
+                blobs = [blob async for blob in self._iter_filtered_blobs(checkpoint_timestamp)]
+                ordered = self._sort_blobs(blobs)
+                if limit is not None:
+                    ordered = ordered[:limit]
                 if self.debug_mode:
-                    logger.debug(f"Found {len(blob_list)} blobs before filtering")
-                
-                if blob_list is None or len(blob_list) == 0:
-                    yield (None, False)
-                
-                # Filter blobs based on checkpoint and other criteria
-                filtered_blobs = self._filter_blobs(
-                    blob_list,
-                    checkpoint_timestamp=checkpoint_timestamp
-                )
-                
-                if self.debug_mode:
-                    logger.debug(f"After filtering: {len(filtered_blobs)} blobs")
-                
-                # Sort blobs
-                sorted_blobs = self._sort_blobs(filtered_blobs)
-                
-                # Create Content objects
-                content_items = []
-                for blob in sorted_blobs:
-                    content = self._create_content_from_blob(blob)
-                    content_items.append(content)
-                
-                yield (content_items, True)
-                
+                    logger.debug(f"{self.id}: {len(blobs)} blob(s) matched, returning {len(ordered)} in sorted order")
+                for index in range(0, len(ordered), batch_size):
+                    yield (self._to_contents(ordered[index:index + batch_size]), True)
+            
             yield (None, False)
             
         except Exception as e:
@@ -250,6 +249,28 @@ class AzureBlobInputDiscoveryExecutor(InputExecutor):
                 exc_info=True
             )
             raise
+    
+    async def _iter_filtered_blobs(
+        self,
+        checkpoint_timestamp: Optional[datetime] = None
+    ) -> AsyncGenerator[Dict[str, Any], None]:
+        """Every listed blob that passes the filters, in listing (name) order."""
+        async for page in self.blob_connector.list_blobs(
+            container_name=self.blob_container_name,
+            prefix=self.prefix if self.prefix else None,
+            max_results=None,
+            batch_size=self.batch_size if self.batch_size and self.batch_size > 0 else 100,
+        ):
+            if not page:
+                continue
+            filtered = self._filter_blobs(page, checkpoint_timestamp=checkpoint_timestamp)
+            if self.debug_mode:
+                logger.debug(f"{self.id}: listing page of {len(page)} blob(s), {len(filtered)} after filtering")
+            for blob in filtered:
+                yield blob
+    
+    def _to_contents(self, blobs: List[Dict[str, Any]]) -> List[Content]:
+        return [self._create_content_from_blob(blob) for blob in blobs]
     
     async def process_input(
         self,
@@ -439,13 +460,20 @@ class AzureBlobInputDiscoveryExecutor(InputExecutor):
         if self.sort_by == "name":
             key_func = lambda b: b['name']
         elif self.sort_by == "last_modified":
-            key_func = lambda b: b.get('last_modified', datetime.min)
+            # Missing timestamps sort first; naive and aware timestamps compare as UTC
+            key_func = lambda b: self._utc(b.get('last_modified'))
         elif self.sort_by == "size":
-            key_func = lambda b: b.get('size', 0)
+            key_func = lambda b: b.get('size') or 0
         else:
             key_func = lambda b: b['name']
         
         return sorted(blobs, key=key_func, reverse=not self.sort_ascending)
+    
+    @staticmethod
+    def _utc(value: Optional[datetime]) -> datetime:
+        if value is None:
+            return datetime.min.replace(tzinfo=timezone.utc)
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
     
     def _create_content_from_blob(self, blob: Dict[str, Any]) -> Content:
         """

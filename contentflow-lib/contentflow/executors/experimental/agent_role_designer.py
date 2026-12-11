@@ -2,14 +2,7 @@ import logging
 import json
 from typing import List, Union, Dict, Any, Optional
 
-try:
-    from agent_framework.azure import AzureOpenAIResponsesClient
-    from agent_framework import ChatAgent
-except ImportError:
-    raise ImportError(
-        "agent-framework and azure-identity are required. "
-        "Install them with: pip install agent-framework azure-identity"
-    )
+from ._compat import AzureOpenAIResponsesClient, ChatAgent
 
 from agent_framework import WorkflowContext
 from contentflow.models import Content

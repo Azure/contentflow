@@ -143,6 +143,9 @@ Calls the embeddings API once per item for the text at `input_field` and stores 
 | `input_field` | string | `"text"` | **yes** | Field containing the text to embed |
 | `output_field` | string | `"embedding"` | **yes** | Field name for storing the embedding vector |
 | `dimensions` | integer | — | no | Number of dimensions for the embedding (only supported by newer models like text-embedding-3-small/large). Minimum: 1. |
+| `max_retries` | integer | `3` | no | Retries on throttling (HTTP 429), server errors (5xx) and connection errors. Range: 0–10. |
+| `retry_backoff_seconds` | number | `1` | no | Delay before the first retry; a Retry-After header from the service takes precedence. Delays are capped at 60 seconds. Minimum: 0. |
+| `retry_backoff_factor` | number | `2.0` | no | Multiplier applied to the delay for each further retry. Minimum: 1.0. |
 
 **Azure prerequisites:** an embedding deployment. A ContentFlow deployment already deploys one for Content Understanding and exposes its name as `AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT` (model `text-embedding-3-large` by default); you can reuse it. RBAC as for the other AI executors.
 
@@ -192,7 +195,8 @@ Each chunk item then carries `data.row_data.text`, `data.row_data.page_number`, 
 **Notes and gotchas**
 
 - `endpoint` and `deployment_name` are required by the catalog; there is no automatic fallback through the catalog, so reference `${AZURE_OPENAI_ENDPOINT}` explicitly.
-- The Entra token is fetched once when the executor is created; runs longer than the token lifetime (about an hour) can fail with 401. There is no retry logic in this executor.
+- With `default_azure_credential` the client uses a token provider that refreshes the Entra token before it expires, so long runs keep working.
+- Throttling (HTTP 429), server errors (5xx) and connection errors are retried up to `max_retries` times with exponential backoff (`retry_backoff_seconds` × `retry_backoff_factor`^n); a `Retry-After`/`retry-after-ms` header from the service takes precedence and every delay is capped at 60 s. Other errors (for example 400 for over-long input) fail the item immediately.
 - Text longer than the model's input limit fails; chunk first.
 - `dimensions` is only honoured by `text-embedding-3-*` models and must match your index's vector field.
 
@@ -263,10 +267,10 @@ Extracts named entities of the types you list (plus `custom_entities`) and retur
 
 | Setting | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `entity_types` | string | `"person,organization,location,date,money,email,phone,url,product,event,quantity,skill,ip-address"` | no | Types of entities to extract as a comma separated list |
+| `entity_types` | array | `"person,organization,location,date,money,email,phone,url,product,event,quantity,skill,ip-address"` | no | Types of entities to extract, as a list or comma-separated text |
 | `output_format` | string | `"structured"` | no | Format for extracted entities. Options: `structured`, `list`, `text`. |
 | `include_context` | boolean | `false` | no | Include surrounding text context for each entity |
-| `custom_entities` | string | — | no | Additional custom entity types to extract as a comma separated list |
+| `custom_entities` | array | — | no | Additional custom entity types to extract, as a list or comma-separated text |
 | `endpoint` | string | — | no | Azure OpenAI service endpoint URL. Leave empty to use the deployment's default endpoint (AZURE_OPENAI_ENDPOINT). |
 | `deployment_name` | string | — | no | Azure OpenAI model deployment name. Leave empty to use the deployment's default model (AZURE_OPENAI_DEPLOYMENT_NAME, or gpt-6.1-sol if unset). Retired models fall back to the default. |
 | `credential_type` | string | `"default_azure_credential"` | no | Azure credential type to use for authentication. Options: `default_azure_credential`, `azure_key_credential`. |
@@ -443,7 +447,7 @@ Uses the chat model to find personally identifiable information and, depending o
 
 | Setting | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `pii_types` | string | `"name,email,phone,ssn,credit_card,address"` | no | Types of PII to detect as a comma separated list |
+| `pii_types` | array | `"name,email,phone,ssn,credit_card,address"` | no | Types of PII to detect, as a list or comma-separated text (name, email, phone, ssn, credit_card, address, date_of_birth, passport, license, ip_address, bank_account) |
 | `action` | string | `"detect"` | no | What to do with detected PII. Options: `detect`, `redact`, `mask`, `label`. |
 | `include_positions` | boolean | `true` | no | Include character positions of detected PII |
 | `confidence_threshold` | number | `0.7` | no | Minimum confidence to report PII (0-1). Range: 0.0–1.0. |
@@ -492,7 +496,7 @@ pipeline:
 
 **Notes and gotchas**
 
-- **Known issue — `pii_types`.** The setting is a string in the catalog and the code iterates it character by character, so the prompt lists single letters instead of PII types (a YAML list is converted to a string by catalog validation and has the same problem). The model still detects common PII from the generic instructions, but you cannot reliably narrow or extend the types today. `custom_patterns` (a YAML list) works.
+- `pii_types` and `custom_patterns` take a YAML list or comma-separated text (`"email, phone"`). Types with a built-in description (`name`, `email`, `phone`, `ssn`, `credit_card`, `address`, `date_of_birth`, `passport`, `license`, `ip_address`, `bank_account`) get a more precise prompt; other values are passed to the model as given.
 - LLM-based detection is probabilistic. For compliance-grade redaction, validate results or use a dedicated PII service such as Azure AI Language PII detection in a [custom executor](../08-custom-executors.md).
 - The original text stays in the item until you remove it (see `field_selector` above) — remember outputs and execution results may contain it.
 
@@ -604,7 +608,7 @@ pipeline:
   execution_sequence: [retrieve, extract, language]
 ```
 
-**Known issue:** the executor sets a misspelled flag (`response_as_json`), so the answer is stored as a JSON **string**, not an object, and conditions such as `data.language.language == 'fr'` do not match. Workaround: add `parse_response_as_json: true` to this executor's `settings` (it is passed through to the base class), or test the string with `contains` (`data.language contains '"fr"'`).
+**Notes:** the model's answer is parsed into an object, so later steps and conditions can use its fields — for example `data.language.language == 'fr'` or `data.language.confidence >= 0.8` (with `detect_multiple: true`: `data.language.languages`).
 
 ## Content Translator (`content_translator`)
 
@@ -666,7 +670,7 @@ pipeline:
   execution_sequence: [retrieve, extract, translate]
 ```
 
-**Notes:** `target_language` is required. `include_source` is accepted but currently has no effect (the source text remains in `input_field`). Very long documents may exceed the model's output limit; translate chunks instead.
+**Notes:** `target_language` is required. With `include_source: true` the original text is copied to `data.<output_field>_source` next to the translation. `preserve_terminology` takes a YAML list or comma-separated text; `glossary` a mapping or JSON text. Very long documents may exceed the model's output limit; translate chunks instead.
 
 ## Chaining several analyses
 

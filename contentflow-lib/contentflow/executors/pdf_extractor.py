@@ -103,7 +103,7 @@ class PDFExtractorExecutor(ParallelExecutor):
         self.image_format = self.get_setting("image_format", default="png")
         self.image_output_mode = self.get_setting("image_output_mode", default="base64")
         self.min_image_size = self.get_setting("min_image_size", default=100)
-        self.page_separator = self.get_setting("page_separator", default="\n\n---\n\n")
+        self.page_separator = self.get_setting("page_separator", default="\n\n---\n\n", strip=False, unescape=True)
         
         # Validate image format
         if self.image_format.lower() not in ["png", "jpeg", "jpg"]:

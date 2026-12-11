@@ -32,7 +32,8 @@ Check whether configuration is enough first:
 |---|---|
 | A new LLM task (extract X, classify by Y, rewrite Z) | `azure_openai_agent` with `instructions` and `parse_response_as_json: true` |
 | Rename, copy or reshape fields | `field_mapper`, `field_selector` |
-| Different processing per document type | `condition` settings with parallel branches ([routing](06-pipeline-authoring.md#conditional-processing-and-routing)) |
+| Different processing per document type | Conditional edges or `condition` settings ([routing](06-pipeline-authoring.md#conditional-processing-and-routing)) |
+| Reuse a chain of steps | `subpipeline` with `subpipelines:` ([sub-pipelines](06-pipeline-authoring.md#subpipeline)) |
 | Per-document multi-step chains | `for_each_content` |
 | Enrich from a reference database | `cosmos_db_lookup` |
 
@@ -52,7 +53,9 @@ classDiagram
     class BaseExecutor {
         +settings
         +enabled, condition, fail_pipeline_on_error, debug_mode
-        +get_setting(key, default, required)
+        +get_setting(key, default, required, strip, unescape)
+        +get_list_setting(key) / get_json_setting(key)
+        +cleanup()
         +handle_content(input, ctx) handler
         +process_input(input, ctx)*
     }
@@ -83,8 +86,12 @@ Abstract methods (shown in italics) are the ones you implement.
    - evaluates `condition` per item and passes non-matching items through;
    - calls your `process_input()` (which `ParallelExecutor` implements for you);
    - checks that the result is a `Content` or a list of `Content` (otherwise `TypeError`);
-   - sends the result to the next executors and emits an `output` event;
-   - on an exception, re-raises if `fail_pipeline_on_error` is true, otherwise passes the original input on.
+   - sends the result to the next executors (per item, when the pipeline gives the executor conditional edges)
+     and emits an `output` event;
+   - on an exception, re-raises if `fail_pipeline_on_error` is true (the default), otherwise adds a `failed` log
+     entry to each input item and passes the original input on.
+4. **Clean-up.** When a run ends, `PipelineExecutor` calls `await executor.cleanup()` on every executor. Override it
+   to release what the run created (the retrievers delete their temporary files there).
 3. **Concurrency.** `ParallelExecutor` calls `process_content_item()` concurrently (up to `max_concurrent`) on the
    **same instance**. Keep per-item state in local variables, not on `self`.
 
@@ -104,7 +111,7 @@ flowchart TD
 
 | Base class | Implement | You get for free | Typical use |
 |---|---|---|---|
-| `ParallelExecutor` (`contentflow.executors.parallel_executor`) | `process_content_item(content)` | Concurrency (`max_concurrent`), per-item timeout (`timeout_secs`), a `completed`/`failed` `ExecutorLogEntry` per item, per-item failure isolation when `fail_pipeline_on_error: false` | API calls, extraction, enrichment |
+| `ParallelExecutor` (`contentflow.executors.parallel_executor`) | `process_content_item(content)` | Concurrency (`max_concurrent`), per-item timeout (`timeout_secs`), a `completed`/`failed` `ExecutorLogEntry` per item, per-item failure isolation (`continue_on_error`, `fail_pipeline_on_error`) | API calls, extraction, enrichment |
 | `BaseExecutor` (`contentflow.executors.base`) | `process_input(input, ctx)` | Settings, conditions, error policy | Batch-level logic, splitting one item into many, aggregation |
 | `InputExecutor` (`contentflow.executors.input_executor`) | `crawl(checkpoint_timestamp)` and `process_input(input, ctx)` | `polling_interval_seconds`, `max_results`, `batch_size` | Vault content discovery |
 | `AzureOpenAIAgentExecutor` (`contentflow.executors.azure_openai_agent_executor`) | `__init__` that sets `instructions`; optional post-processing | Endpoint/deployment resolution, retries with backoff, JSON parsing, unsupported-option handling | Packaged LLM tasks |
@@ -119,7 +126,6 @@ A rule-based tagger: it adds labels to each item when keywords occur in a text f
 ```python
 """Tag content items with business labels based on keyword rules."""
 
-import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
@@ -148,10 +154,9 @@ class KeywordTaggerExecutor(ParallelExecutor):
         self.output_field = self.get_setting("output_field", default="tags")
         self.case_sensitive = self.get_setting("case_sensitive", default=False)
 
-        rules = self.get_setting("rules", required=True)
-        if isinstance(rules, str):
-            rules = json.loads(rules)
-        if not isinstance(rules, dict) or not rules:
+        # A YAML mapping or JSON text (what the web UI's textarea stores)
+        rules = self.get_json_setting("rules", required=True)
+        if not rules:
             raise ValueError(f"{self.id}: 'rules' must be a non-empty JSON object of label -> keywords")
 
         flags = 0 if self.case_sensitive else re.IGNORECASE
@@ -300,15 +305,14 @@ class FolderInputExecutor(InputExecutor):
 
     Configuration (settings dict):
         - root_folder (str): Folder to scan. Required.
-        - file_extensions (str): Comma separated list, e.g. ".pdf,.docx". Default: all files
+        - file_extensions (list | str): List or comma separated text, e.g. ".pdf,.docx". Default: all files
         Also polling_interval_seconds, max_results and batch_size from InputExecutor.
     """
 
     def __init__(self, id: str, settings: Optional[Dict[str, Any]] = None, **kwargs):
         super().__init__(id=id, settings=settings, **kwargs)
         self.root_folder = Path(self.get_setting("root_folder", required=True))
-        extensions = self.get_setting("file_extensions", default="")
-        self.file_extensions = {e.strip().lower() for e in extensions.split(",") if e.strip()}
+        self.file_extensions = {e.lower() for e in self.get_list_setting("file_extensions") or []}
 
     def _to_content(self, path: Path) -> Content:
         stat = path.stat()
@@ -375,19 +379,20 @@ from typing import Any, Dict, Optional
 
 from contentflow.executors.azure_openai_agent_executor import AzureOpenAIAgentExecutor
 from contentflow.models import Content
+from contentflow.utils.settings_parsing import parse_list_setting
 
 
 class ClauseRiskExecutor(AzureOpenAIAgentExecutor):
     """
     Configuration (settings dict):
-        - risk_areas (str): Comma separated risk areas. Default: "liability,termination,payment"
+        - risk_areas (list | str): Risk areas as a list or comma separated text.
+          Default: liability, termination, payment
         Plus the azure_openai_agent settings except instructions and parse_response_as_json.
     """
 
     def __init__(self, id: str, settings: Optional[Dict[str, Any]] = None, **kwargs):
         settings = dict(settings or {})
-        areas = [a.strip() for a in str(settings.get("risk_areas") or "liability,termination,payment").split(",")
-                 if a.strip()]
+        areas = parse_list_setting(settings.get("risk_areas")) or ["liability", "termination", "payment"]
         settings["instructions"] = (
             "You review contract text. For each of these risk areas: " + ", ".join(areas) + ", "
             'return JSON {"risks": [{"area": str, "severity": "low|medium|high", "quote": str}]}. '
@@ -414,24 +419,38 @@ constructor runs, so a catalog default for `output_field` wins over `settings.se
 
 ## Settings
 
-`self.get_setting(key, default=None, required=False)`:
+`self.get_setting(key, default=None, required=False, strip=True, unescape=False)`:
 
 - reads `self.settings[key]` (already validated and defaulted by the catalog when created by the registry);
-- strips strings; an empty string returns `default` (or raises when `required=True`);
+- strips strings; an empty string returns `default` (or raises when `required=True`). Pass `strip=False` for
+  values where whitespace matters (separators, delimiters) and `unescape=True` to turn `\n`, `\t`, `\r` and `\\`
+  typed as text into the characters;
 - raises `ValueError` when `required=True` and the value is `None`;
 - resolves a value that is entirely `${ENV_VAR}` or `${keyvault:<name>[/<version>]}` (see
   [placeholders](06-pipeline-authoring.md#variables-secrets-and-placeholders)); nested values are not resolved.
 
+Two helpers read structured values in every shape a pipeline can provide:
+
+| Helper | Accepts | Returns |
+|---|---|---|
+| `self.get_list_setting(key, default=None, required=False, strip=True, unescape=False, keep_empty=False)` | YAML list, JSON array text, comma-separated text (`\,` is a literal comma with `unescape=True`) | `list` or `None` |
+| `self.get_json_setting(key, default=None, required=False, expected=dict)` | YAML mapping, JSON text; `"None"`/`"null"`/empty mean not set | `dict` (or `list`) or `None`; invalid JSON raises `ValueError` |
+
+The same functions are available without an executor instance in `contentflow.utils.settings_parsing`
+(`parse_list_setting`, `parse_json_setting`, `unescape_setting`) — useful in an `AzureOpenAIAgentExecutor`
+subclass that builds its instructions before calling `super().__init__()`.
+
 Design guidance:
 
 - Read every setting in `__init__` and validate it there.
-- Keep catalog types honest. A `string` setting coerces lists and dicts to their Python text, so either declare
-  `array`/`object` (native YAML values, rendered as plain text inputs by the UI) or accept a JSON string and parse
-  it as `KeywordTaggerExecutor` does with `rules` (works well with the UI `textarea`).
+- Keep catalog types honest: declare list settings as `array` and read them with `get_list_setting()`, and
+  mapping settings as `object` (or `string` with a JSON `textarea`) and read them with `get_json_setting()`. The
+  web UI renders both as text inputs, so the helpers' acceptance of comma-separated and JSON text matters.
 - Use the common names other executors use: `input_field`, `output_field` (dot paths into `content.data`),
   `max_concurrent`, `timeout_secs`, `*_credential_type`, `*_endpoint`.
-- Use `self.try_extract_nested_field_from_content(content, "a.b.c")` to read dot paths from `content.data`
-  (dictionary keys only, no list indexes).
+- Use `self.try_extract_nested_field_from_content(content, "a.b.c")` to read dot paths from `content.data`;
+  numeric segments index into lists (`tables.0.data`).
+- Release run resources in `async def cleanup(self)` (temporary files, clients); it is called when the run ends.
 
 ---
 
@@ -655,7 +674,8 @@ from `contentflow-lib`.
 
 Instantiate the class directly and call `process_content_item()` (or `process_input(input, ctx=None)`). Direct
 construction does not apply catalog defaults, so the class defaults apply (`ParallelExecutor`: `max_concurrent` 5,
-`timeout_secs` 300; `BaseExecutor`: `fail_pipeline_on_error` false).
+`timeout_secs` 300, `continue_on_error` true; `BaseExecutor`: `fail_pipeline_on_error` true — the same default as the
+catalog).
 
 ```python
 import pytest

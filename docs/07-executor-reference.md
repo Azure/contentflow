@@ -120,9 +120,9 @@ These settings exist on almost every executor (the generated tables on each cate
 
 | Setting | Type | Catalog default | Behaviour (verified in [`base.py`](../contentflow-lib/contentflow/executors/base.py) and [`pipeline_factory.py`](../contentflow-lib/contentflow/pipeline/pipeline_factory.py)) |
 |---|---|---|---|
-| `enabled` | boolean | `true` | `false` removes the executor when the pipeline is built, together with every edge to or from it. In an `execution_sequence` this **disconnects all later steps**: they never run and the run still completes with the output of the last connected step (verified). Disabling the first step fails the build. To skip a step, use `condition`, or remove it and reconnect the sequence. Inside `for_each_content` steps, `enabled` is ignored. |
+| `enabled` | boolean | `true` | `false` **bypasses** the step: when the pipeline is built, its predecessors are connected to its successors (also for the first step, and inside `for_each_content` steps), and the disabled executor is not created, so its required settings may be missing. Where a graph shape cannot be reconnected (for example a disabled join target followed by a fan-out) the step stays in place as a pass-through. See [Pipeline authoring](06-pipeline-authoring.md#settings-common-to-all-executors). |
 | `condition` | string | `null` | Evaluated per item; items that do not match skip this step and pass through unchanged. For a list, matching items are processed and non-matching items are appended **after** them (order changes). See syntax below. |
-| `fail_pipeline_on_error` | boolean | `true` (`false` for `for_each_content`) | Whether an error in this step fails the run or lets items continue. See [Error handling](#error-handling-and-retries). The code default (used only outside the catalog) is `false`. |
+| `fail_pipeline_on_error` | boolean | `true` (`false` for `for_each_content` and `cosmos_db_lookup`) | Whether an error in this step fails the run or lets items continue. See [Error handling](#error-handling-and-retries). The code default (an executor created without the catalog) is also `true`. |
 | `debug_mode` | boolean | `false` | Emits detailed `DEBUG` log lines from the executor (visible when the service log level is `DEBUG`). Some executors log text excerpts, such as the first 100 characters of AI prompts and responses — avoid in production with sensitive content. |
 
 **Concurrency settings** (`ParallelExecutor` executors):
@@ -131,9 +131,9 @@ These settings exist on almost every executor (the generated tables on each cate
 |---|---|---|---|
 | `max_concurrent` | integer | `3` (`5` for `cosmos_db_lookup` and `for_each_content`) | Items processed concurrently by this step within one run (an asyncio semaphore; `1` = sequential). Concurrency multiplies across concurrent runs and worker processes — size it to service quotas (Azure OpenAI tokens per minute, Document Intelligence transactions per second). |
 | `timeout_secs` | integer | `300` in code; catalog values vary (`30` for AI Search output, `60` for Blob output) | Per-item time limit; a timeout is treated as a failure of that item. |
-| `continue_on_error` | boolean | `true` | **Has no effect** in `ParallelExecutor` steps — per-item failure behaviour is controlled by `fail_pipeline_on_error`. Only `for_each_content` uses it. |
+| `continue_on_error` | boolean | `true` | Whether the other items of the batch keep being processed after an item fails. `true`: every item is attempted; failed items keep their data and get a `failed` log entry. `false`: items not yet started are not processed (they get a `failed` log entry) and the step fails. Whether the **run** fails is decided by `fail_pipeline_on_error` (see [Error handling](#error-handling-and-retries)). |
 
-**Input executor settings** (`azure_blob_input_discovery`): `polling_interval_seconds` (read by the worker scheduler from the YAML; when omitted the worker uses `DEFAULT_POLLING_INTERVAL_SECONDS`, `60` in a standard deployment), `max_results` and `batch_size` (listing page size). See [Worker and vaults](10-worker-and-vaults.md).
+**Input executor settings** (`azure_blob_input_discovery`): `polling_interval_seconds` (read by the worker scheduler from the YAML; the catalog sets no default, and when it is omitted the worker uses `DEFAULT_POLLING_INTERVAL_SECONDS`, `60` in a standard deployment), `max_results` and `batch_size` (listing page size). See [Worker and vaults](10-worker-and-vaults.md).
 
 **Condition syntax** ([`secure_condition_evaluator.py`](../contentflow-lib/contentflow/utils/secure_condition_evaluator.py)) — a safe parser, not Python `eval`. Paths address the serialised item: `id.*`, `data.*`, `summary_data.*`.
 
@@ -144,18 +144,20 @@ These settings exist on almost every executor (the generated tables on each cate
 | `in`, `not_in` (list literal) | `data.classification.category in ['invoice', 'receipt']` |
 | `starts_with`, `ends_with`, `regex_match` | `id.filename ends_with '.pdf'` |
 | `is_empty`, `is_not_empty` | `data.pdf_output.text is_not_empty` |
-| `and`, `or` (no parentheses) | `id.metadata.content_type == "application/pdf" and summary_data.pages_processed > 2` |
+| `not in`, `not contains` (aliases) | `data.status not in ['archived', 'deleted']` |
+| `and`, `or`, `not`, parentheses — precedence `not` > `and` > `or` | `(data.kind == 'invoice' or data.kind == 'receipt') and not data.total is_empty` |
 
-A missing field evaluates as `None`: `==` is false, `!=` is true, `is_empty` is true, and ordering comparisons (`>`, `<`, …) raise an error. Operator words are matched as substrings, so field names containing `in`, `contains` and so on (for example `data.kind`) break the expression; `and` is split before `or`. Invalid syntax (for example parentheses) raises an error in that step. The catalog's placeholder text `metadata['type'] == "invoice"` is not valid path syntax and never matches. ContentFlow has no conditional edges: routing combines per-step `condition` settings with parallel branches — see [Conditional processing and routing](06-pipeline-authoring.md#conditional-processing-and-routing).
+Operators and keywords are matched as whole words, so field names and quoted values may contain them (`data.kind in ['pdf']`, `data.title == 'Terms and conditions'`). An ordering or text comparison (`>`, `contains`, `starts_with`, …) on a missing field is false, `!=` is true. Invalid syntax raises an error in that step. The same syntax is used by [conditional edges](06-pipeline-authoring.md#conditional-edges), which route each item to the branches whose condition matches.
 
 ## Error handling and retries
 
 | Where the error happens | `fail_pipeline_on_error: true` (catalog default) | `fail_pipeline_on_error: false` |
 |---|---|---|
-| One item in a `ParallelExecutor` step (exception or `timeout_secs`) | A `failed` log entry is added and the step raises: **the run fails** (other in-flight items of the step are abandoned). | A `failed` log entry is added to that item, the item continues unchanged, other items are unaffected. |
-| A `BaseExecutor` step (whole batch) | The run fails. | The step's **input** is passed on unchanged. |
+| One item in a `ParallelExecutor` step (exception or `timeout_secs`), `continue_on_error: true` (default) | All items of the batch are processed, the failed item gets a `failed` log entry, then **the run fails**. | The failed item gets a `failed` log entry and continues unchanged; other items are unaffected; the run completes. |
+| Same, `continue_on_error: false` | Items not yet started are skipped, then the run fails. | Items not yet started are skipped and marked `failed`; the step's input is passed on unchanged. |
+| A `BaseExecutor` step (whole batch) | The run fails. | The step's **input** is passed on unchanged and every item gets a `failed` log entry for the step. |
 
-Out of the box, one unreadable document therefore fails a whole batch. For high-volume vault pipelines, consider `fail_pipeline_on_error: false` on extraction and AI steps and route or report failed items using `executor_logs` (`Content.get_status()` returns `failed`) — for example write them to a separate container with a `condition` on a later step.
+Out of the box, one unreadable document therefore fails the run (after the rest of the batch has been processed by that step). For high-volume vault pipelines, consider `fail_pipeline_on_error: false` on extraction and AI steps and route or report failed items using `executor_logs` (`Content.get_status()` returns `failed`) — for example with a conditional edge on `data.<output_field> is_empty` to a step that writes them to a separate container.
 
 There is no generic retry. Retries are implemented by specific executors:
 
@@ -163,6 +165,7 @@ There is no generic retry. Retries are implemented by specific executors:
 |---|---|
 | AI executors (`azure_openai_agent`, specialised analysers, `cross_document_comparison`) | `max_retries`, `retry_backoff_seconds`, `retry_backoff_factor`; unsupported model options are dropped and retried automatically |
 | `azure_content_understanding_extractor` | `content_understanding_max_retries`, `content_understanding_retry_backoff_factor` (network errors and timeouts) |
+| `azure_openai_embeddings` | `max_retries`, `retry_backoff_seconds`, `retry_backoff_factor` on HTTP 429, 5xx and connection errors; a `Retry-After` header wins; each delay is capped at 60 s |
 | `ai_search_index_output` | `max_retries`, `retry_delay` per batch |
 
 Run-level durability (API replicas re-claiming executions, worker task retries) is described in [Worker and vaults](10-worker-and-vaults.md) and [Operations](11-operations.md).
@@ -175,32 +178,32 @@ Settings pass through three stages. Knowing them explains most surprises.
 
 - A `required` setting that is missing fails the build: `Required setting '<name>' missing for executor '<type>'`.
 - A missing setting gets the **catalog default**, including `null`. The catalog default therefore wins over the default in the Python code.
-- Values are coerced to the declared type: `integer`/`number` are parsed, `boolean` accepts `true`/`1`/`yes` strings, and **`string` settings convert anything else with `str()`** — a YAML list or map given for a string-typed setting becomes its Python text form.
+- Values are coerced to the declared type: `integer`/`number` are parsed, `boolean` accepts `true`/`1`/`yes` strings, and `string` settings convert numbers and booleans to text. YAML lists and mappings are kept as they are (executors that accept them read them as lists or mappings — see value shapes below).
 - `min`/`max` are enforced. `options` lists are only enforced for required settings (executors validate some values themselves).
 - Keys that are not in the schema are passed through unchanged. A misspelled key is **silently ignored** and the default applies.
 
 The API does not validate executor settings when a pipeline is saved (it checks the YAML structure and the secret policy), so these errors appear when an execution builds the pipeline.
 
-**2. Reading a setting** (`BaseExecutor.get_setting`). String values are **whitespace-trimmed**; an empty string falls back to the code default. As a result, separators made only of whitespace or newlines cannot be configured (see each executor's notes) — `csv_extractor`'s `delimiter` is the one exception that accepts a tab.
+**2. Reading a setting** (`BaseExecutor.get_setting`). String values are whitespace-trimmed and an empty string falls back to the code default — except separator and delimiter settings (`page_separator`, `paragraph_separator`, `slide_separator`, `sheet_separator`, `join_separator`, `separators`, `delimiter`, `quotechar`, `csv_delimiter`, `csv_quotechar`), which keep whitespace and interpret the escapes `\n`, `\t`, `\r` and `\\` typed as text (so `"\t"` from the web UI is a tab). Executors read list settings with `get_list_setting()` and mapping settings with `get_json_setting()` ([Custom executors](08-custom-executors.md)).
 
-**3. References.** `${ENV_VAR}` and `${keyvault:…}` are resolved when the executor is created and only when they are the **entire** value of a setting. `${inputs.*}` and `${execution.*}` are substituted earlier, by the API, anywhere inside a string:
+**3. References.** `${ENV_VAR}` and `${keyvault:…}` are resolved when the executor is created and only when they are the **entire** value of a setting. `${inputs.*}` and `${execution.*}` are substituted earlier, before the pipeline is built, anywhere inside a string:
 
 | Syntax | Resolved by | Behaviour |
 |---|---|---|
 | `${ENV_VAR}` | executor (all runs) | Environment variable of the API or worker container (or your shell). If unset, the literal text is kept and a warning is logged. |
 | `${keyvault:<secret-name>}` or `${keyvault:<secret-name>/<version>}` | executor (all runs) | Secret from the Key Vault at `AZURE_KEY_VAULT_URL` (or `AZURE_KEY_VAULT_ENDPOINT`), read with the workload identity and cached for 5 minutes. Failure raises — there is no fallback to the literal. |
 | `${inputs.<name>}` | API execution runner | Replaced with the caller's `parameters.<name>` for `POST /api/pipelines/{id}/execute`; may appear inside a longer string. Every referenced parameter must be supplied. |
-| `${execution.id}`, `${execution.pipeline_id}` | API execution runner | Replaced with the execution and pipeline ids — useful for output paths. |
+| `${execution.id}`, `${execution.pipeline_id}` | API runner, vault worker, library | Replaced with the execution and pipeline ids — useful for output paths. In library runs the id is a new UUID per `execute()` call (or the `execution_id` you pass) and `pipeline_id` is the pipeline name. |
 
-`${inputs.*}` and `${execution.*}` are **only** substituted for API-triggered executions; vault pipelines run by the worker and library runs see them literally. See [API reference](09-api-reference.md).
+`${inputs.*}` is substituted only for API-triggered executions; the vault worker rejects pipelines that need it and library runs leave it as is. See [API reference](09-api-reference.md) and [Worker and vaults](10-worker-and-vaults.md).
 
 **Value shapes.** Settings expect one of three shapes; the per-executor pages say which:
 
 | Shape | How to write it | Settings |
 |---|---|---|
-| JSON in a string | YAML block scalar, for example `mappings: \|-` followed by a JSON object | `field_mapper` `mappings`, `object_mappings`, `source_id_mappings`; `field_selector` `fields`; `ai_search_index_output` `content_to_index_mappings`; `web_scraper` `selectors`; `azure_content_understanding_extractor` `content_understanding_model_mappings`; `cosmos_db_lookup` `field_mappings` |
-| Comma-separated string (no spaces after commas where noted) | `file_extensions: ".pdf,.docx"` | `file_extensions`, `start_urls`, `link_patterns`, `entity_types`, `custom_entities`, `doc_intel_features` (and, with known issues, `pii_types`, `parent_data_fields`, `metadata_fields`) |
-| YAML list or map (catalog type `array`/`object`) | `categories: ["a", "b"]`, nested mappings | `steps`, `categories`, `category_descriptions`, `aspects`, `custom_patterns`, `preserve_terminology`, `glossary`, `role_mapping`, `fields_to_collect`, `summary_fields_to_collect`, `comparison_fields`, `aggregations` |
+| Mapping — a YAML mapping **or** JSON text | `mappings: {"pdf_output.text": "text"}` or a `\|-` block with JSON (what the web UI stores) | `field_mapper` `mappings`, `object_mappings`, `source_id_mappings`; `ai_search_index_output` `content_to_index_mappings`; `web_scraper` `selectors`; `azure_content_understanding_extractor` `content_understanding_model_mappings`; `cosmos_db_lookup` `field_mappings`; `content_translator` `glossary` |
+| List — a YAML list, a JSON array **or** comma-separated text (catalog type `array`) | `file_extensions: [".pdf", ".docx"]` or `file_extensions: ".pdf, .docx"` | `file_extensions`, `start_urls`, `link_patterns`, `entity_types`, `custom_entities`, `pii_types`, `doc_intel_features`, `parent_data_fields`, `metadata_fields`, `separators` (with escapes), `field_selector` `fields`, `categories`, `aspects`, `custom_patterns`, `preserve_terminology` |
+| YAML structure only | nested lists and mappings | `steps`, `category_descriptions`, `role_mapping`, `fields_to_collect`, `summary_fields_to_collect`, `comparison_fields`, `aggregations` |
 
 ## Reading the settings tables
 
@@ -252,7 +255,7 @@ All 37 executors in [`executor_catalog.yaml`](../contentflow-lib/executor_catalo
 | `pass_through` | Pass Through | `Utility` | Returns its input unchanged; a placeholder, join point or debugging aid. | [control-flow-and-pipelines](executors/control-flow-and-pipelines.md#pass-through-pass_through) |
 | `fan_in_aggregator` | Fan-In Aggregator | `transform` | Joins parallel branches and merges items by canonical_id. | [control-flow-and-pipelines](executors/control-flow-and-pipelines.md#fan-in-aggregator-fan_in_aggregator) |
 | `for_each_content` | For Each Content | `control_flow` | Runs an inline chain of executors over each item with bounded concurrency. | [control-flow-and-pipelines](executors/control-flow-and-pipelines.md#for-each-content-for_each_content) |
-| `subpipeline` | Sub-pipeline | `pipeline` | Embeds another named pipeline from the same YAML file (library runs only). | [control-flow-and-pipelines](executors/control-flow-and-pipelines.md#sub-pipeline-subpipeline) |
+| `subpipeline` | Sub-pipeline | `pipeline` | Runs a nested pipeline (declared under `subpipelines:`, in the document or inline) as one step and forwards its final output. | [control-flow-and-pipelines](executors/control-flow-and-pipelines.md#sub-pipeline-subpipeline) |
 | `document_set_initializer` | Document Set Initializer | `document_set` | Tags items with document-set id, role, order and total. | [document-sets](executors/document-sets.md#document-set-initializer-document_set_initializer) |
 | `document_set_collector` | Document Set Collector | `document_set` | Consolidates the items of each document set into one Content item. | [document-sets](executors/document-sets.md#document-set-collector-document_set_collector) |
 | `cross_document_comparison` | Cross-Document Comparison | `document_set` | LLM comparison, trends and variances across the documents of a set. | [document-sets](executors/document-sets.md#cross-document-comparison-cross_document_comparison) |
@@ -304,7 +307,7 @@ End-to-end variants with business context are in [Solution scenarios](15-solutio
 
 ### Control flow
 
-`condition` to skip steps per item; parallel and join edges with `fan_in_aggregator` for concurrent independent steps; `for_each_content` for per-item chains (works in hosted runs); `subpipeline` only for library runs. See [Control flow and pipelines](executors/control-flow-and-pipelines.md#choosing-a-control-flow-pattern).
+`condition` to skip steps per item; conditional edges to route each item to one branch; parallel and join edges with `fan_in_aggregator` for concurrent independent steps; `for_each_content` for per-item chains; `subpipeline` to reuse a named chain of steps. All of them work in library, API and vault runs. See [Control flow and pipelines](executors/control-flow-and-pipelines.md#choosing-a-control-flow-pattern).
 
 ## Authentication and credentials
 
@@ -317,8 +320,8 @@ End-to-end variants with business context are in [Solution scenarios](15-solutio
 | `azure_blob_input_discovery` | `blob_storage_credential_type` | `default_azure_credential`, `azure_key_credential` | `blob_storage_account_key` |
 | `azure_blob_content_retriever` | — | managed identity only | — |
 | `content_retriever` | `blob_storage_account_credential_type` | `default_azure_credential`, `azure_key_credential` | `blob_storage_account_key` |
-| `azure_document_intelligence_extractor` | `doc_intelligence_credential_type` | `default_azure_credential` (key mode is broken — see notes) | `doc_intelligence_credential_key` |
-| `azure_content_understanding_extractor` | `content_understanding_credential_type` | `default_azure_credential`, `azure_key_credential` (the catalog's `subscription_key` option is rejected) | `content_understanding_subscription_key` |
+| `azure_document_intelligence_extractor` | `doc_intelligence_credential_type` | `default_azure_credential`, `azure_key_credential` | `doc_intelligence_credential_key` |
+| `azure_content_understanding_extractor` | `content_understanding_credential_type` | `default_azure_credential`, `azure_key_credential` (`subscription_key` is accepted as an alias) | `content_understanding_subscription_key` |
 | AI executors, `azure_openai_embeddings`, `cross_document_comparison` | `credential_type` | `default_azure_credential`, `azure_key_credential` | `api_key` |
 | `ai_search_index_output` | `ai_search_credential_type` | `default_azure_credential`, `azure_key_credential` | `ai_search_api_key` |
 | `azure_blob_output` | `credential_type` | `default_azure_credential`, `azure_key_credential` | `credential_key` |
@@ -366,13 +369,13 @@ See [Configuration reference](12-configuration-reference.md) for the full list.
 
 ## Executors outside the catalog
 
-Only catalog executors can be used in pipelines; the following code exists in the repository but is **not registered** and should be treated as reference material:
+Only catalog executors can be used in pipelines; the following code exists in the repository and imports cleanly, but is **not registered** and should be treated as preview or reference material:
 
 | Code | Status |
 |---|---|
-| Knowledge graph executors (`knowledge_graph_entity_extractor`, `knowledge_graph_writer`, `knowledge_graph_query`, `knowledge_graph_enrichment`) with the Cosmos DB for Apache Gremlin connector | Preview code, commented out of the package exports and absent from the catalog. The entity extractor and enrichment modules import a connector module that does not exist (`ai_inference_connector`). The design is described in `contentflow-lib/samples/17-knowledge-graph`. |
-| Legacy batch modules (`batch_processor.py`, `batch_aggregator.py`, `batch_splitter.py`, `parallel.py`, `subworkflow.py`) | Do not import (they depend on a removed `DocumentExecutor` base class and an older library). Superseded by `ParallelExecutor`, `table_row_splitter`, `fan_in_aggregator`, `for_each_content` and `subpipeline`. Some older samples (02, 28, 32) still reference them. |
-| Experimental executors ([`executors/experimental`](../contentflow-lib/contentflow/executors/experimental)) | **Experimental.** Multi-agent design (`TaskDecomposerExecutor`, `AgentRoleDesignerExecutor`, `AgentPromptGeneratorExecutor`, `CommunicationProtocolDesignerExecutor`, `MultiAgentOrchestratorExecutor`, `MultiAgentSimulatorExecutor`, `AgentSystemOptimizerExecutor`), financial analysis (`FinancialRatioCalculatorExecutor`, `CreditRiskScorerExecutor`, `FraudDetectionAnalyzerExecutor`, `FinancialReportGeneratorExecutor`), contract analysis (`ContractClauseExtractorExecutor`, `ContractRiskAnalyzerExecutor`, `ContractComparisonEngineExecutor`, `ObligationTrackerExecutor`) and `DataValidatorExecutor`. Not in the catalog, so type names such as `task_decomposer` in the folder's README do not resolve; the package currently fails to import with the pinned Agent Framework version (it imports `AzureOpenAIResponsesClient` from `agent_framework.azure`). |
+| Knowledge graph executors (`knowledge_graph_entity_extractor`, `knowledge_graph_writer`, `knowledge_graph_query`, `knowledge_graph_enrichment`) with the Cosmos DB for Apache Gremlin connector | Preview code, not exported by `contentflow.executors` and absent from the catalog. The chat-completion connector they use is [`ai_inference_connector.py`](../contentflow-lib/contentflow/connectors/ai_inference_connector.py). Not tested against Cosmos DB for Apache Gremlin; [sample 17](../contentflow-lib/samples/17-knowledge-graph) uses the supported agent-based pattern instead. |
+| Legacy batch modules (`batch_processor.py`, `batch_aggregator.py`, `batch_splitter.py`, `parallel.py`, `subworkflow.py`) | Import through a small compatibility layer ([`_legacy.py`](../contentflow-lib/contentflow/executors/_legacy.py)) that maps the former `Document` model onto `Content`. Superseded by `ParallelExecutor`, `table_row_splitter`, `fan_in_aggregator`, `for_each_content` and `subpipeline`; no sample uses them. |
+| Experimental executors ([`executors/experimental`](../contentflow-lib/contentflow/executors/experimental)) | **Experimental.** Multi-agent design (`TaskDecomposerExecutor`, `AgentRoleDesignerExecutor`, `AgentPromptGeneratorExecutor`, `CommunicationProtocolDesignerExecutor`, `MultiAgentOrchestratorExecutor`, `MultiAgentSimulatorExecutor`, `AgentSystemOptimizerExecutor`), financial analysis (`FinancialRatioCalculatorExecutor`, `CreditRiskScorerExecutor`, `FraudDetectionAnalyzerExecutor`, `FinancialReportGeneratorExecutor`), contract analysis (`ContractClauseExtractorExecutor`, `ContractRiskAnalyzerExecutor`, `ContractComparisonEngineExecutor`, `ObligationTrackerExecutor`) and `DataValidatorExecutor`. Not in the catalog, so type names such as `task_decomposer` in the folder's README do not resolve. The package imports with the pinned Agent Framework version through an adapter ([`experimental/_compat.py`](../contentflow-lib/contentflow/executors/experimental/_compat.py)) for the former `AzureOpenAIResponsesClient`/`ChatAgent` API. |
 
 To turn any of these into a supported executor, fix it, register it in the catalog and test it as described in [Custom executors](08-custom-executors.md).
 
@@ -382,19 +385,5 @@ Verified against the current code; each item links to the executor notes with wo
 
 | Area | Issue |
 |---|---|
-| All | `enabled: false` on a middle step disconnects every later step ([Common settings](#common-settings)). `continue_on_error` has no effect in `ParallelExecutor` steps. String settings are whitespace-trimmed. |
-| [`recursive_text_chunker`](executors/transformation.md#recursive-text-chunker-recursive_text_chunker) | `separators` is a sequence of single characters, not a comma list; the default effectively splits on commas first. Use `".\n ,"`. |
-| [`pii_detector`](executors/ai-analysis.md#pii-detector-pii_detector) | `pii_types` is iterated character by character. |
-| [`language_detector`](executors/ai-analysis.md#language-detector-language_detector) | Result stored as a JSON string; add `parse_response_as_json: true`. |
-| [`azure_document_intelligence_extractor`](executors/extraction.md#azure-document-intelligence-extractor-azure_document_intelligence_extractor) | Key authentication fails; use managed identity. |
-| [`azure_content_understanding_extractor`](executors/extraction.md#azure-content-understanding-extractor-azure_content_understanding_extractor) | Catalog option `subscription_key` is rejected (use `azure_key_credential`); 60 s default analysis timeout; updates resource-level model defaults. |
-| [`cosmos_db_lookup`](executors/transformation.md#cosmos-db-lookup-cosmos_db_lookup) | `field_mappings` is never parsed, so every lookup fails. |
-| [`table_row_splitter`](executors/transformation.md#table-row-splitter-table_row_splitter) | `parent_data_fields` iterated character by character; tab `csv_delimiter` falls back to comma; items without the table are dropped. |
-| [`azure_blob_output`](executors/output.md#azure-blob-output-azure_blob_output) | `metadata_fields` iterated character by character; `${execution.id}` renders as `$unknown` outside API runs. |
-| [`subpipeline`](executors/control-flow-and-pipelines.md#sub-pipeline-subpipeline) | Fails in API and worker runs; the next step runs once per nested step. |
-| [`for_each_content`](executors/control-flow-and-pipelines.md#for-each-content-for_each_content) | Inner steps ignore `enabled` and `condition`. |
-| [`web_scraper`](executors/input.md#web-scraper-web_scraper) | Chromium is not installed in the stock images; `render_js` unused; patterns without `*` ignored. |
-| [Retrievers](executors/input.md#choosing-an-input-pattern) | Default `temp_folder` is relative to a root-owned directory in the non-root containers; temp files are not cleaned up. |
-| [`azure_blob_input_discovery`](executors/input.md#azure-blob-input-discovery-azure_blob_input_discovery) | Spaces in `file_extensions` break matching; sorting is per listing page. |
-| [`azure_openai_embeddings`](executors/ai-analysis.md#azure-openai-embeddings-azure_openai_embeddings) | Token fetched once per executor instance; no retries. |
-| [`content_translator`](executors/ai-analysis.md#content-translator-content_translator) | `include_source` has no effect. |
+| [`web_scraper`](executors/input.md#web-scraper-web_scraper) | Needs outbound internet access to the target sites (the API and worker images include headless Chromium); it cannot be a vault's discovery step. |
+| Preview modules | `contentflow/executors/experimental/*`, `knowledge_graph_*.py` and the legacy `batch_*.py`, `parallel.py`, `subworkflow.py` modules import but are not in the catalog and are not supported in deployed pipelines. |

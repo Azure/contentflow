@@ -35,6 +35,7 @@ class LogicalOperator(Enum):
     """Supported logical operators for combining conditions."""
     AND = "and"
     OR = "or"
+    NOT = "not"  # negates a group with a single member
 
 
 @dataclass
@@ -85,6 +86,13 @@ class SecureConditionEvaluator:
         '__import__'
     ]
     
+    _NONE_IS_FALSE = {
+        ComparisonOperator.GREATER_THAN, ComparisonOperator.GREATER_THAN_OR_EQUAL,
+        ComparisonOperator.LESS_THAN, ComparisonOperator.LESS_THAN_OR_EQUAL,
+        ComparisonOperator.CONTAINS, ComparisonOperator.STARTS_WITH,
+        ComparisonOperator.ENDS_WITH, ComparisonOperator.REGEX_MATCH,
+    }
+    
     def __init__(self):
         """Initialize the secure condition evaluator."""
         self._compiled_regex_cache = {}
@@ -93,11 +101,25 @@ class SecureConditionEvaluator:
         """
         Parse a condition string into a structured ConditionGroup.
         
+        Grammar (operator precedence ``not`` > ``and`` > ``or``; parentheses group)::
+        
+            expression := or_expr
+            or_expr    := and_expr ("or" and_expr)*
+            and_expr   := not_expr ("and" not_expr)*
+            not_expr   := "not" not_expr | "(" expression ")" | comparison
+            comparison := field_path unary_operator
+                        | field_path binary_operator value
+        
+        Operators and logical keywords are matched as whole words, so field names and values
+        may contain them (``data.kind in ['pdf']``, ``data.contains_pii == true``).
+        Quoted values may contain spaces and the words ``and``/``or``.
+        
         Supports expressions like:
         - "document_type.primary_type == 'pdf'"
         - "document_type.confidence > 0.8"
         - "document_type.category in ['office_document', 'pdf']"
-        - "document_type.primary_type == 'pdf' and document_type.confidence > 0.8"
+        - "(data.type == 'invoice' or data.type == 'receipt') and data.amount > 100"
+        - "not data.summary is_empty"
         
         Args:
             condition_string: The condition string to parse
@@ -117,85 +139,11 @@ class SecureConditionEvaluator:
         # Security validation: check for dangerous patterns in the condition string
         self._validate_condition_security(condition_string)
         
-        # For now, implement a simple parser that handles basic conditions
-        # This could be extended to support more complex expressions
-        return self._parse_simple_condition(condition_string)
-    
-    def _parse_simple_condition(self, condition_string: str) -> ConditionGroup:
-        """
-        Parse a simple condition string (supports AND/OR operations).
-        
-        Args:
-            condition_string: The condition string to parse
-            
-        Returns:
-            ConditionGroup: Parsed condition structure
-        """
-        # Split by logical operators (case-insensitive)
-        and_parts = re.split(r'\s+and\s+', condition_string, flags=re.IGNORECASE)
-        
-        if len(and_parts) > 1:
-            # Handle AND operations
-            conditions = []
-            for part in and_parts:
-                or_parts = re.split(r'\s+or\s+', part.strip(), flags=re.IGNORECASE)
-                if len(or_parts) > 1:
-                    # Nested OR within AND
-                    or_conditions = [self._parse_single_condition(p.strip()) for p in or_parts]
-                    conditions.append(ConditionGroup(or_conditions, LogicalOperator.OR))
-                else:
-                    conditions.append(self._parse_single_condition(part.strip()))
-            return ConditionGroup(conditions, LogicalOperator.AND)
-        else:
-            # Check for OR operations
-            or_parts = re.split(r'\s+or\s+', condition_string, flags=re.IGNORECASE)
-            if len(or_parts) > 1:
-                conditions = [self._parse_single_condition(p.strip()) for p in or_parts]
-                return ConditionGroup(conditions, LogicalOperator.OR)
-            else:
-                # Single condition
-                return ConditionGroup([self._parse_single_condition(condition_string)])
-    
-    def _parse_single_condition(self, condition_string: str) -> Condition:
-        """
-        Parse a single condition (no logical operators).
-        
-        Args:
-            condition_string: Single condition string
-            
-        Returns:
-            Condition: Parsed condition
-        """
-        # Remove surrounding parentheses if present
-        condition_string = condition_string.strip()
-        if condition_string.startswith('(') and condition_string.endswith(')'):
-            condition_string = condition_string[1:-1].strip()
-        
-        # Try to match different operators
-        # Sort operators by length (descending) to match longer operators first (e.g., >= before >)
-        operators_by_length = sorted(ComparisonOperator, key=lambda op: len(op.value), reverse=True)
-        
-        for op in operators_by_length:
-            if op in [ComparisonOperator.IS_EMPTY, ComparisonOperator.IS_NOT_EMPTY]:
-                # Special case for unary operators
-                if op.value in condition_string:
-                    field_path = condition_string.replace(op.value, '').strip()
-                    self._validate_field_path(field_path)
-                    return Condition(field_path, op)
-            else:
-                # Binary operators
-                if op.value in condition_string:
-                    parts = condition_string.split(op.value, 1)
-                    if len(parts) == 2:
-                        field_path = parts[0].strip()
-                        value_str = parts[1].strip()
-                        
-                        self._validate_field_path(field_path)
-                        value = self._parse_value(value_str)
-                        
-                        return Condition(field_path, op, value)
-        
-        raise ConditionEvaluationError(f"Invalid condition format: {condition_string}")
+        parser = _ConditionParser(self, condition_string)
+        node = parser.parse()
+        if isinstance(node, Condition):
+            return ConditionGroup([node])
+        return node
     
     def _validate_field_path(self, field_path: str):
         """
@@ -346,6 +294,10 @@ class SecureConditionEvaluator:
             return all(results)
         elif condition_group.logical_operator == LogicalOperator.OR:
             return any(results)
+        elif condition_group.logical_operator == LogicalOperator.NOT:
+            if len(results) != 1:
+                raise ConditionEvaluationError("'not' applies to exactly one condition")
+            return not results[0]
         else:
             raise ConditionEvaluationError(f"Unknown logical operator: {condition_group.logical_operator}")
     
@@ -362,6 +314,12 @@ class SecureConditionEvaluator:
         """
         # Get the field value from the data
         field_value = self._get_field_value(condition.field_path, data)
+        
+        # A missing field never satisfies an ordering or text comparison
+        if field_value is None and condition.operator in self._NONE_IS_FALSE:
+            return False
+        if field_value is None and condition.operator == ComparisonOperator.NOT_CONTAINS:
+            return True
         
         # Evaluate based on operator
         if condition.operator == ComparisonOperator.EQUALS:
@@ -525,6 +483,221 @@ class SecureConditionEvaluator:
         for dangerous_pattern in self.DANGEROUS_PATTERNS:
             if dangerous_pattern in condition_string:
                 raise ConditionEvaluationError(f"Dangerous pattern detected: {dangerous_pattern}")
+
+
+_SYMBOL_OPERATORS = [
+    ("==", ComparisonOperator.EQUALS),
+    ("!=", ComparisonOperator.NOT_EQUALS),
+    (">=", ComparisonOperator.GREATER_THAN_OR_EQUAL),
+    ("<=", ComparisonOperator.LESS_THAN_OR_EQUAL),
+    (">", ComparisonOperator.GREATER_THAN),
+    ("<", ComparisonOperator.LESS_THAN),
+]
+_WORD_OPERATORS = {
+    op.value: op for op in ComparisonOperator if op.value[0].isalpha()
+}
+_UNARY_OPERATORS = {ComparisonOperator.IS_EMPTY, ComparisonOperator.IS_NOT_EMPTY}
+_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_INDEX_RE = re.compile(r"\[(?:\d+|'[^']*'|\"[^\"]*\")\]")
+_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_NUMBER_RE = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?")
+_LOGICAL_KEYWORDS = {"and", "or", "not"}
+
+
+class _ConditionParser:
+    """Recursive-descent parser for condition strings (no eval, no Python expressions)."""
+    
+    def __init__(self, evaluator: "SecureConditionEvaluator", text: str):
+        self.evaluator = evaluator
+        self.text = text
+        self.pos = 0
+    
+    # -- scanning helpers ---------------------------------------------------
+    
+    def _skip_ws(self) -> None:
+        while self.pos < len(self.text) and self.text[self.pos].isspace():
+            self.pos += 1
+    
+    def _at_end(self) -> bool:
+        self._skip_ws()
+        return self.pos >= len(self.text)
+    
+    def _peek_word(self, offset_pos: Optional[int] = None, path_aware: bool = True) -> Optional[str]:
+        """The whole word (letters, digits, underscore) at the current position, lower-cased."""
+        pos = self.pos if offset_pos is None else offset_pos
+        match = _WORD_RE.match(self.text, pos)
+        if not match:
+            return None
+        end = match.end()
+        # Where a field path may start, a word followed by '.', '[' or '-' is part of the path
+        if path_aware and end < len(self.text) and self.text[end] in ".[-":
+            return None
+        return match.group(0).lower()
+    
+    def _accept_word(self, word: str) -> bool:
+        self._skip_ws()
+        if self._peek_word() == word:
+            self.pos += len(word)
+            return True
+        return False
+    
+    def _error(self, message: str) -> ConditionEvaluationError:
+        return ConditionEvaluationError(f"{message} at position {self.pos} in condition: {self.text}")
+    
+    # -- grammar ------------------------------------------------------------
+    
+    def parse(self) -> Union[Condition, ConditionGroup]:
+        node = self._parse_or()
+        if not self._at_end():
+            raise self._error(f"Unexpected text '{self.text[self.pos:]}'")
+        return node
+    
+    def _parse_or(self) -> Union[Condition, ConditionGroup]:
+        parts = [self._parse_and()]
+        while self._accept_word("or"):
+            parts.append(self._parse_and())
+        return parts[0] if len(parts) == 1 else ConditionGroup(parts, LogicalOperator.OR)
+    
+    def _parse_and(self) -> Union[Condition, ConditionGroup]:
+        parts = [self._parse_not()]
+        while self._accept_word("and"):
+            parts.append(self._parse_not())
+        return parts[0] if len(parts) == 1 else ConditionGroup(parts, LogicalOperator.AND)
+    
+    def _parse_not(self) -> Union[Condition, ConditionGroup]:
+        self._skip_ws()
+        if self._accept_word("not"):
+            return ConditionGroup([self._parse_not()], LogicalOperator.NOT)
+        if self.pos < len(self.text) and self.text[self.pos] == "(":
+            self.pos += 1
+            node = self._parse_or()
+            self._skip_ws()
+            if self.pos >= len(self.text) or self.text[self.pos] != ")":
+                raise self._error("Missing closing parenthesis")
+            self.pos += 1
+            return node
+        return self._parse_comparison()
+    
+    def _parse_comparison(self) -> Condition:
+        self._skip_ws()
+        field_path = self._read_field_path()
+        self.evaluator._validate_field_path(field_path)
+        operator = self._read_operator()
+        if operator in _UNARY_OPERATORS:
+            return Condition(field_path, operator)
+        value = self._read_value()
+        try:
+            return Condition(field_path, operator, value)
+        except ValueError as e:
+            raise ConditionEvaluationError(str(e))
+    
+    def _read_field_path(self) -> str:
+        start = self.pos
+        while True:
+            match = _NAME_RE.match(self.text, self.pos)
+            if match:
+                self.pos = match.end()
+            elif self.pos == start or self.text[self.pos:self.pos + 1] != "[":
+                break
+            while True:
+                index = _INDEX_RE.match(self.text, self.pos)
+                if not index:
+                    break
+                self.pos = index.end()
+            if self.text[self.pos:self.pos + 1] == "." and self.pos + 1 < len(self.text):
+                self.pos += 1
+                continue
+            break
+        field_path = self.text[start:self.pos]
+        if not field_path:
+            raise self._error("Expected a field path")
+        if field_path.lower() in _LOGICAL_KEYWORDS or field_path.lower() in _WORD_OPERATORS:
+            raise self._error(f"Expected a field path, found keyword '{field_path}'")
+        return field_path
+    
+    def _read_operator(self) -> ComparisonOperator:
+        self._skip_ws()
+        for symbol, operator in _SYMBOL_OPERATORS:
+            if self.text.startswith(symbol, self.pos):
+                self.pos += len(symbol)
+                return operator
+        word = self._peek_word(path_aware=False)
+        if word == "not":
+            # "not in" / "not contains" are accepted as aliases of not_in / not_contains
+            save = self.pos
+            self.pos += 3
+            self._skip_ws()
+            follow = self._peek_word(path_aware=False)
+            if follow in ("in", "contains"):
+                self.pos += len(follow)
+                return ComparisonOperator.NOT_IN if follow == "in" else ComparisonOperator.NOT_CONTAINS
+            self.pos = save
+        if word in _WORD_OPERATORS:
+            self.pos += len(word)
+            return _WORD_OPERATORS[word]
+        raise self._error("Expected a comparison operator (==, !=, >, >=, <, <=, in, not_in, contains, "
+                          "not_contains, starts_with, ends_with, regex_match, is_empty, is_not_empty)")
+    
+    def _read_quoted(self) -> str:
+        quote = self.text[self.pos]
+        end = self.text.find(quote, self.pos + 1)
+        if end == -1:
+            raise self._error("Unterminated quoted value")
+        value = self.text[self.pos + 1:end]
+        self.pos = end + 1
+        return value
+    
+    def _read_value(self) -> Any:
+        self._skip_ws()
+        if self.pos >= len(self.text):
+            raise self._error("Expected a value")
+        char = self.text[self.pos]
+        if char in "'\"":
+            return self._read_quoted()
+        if char == "[":
+            return self._read_list()
+        return self._read_bare_value(stop_chars=")")
+    
+    def _read_list(self) -> List[Any]:
+        self.pos += 1  # '['
+        items: List[Any] = []
+        while True:
+            self._skip_ws()
+            if self.pos >= len(self.text):
+                raise self._error("Unterminated list value")
+            if self.text[self.pos] == "]":
+                self.pos += 1
+                return items
+            if self.text[self.pos] in "'\"":
+                items.append(self._read_quoted())
+            else:
+                items.append(self._read_bare_value(stop_chars=",]", stop_at_keywords=False))
+            self._skip_ws()
+            if self.pos < len(self.text) and self.text[self.pos] == ",":
+                self.pos += 1
+            elif self.pos < len(self.text) and self.text[self.pos] == "]":
+                continue
+            else:
+                raise self._error("Expected ',' or ']' in list value")
+    
+    def _read_bare_value(self, stop_chars: str, stop_at_keywords: bool = True) -> Any:
+        """An unquoted value: runs until a stop character, a logical keyword or the end."""
+        start = self.pos
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            if char in stop_chars:
+                break
+            if stop_at_keywords and char.isspace():
+                lookahead = self.pos
+                while lookahead < len(self.text) and self.text[lookahead].isspace():
+                    lookahead += 1
+                if self._peek_word(lookahead) in ("and", "or"):
+                    break
+            self.pos += 1
+        raw = self.text[start:self.pos].strip()
+        if not raw:
+            raise self._error("Expected a value")
+        return self.evaluator._parse_value(raw)
 
 
 # Convenience functions for common use cases

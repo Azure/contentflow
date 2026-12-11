@@ -89,13 +89,13 @@ pipeline:
         input_field: pdf_output.text
         chunk_size: 1000
         chunk_overlap: 200
-        separators: ".\n ,"
+        separators: ["\n\n", "\n", ". ", " "]
   execution_sequence: [retrieve, extract_pdf, chunk]
 ```
 
 **Notes and gotchas**
 
-- String settings are whitespace-trimmed when read, so the default `page_separator` `"\n\n---\n\n"` is applied as `---` (pages are joined with `---` and no surrounding newlines). Use a separator with visible characters if you need a specific delimiter.
+- `page_separator` keeps its whitespace (the default joins pages with a blank line, `---` and a blank line). Escapes typed as text — `\n`, `\t` — are interpreted, so `"\n\n"` entered in the web UI is two newlines.
 - Images below `min_image_size` in *both* width and height are skipped. Base64 images make items large; only enable `extract_images` when a later step needs them.
 - `image_format` must be `png`, `jpeg` or `jpg`; other values fail executor creation even though option lists are not otherwise enforced.
 
@@ -239,7 +239,7 @@ pipeline:
 **Notes and gotchas**
 
 - Slide text comes from top-level shapes that expose text; text inside grouped shapes and table cells is not part of `text` (tables are in `tables`).
-- The default `slide_separator` is trimmed to `---` when read.
+- `slide_separator` keeps its whitespace and accepts `\n`/`\t` escapes typed as text.
 - Unreadable files return the item unchanged with `summary_data.pptx_extraction_status: invalid_file`.
 
 ## Excel Extractor (`excel_extractor`)
@@ -318,7 +318,7 @@ pipeline:
 - `formulas` are only collected when `extract_formulas: true` **and** `data_only: false`.
 - To split rows use `table_format: word_tables` (the auto-detected format treats Excel table objects as rows). Rows from all tables are concatenated and the header comes from the first table.
 - Only `InvalidFileException` is treated as a soft failure (`summary_data.excel_extraction_status: invalid_file`); other errors follow normal error handling.
-- The default `sheet_separator` is trimmed to `===` when read.
+- `sheet_separator` keeps its whitespace and accepts `\n`/`\t` escapes typed as text.
 
 ## CSV Extractor (`csv_extractor`)
 
@@ -387,7 +387,7 @@ pipeline:
 
 **Notes and gotchas**
 
-- Set `delimiter: ";"` for semicolon-separated exports. Tab-separated files work too: a whitespace-only `delimiter` such as `"\t"` is read before trimming. (The same is **not** true for `table_row_splitter`'s `csv_delimiter`.)
+- Set `delimiter: ";"` for semicolon-separated exports. For tab-separated files use `delimiter: "\t"` (a real tab or the two characters `\t`, as typed in the web UI).
 - `infer_types` converts values that parse as `int`, then `float`; everything else stays a string. Dates are not parsed.
 - The whole file is read into memory; use `max_rows` to cap very large exports.
 
@@ -427,7 +427,7 @@ Sends each file to Azure AI Document Intelligence (`begin_analyze_document`) and
 | `extract_figures` | boolean | `true` | no | Extract figures from document |
 | `pages` | string | — | no | Page range to analyze (e.g., '1-3,5') |
 | `locale` | string | — | no | Document locale (e.g., 'en-US') |
-| `doc_intel_features` | string | — | no | Comma separated list of additional Document Intelligence Features to extract |
+| `doc_intel_features` | array | — | no | Additional Document Intelligence features to extract (e.g. ocrHighResolution, formulas), as a list or comma-separated text |
 | `output_format` | string | `"markdown"` | no | Format of extracted content. Options: `markdown`, `text`. |
 | `include_full_result` | boolean | `false` | no | Include full raw result from document intelligence service. Useful for debugging. |
 | `doc_intelligence_endpoint` | string | `"https://<your-resource>.cognitiveservices.azure.com/"` | **yes** | Azure Document Intelligence service endpoint |
@@ -476,8 +476,8 @@ pipeline:
 
 **Notes and gotchas**
 
-- **Use managed identity.** `doc_intelligence_credential_type: azure_key_credential` currently fails at executor creation: the executor passes the key to the connector as `credential_key`, but the connector expects `api_key` (`Required setting 'api_key' not found for connector`).
-- `doc_intel_features` is a comma-separated list of Document Intelligence add-on features (for example `ocrHighResolution`, `keyValuePairs`, `languages`, `formulas`, `barcodes`). Key-value pairs from `prebuilt-layout` require the `keyValuePairs` feature.
+- **Prefer managed identity.** For key authentication set `doc_intelligence_credential_type: azure_key_credential` and `doc_intelligence_credential_key: "${keyvault:<secret-name>}"`; executor creation fails if the key is missing.
+- `doc_intel_features` is a YAML list or comma-separated text of Document Intelligence add-on features (for example `ocrHighResolution`, `keyValuePairs`, `languages`, `formulas`, `barcodes`). Key-value pairs from `prebuilt-layout` require the `keyValuePairs` feature.
 - `pages` takes the service syntax (`1-3,5`); `locale` is a BCP-47 hint such as `en-US`.
 - The whole file is read into memory and sent in the request; Document Intelligence [service limits](https://learn.microsoft.com/azure/ai-services/document-intelligence/service-limits) on file size, pages and transactions per second apply. Size `max_concurrent` to your tier.
 
@@ -510,14 +510,15 @@ Calls the Azure AI Content Understanding `analyzeBinary` API on the Foundry reso
 | `retrieve_figures` | boolean | `false` | no | Whether to retrieve figures (images) from the document when using an analyzer that supports figure extraction. Note that this may increase execution time and cost. |
 | `figures_output_field` | string | `"figures"` | no | Field to store extracted figures if Retrieve Figures is enabled. Each figure will be stored as a dictionary with keys such as 'id', 'bytes', 'content_type', and any metadata returned by the service. |
 | `content_understanding_endpoint` | string | — | no | Content Understanding (Foundry) endpoint, e.g. https://<foundry-resource>.services.ai.azure.com/. Leave empty to use the deployment's default endpoint (AZURE_CONTENT_UNDERSTANDING_ENDPOINT). |
-| `content_understanding_credential_type` | string | `"default_azure_credential"` | no | Credential type. Valid values: 'default_azure_credential', 'subscription_key'. Options: `default_azure_credential`, `subscription_key`. |
+| `content_understanding_credential_type` | string | `"default_azure_credential"` | no | Credential type. Valid values: 'default_azure_credential' (managed identity, recommended) or 'azure_key_credential' (subscription key; 'subscription_key' is accepted as an alias). Options: `default_azure_credential`, `azure_key_credential`, `subscription_key`. |
 | `content_understanding_subscription_key` | string | — | no | Subscription key. Required if using 'subscription_key' credential type. |
 | `content_understanding_api_version` | string | `"2025-11-01"` | no | Content Understanding API version |
-| `content_understanding_timeout` | integer | `60` | no | Timeout in seconds for service calls |
+| `content_understanding_timeout` | integer | `180` | no | Timeout in seconds for one analysis (submission and polling) |
 | `content_understanding_polling_interval` | integer | `2` | no | Seconds between polling for result for long-running operations |
 | `content_understanding_max_retries` | integer | `3` | no | Maximum number of retries for transient failures |
 | `content_understanding_retry_backoff_factor` | number | `2.0` | no | Backoff factor for retry delays |
 | `content_understanding_model_mappings` | string | — | no | Optional JSON object mapping model names or prebuilt analyzer aliases to deployment names, merged over the deployment defaults. Defaults map gpt-5.2 (completion) and text-embedding-3-large (embedding), and the prebuilt-analyzer-completion, prebuilt-analyzer-completion-mini and prebuilt-analyzer-embedding aliases (configurable per deployment via AZURE_CONTENT_UNDERSTANDING_* settings). Mappings to retired models are ignored. |
+| `update_resource_defaults` | boolean | `false` | no | Write the model deployment mappings as the Content Understanding resource's defaults (affects every user of the resource). When off (default), the mappings are sent with each analysis request and the resource is not changed. |
 
 **Endpoint and model defaults:** the endpoint resolves from `content_understanding_endpoint`, then the `AZURE_CONTENT_UNDERSTANDING_ENDPOINT` environment variable, which a ContentFlow deployment sets to `https://<foundry-account>.services.ai.azure.com/`. Values containing `<` (placeholders) are ignored. Model deployment mappings start from `gpt-5.2` (completion) and `text-embedding-3-large` (embedding), overridable per deployment with `AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL/_DEPLOYMENT` and `AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL/_DEPLOYMENT`, and per executor with `content_understanding_model_mappings`. Mappings to retired deployments are dropped.
 
@@ -588,10 +589,10 @@ Commonly used analyzer IDs (see [prebuilt analyzers](https://learn.microsoft.com
 
 **Notes and gotchas**
 
-- **Timeouts.** `content_understanding_timeout` (catalog default 60 s) is the maximum time to wait for one analysis, including polling. Long documents and video need more; raise it (for example to 300–900). The per-item `timeout_secs` from `ParallelExecutor` is not in this executor's catalog entry, so the code default of 300 s applies unless you add it to `settings`.
-- **Key authentication.** The catalog offers `subscription_key`, but the connector only accepts `azure_key_credential` or `default_azure_credential`; `subscription_key` fails with `Unsupported credential type`. For key auth use `content_understanding_credential_type: azure_key_credential` and `content_understanding_subscription_key: "${keyvault:<secret-name>}"`. Managed identity is recommended.
-- **Resource-wide side effect.** On first use the connector `PATCH`es the Content Understanding defaults (`/contentunderstanding/defaults`) of the target resource with the model deployment mappings. If the Foundry resource is shared with other teams, agree on the default deployments first.
-- The Microsoft Entra token is acquired once per executor instance; very long runs (over an hour) can hit token expiry.
+- **Timeouts.** `content_understanding_timeout` (default 180 s) is the maximum time to wait for one analysis, including polling. Long documents and video need more; raise it (for example to 300–900). The per-item `timeout_secs` from `ParallelExecutor` is not in this executor's catalog entry, so the code default of 300 s applies unless you add it to `settings`.
+- **Key authentication.** Use `content_understanding_credential_type: azure_key_credential` (or its alias `subscription_key`) with `content_understanding_subscription_key: "${keyvault:<secret-name>}"`. Managed identity is recommended.
+- **Model deployments without side effects.** By default the model deployment mappings are sent with every analysis request (`:analyze` with the file as base64 `data` and `modelDeployments`), so the Content Understanding resource's own defaults are left untouched — safe on a Foundry resource shared with other teams. With `update_resource_defaults: true` the executor instead writes the mappings as the resource defaults (`PATCH /contentunderstanding/defaults`, affecting every user of the resource) and uploads files with `:analyzeBinary`, which avoids the base64 overhead for very large files.
+- The Microsoft Entra token is renewed automatically five minutes before it expires, so long runs keep working.
 - URL input (`data.url`) is not supported despite older sample docs; supply a file.
 - The output is the raw service JSON. Use [`field_mapper`](transformation.md#field-mapper-field_mapper) to pull `markdown` or `fields` into flat fields before chunking or indexing.
 

@@ -141,16 +141,9 @@ class FieldSelectorExecutor(ParallelExecutor):
         if self.mode not in ["include", "exclude"]:
             raise ValueError(f"{self.id}: 'mode' must be 'include' or 'exclude'")
         
-        self.fields = self.get_setting("fields", default="", required=True)
-        if not isinstance(self.fields, str):
-            raise ValueError(f"{self.id}: 'fields' must be a JSON string list of field names or patterns")
-        try:
-            import json
-            self.fields = json.loads(self.fields)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"{self.id}: Failed to parse 'fields' JSON string: {e}")
-        
-        if not isinstance(self.fields, list):
+        # A YAML list, a JSON array string or comma-separated text
+        self.fields = self.get_list_setting("fields", required=True)
+        if not isinstance(self.fields, list) or not all(isinstance(f, str) for f in self.fields):
             raise ValueError(f"{self.id}: 'fields' must be a list of field names or patterns")
         
         self.nested_delimiter = self.get_setting("nested_delimiter", default=".")

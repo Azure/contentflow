@@ -7,7 +7,7 @@ relationships, and enrich content with graph-based insights.
 
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from agent_framework import WorkflowContext
 
@@ -295,11 +295,11 @@ class KnowledgeGraphQueryExecutor(BaseExecutor):
         results = await connector.execute_query(query)
         return results[:self.max_results]
     
-    async def process_contents(
+    async def process_input(
         self,
-        contents: List[Content],
+        input: Union[Content, List[Content]],
         ctx: WorkflowContext
-    ) -> List[Content]:
+    ) -> Union[Content, List[Content]]:
         """
         Execute knowledge graph queries.
         
@@ -310,6 +310,7 @@ class KnowledgeGraphQueryExecutor(BaseExecutor):
         Returns:
             Contents with query results
         """
+        contents = input if isinstance(input, list) else [input]
         try:
             logger.info(f"Executing knowledge graph query: type={self.query_type}")
             

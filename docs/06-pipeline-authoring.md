@@ -86,12 +86,13 @@ flowchart LR
 
 | Aspect | Library | API execution | Vault worker |
 |---|---|---|---|
-| YAML forms | `pipeline:` or `pipelines:` (file); one definition dict | `pipeline:`, `pipelines:` (matched by pipeline name, or the only entry) or a bare definition | `pipeline:` or a bare definition (not a `pipelines:` list) |
-| Definition used | The file you load | The **approved** revision (when `PIPELINE_APPROVAL_REQUIRED=true`, the default) | The pipeline's **current** `yaml` |
+| YAML forms | `pipeline:` and/or `pipelines:` (file), a definition dict or a whole parsed document | `pipeline:`, `pipelines:` (matched by pipeline name, or the only entry) or a bare definition | Same as the API; the whole document is passed to the library |
+| Definition used | The file you load | The **approved** revision (when `PIPELINE_APPROVAL_REQUIRED=true`, the default) | The **approved** revision when approval is required (pipelines without one, or disabled pipelines, are skipped) |
 | Workflow input | Whatever you pass to `execute()` | `inputs.content` (list; `azure_blob` items in allowlisted containers only) | A batch of items discovered by the input executor |
 | Input executors | Run like any other step | Run like any other step (for example `azure_blob_input_discovery` lists blobs itself) | The first `input`-category executor runs as a crawler; it is removed before the batch is processed |
-| `${inputs.*}`, `${execution.*}` | Not substituted | Substituted | Not substituted |
-| `subpipeline` | Supported (multi-pipeline file) | Not supported | Not supported |
+| `${inputs.*}` | Not substituted | Substituted | Not available — such a pipeline fails with a clear error |
+| `${execution.*}` | Filled with a new UUID per `execute()` call (or your `execution_id`) and the pipeline name | Substituted (execution id, pipeline id) | `${execution.id}` (vault execution id) and `${execution.pipeline_id}` substituted |
+| `subpipeline` | Supported (`subpipelines:`, inline, other pipelines of the document) | Supported, plus saved pipelines referenced by `pipeline_id` | Supported, plus saved pipelines referenced by `pipeline_id` |
 
 Details of discovery, checkpoints and queueing are in [Worker and vaults](10-worker-and-vaults.md); the execution
 contract is in the [API reference](09-api-reference.md).
@@ -119,7 +120,7 @@ pipeline:
 
 <!-- validate:skip -->
 ```yaml
-# Form 2: several pipelines in one document. Needed only for library sub-pipelines.
+# Form 2: several pipelines in one document (library runs and sub-pipeline libraries).
 pipelines:
   - name: per-document
     executors: [...]
@@ -129,9 +130,11 @@ pipelines:
     execution_sequence: [...]
 ```
 
-The library's `PipelineFactory.from_config_file()` reads `pipelines:` and/or `pipeline:` (both may be present). The
-API stores the YAML exactly as authored and, at execution time, picks the definition whose `name` matches the
-pipeline's name (or the only entry). Prefer Form 1 for anything you deploy.
+The library's `PipelineFactory.from_config_file()` reads `pipelines:` and/or `pipeline:` (both may be present).
+Without an explicit pipeline name it runs the `pipeline:` entry, the only pipeline, or the only pipeline that no
+other pipeline uses as a sub-pipeline. The API stores the YAML exactly as authored and, at execution time, picks the
+definition whose `name` matches the pipeline's name (or the only entry). Prefer Form 1 for anything you deploy and
+put sub-pipelines under its `subpipelines:` key.
 
 ### Pipeline fields
 
@@ -140,8 +143,9 @@ pipeline's name (or the only entry). Prefer Form 1 for anything you deploy.
 | `name` | string | Yes | Pipeline name. The library looks pipelines up by this name. |
 | `description` | string | No | Free text (shown in the UI). |
 | `executors` | list | Yes | Executor instances (non-empty; the API rejects a definition without executors). |
-| `execution_sequence` | list of ids | One of these | Linear order. Each id is connected to the next. |
-| `edges` | list | One of these | Graph edges (sequential, parallel fan-out, join fan-in). **If `edges` is present it is used and `execution_sequence` is ignored** (except as a fallback to find the start executor). |
+| `execution_sequence` | list of ids | One of these (optional for a single-executor pipeline) | Linear order. Each id is connected to the next. A pipeline with exactly one executor may omit both `execution_sequence` and `edges`. |
+| `edges` | list | One of these | Graph edges (sequential, parallel fan-out, join fan-in, conditional). **If `edges` is present it is used and `execution_sequence` is ignored** (except to choose the start executor when several qualify). |
+| `subpipelines` | list | No | Pipeline definitions (`name`, `executors`, `execution_sequence`/`edges`) that `subpipeline` steps of this pipeline can call. See [`subpipeline`](#subpipeline). |
 
 Unknown pipeline-level keys are ignored. The legacy keys used by some older samples (`workflows:`,
 `subworkflows:`, `connectors:`, `workflow.steps`) are **not** read by the current engine.
@@ -151,7 +155,7 @@ Unknown pipeline-level keys are ignored. The legacy keys used by some older samp
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | Yes | Instance id, unique within the pipeline. Appears in events, logs and `executor_logs`. A duplicate id silently replaces the earlier definition. |
-| `type` | string | Yes | Catalog `id` (for example `pdf_extractor`) or `subpipeline`. Unknown types fail pipeline creation: `Executor '<id>': type '<type>' not found in registry`. |
+| `type` | string | Yes | Catalog `id` (for example `pdf_extractor`); `sub-pipeline` is accepted as an alias of `subpipeline`. Unknown types fail pipeline creation: `Executor '<id>': type '<type>' not found in registry`. |
 | `settings` | mapping | No | Instance settings, validated against the catalog `settings_schema`. |
 | `name`, `description`, `position` | — | No | Written by the web UI for display; ignored by the engine. |
 
@@ -162,9 +166,9 @@ samples) has no effect; it must be inside `settings`.
 
 | Setting | Type | Catalog default | Behavior |
 |---|---|---|---|
-| `enabled` | boolean | `true` | `false` removes the executor **at build time**, together with every edge to or from it. See the warning below. |
+| `enabled` | boolean | `true` | `false` **bypasses** the executor at build time: its predecessors are connected to its successors. See the note below. |
 | `condition` | string | `null` | Per-item filter; non-matching items pass through unchanged. See [conditional processing](#conditional-processing-and-routing). |
-| `fail_pipeline_on_error` | boolean | `true` for almost every executor (`false` for `for_each_content` and `cosmos_db_lookup`) | `true`: an exception fails the whole run. `false`: the input passes through and failures are recorded on the items. |
+| `fail_pipeline_on_error` | boolean | `true` for almost every executor (`false` for `for_each_content` and `cosmos_db_lookup`); also `true` in code | `true`: an exception fails the whole run. `false`: the input passes through and failures are recorded on the items. |
 | `debug_mode` | boolean | `false` | Verbose `DEBUG` logging for the executor. |
 
 Executors built on `ParallelExecutor` (most extractors, AI executors, chunker, retrievers, outputs) add:
@@ -173,13 +177,15 @@ Executors built on `ParallelExecutor` (most extractors, AI executors, chunker, r
 |---|---|---|---|
 | `max_concurrent` | integer | 3 (varies by executor) | Items processed concurrently inside this executor. `1` processes sequentially. |
 | `timeout_secs` | integer/number | 300 (varies) | Timeout per item. A timeout is handled like any other item error. |
-| `continue_on_error` | boolean | `true` | Present in the schema but **not used** by `ParallelExecutor`; per-item failure handling is controlled by `fail_pipeline_on_error`. It is honoured only by `for_each_content`. |
+| `continue_on_error` | boolean | `true` | `true`: after an item fails, the other items are still processed (the failed item keeps its data and gets a `failed` log entry). `false`: items not yet started are skipped and the step fails. Whether the run fails is decided by `fail_pipeline_on_error` ([error handling](#error-handling-retries-and-timeouts)). |
 
-> [!WARNING]
-> `enabled: false` does not turn a step into a pass-through. The factory skips the executor and every edge that
-> references it, so in `execution_sequence: [a, b, c]` disabling `b` leaves `c` unreachable and the run ends after
-> `a` (verified). To bypass a step temporarily, rewire the sequence/edges or give it a `condition` that never
-> matches.
+> [!NOTE]
+> **Disabled steps are bypassed.** In `execution_sequence: [a, b, c]` disabling `b` runs `a → c`; disabling `a` makes
+> `b` the start. In `edges`, every predecessor of a disabled step is connected to each of its successors (edge
+> conditions are combined with `and`); a disabled join member is replaced by its predecessor. A disabled executor is
+> not created, so it may lack required settings. Where a graph shape cannot be reconnected — a disabled join target
+> followed by a fan-out, or a disabled start executor with several or conditional successors — the step stays in
+> place as a pass-through and a warning is logged.
 
 ### How settings are validated
 
@@ -188,15 +194,17 @@ When an executor is created from the catalog, `ExecutorConfig.validate_settings(
 1. Raises if a setting marked `required: true` is missing — **even if the catalog also defines a default**
    (for example `doc_intelligence_endpoint`, or `input_field`/`output_field` on `azure_openai_embeddings`).
 2. Applies catalog defaults for settings you omit (this is why `fail_pipeline_on_error` is `true` by default).
-3. Coerces types: `integer`/`number` from strings, `boolean` from `"true"/"1"/"yes"`, and **anything** to `str`
-   for `string` settings. A YAML list given to a `string` setting becomes its Python text (`"['a', 'b']"`), so
-   follow the catalog type: use comma-separated strings for settings such as `file_extensions`,
-   `entity_types`, `pii_types` and `start_urls`, and JSON text for `mappings`, `selectors` or
-   `content_to_index_mappings`. Settings typed `array`/`object` (for example `categories`, `steps`,
-   `aggregations`, `fields_to_collect`, `role_mapping`) take native YAML lists and mappings.
+3. Coerces types: `integer`/`number` from strings, `boolean` from `"true"/"1"/"yes"`, and numbers or booleans to
+   text for `string` settings. YAML lists and mappings are kept as they are. List settings (catalog type `array`,
+   for example `file_extensions`, `entity_types`, `pii_types`, `start_urls`, `categories`, `separators`) accept a
+   YAML list **or** comma-separated text (what the web UI's text fields store); mapping settings (`mappings`,
+   `selectors`, `content_to_index_mappings`, `field_mappings`) accept a YAML mapping **or** JSON text. String
+   values are trimmed, except separators and delimiters, which keep whitespace and interpret `\n`, `\t`, `\r` and
+   `\\` typed as text ([executor reference](07-executor-reference.md#how-settings-are-resolved)).
 4. Checks `min`/`max`; checks `options` only for required settings.
-5. Passes **unknown settings through** without error — a misspelt key is silently ignored. Validate YAML before
-   you save it (see [testing](#testing-pipelines-locally)).
+5. Passes **unknown settings through** without error — a misspelt key is silently ignored at run time.
+   `PipelineFactory.validate_pipeline_executors()` reports them as warnings; validate YAML before you save it (see
+   [testing](#testing-pipelines-locally)).
 
 ---
 
@@ -233,19 +241,20 @@ The first id is the start executor; each id is connected to the next. Use it for
 | Sequential (default) | `{from: a, to: b}` or `type: sequential` | `a` sends its output to `b`. |
 | Parallel fan-out | `{from: a, to: [b, c], type: parallel}` | `a`'s output goes to `b` and `c`, which run concurrently. |
 | Join fan-in | `{from: [b, c], to: d, type: join}` | `d` runs once, after all sources, with the list of their outputs. Use `fan_in_aggregator` as `d`. |
+| Conditional | `{from: a, to: [{target: b, condition: "..."}, {target: c, default: true}]}` or `{from: a, to: b, condition: "..."}` (`type: conditional` optional) | Each item goes only to the targets whose condition matches; a `default` target gets the items that match none. See [conditional edges](#conditional-edges). |
 
 Rules verified against `PipelineFactory`:
 
-- The start executor is the one that appears as a `from` but never as a `to`. Exactly one entry point is
-  supported; with several candidates the choice is arbitrary.
-- A list-valued `to` **must** use `type: parallel` and a list-valued `from` **must** use `type: join`; otherwise
-  pipeline creation fails with `TypeError: unhashable type: 'list'`.
+- The start executor is the one that never appears as a target. Exactly one entry point is supported; with
+  several candidates the first one in `execution_sequence` (or in `executors`) is used and a warning is logged.
+- A list in `to` is a fan-out and a list in `from` a join, so `type` can be omitted; an explicit
+  `type: sequential` with a list in `to` fails the build. Conditions are not supported on join edges.
+- An unknown `type` fails the build (*unknown edge type 'x'. Supported types: sequential, parallel, join,
+  conditional*), and so does an invalid condition.
 - `wait_strategy` and `description` on edges are accepted (the UI writes `wait_strategy: all`) but are
   informational; a join always waits for all sources.
-- An unknown `type` is treated as `sequential`. There is **no conditional edge type**: the form
-  `to: [{target: x, condition: "..."}]` used by some older samples fails at build time. Route with
-  [`condition` settings](#conditional-processing-and-routing) instead.
-- Edges that reference an unknown or disabled executor are skipped with a warning.
+- Edges that reference an executor id that is not defined are skipped with a warning; edges to disabled
+  executors are reconnected (see [the note on `enabled`](#settings-common-to-all-executors)).
 
 ---
 
@@ -326,6 +335,14 @@ Fan-in rules (verified):
 
 ## Conditional processing and routing
 
+There are two mechanisms; both use the same [expression syntax](#expression-syntax):
+
+- a step's **`condition` setting** decides whether that step processes an item (non-matching items pass through
+  unchanged), and
+- **conditional edges** decide which branch an item goes to.
+
+### Step conditions
+
 Every executor accepts a `condition` setting. It is evaluated for each input item **before** the executor runs:
 
 - Single item: if the condition is false the item is passed on unchanged and the executor is skipped.
@@ -333,8 +350,63 @@ Every executor accepts a `condition` setting. It is evaluated for each input ite
   changes). If no item matches, the list passes through.
 - Skipped items get no `executor_logs` entry.
 
-Combined with a parallel edge and `fan_in_aggregator`, this is how ContentFlow routes items to different branches
-(see the multi-format example above, and the [routing scenario](15-solution-scenarios.md#10-conditional-routing)).
+Combined with a parallel edge and `fan_in_aggregator` (see the multi-format example above), step conditions give
+every branch every item and let each branch process only its own. Conditional edges are the more direct way to
+route.
+
+### Conditional edges
+
+A conditional edge sends each item only to the targets whose condition matches it. List items are routed
+individually; every target receives a list (possibly empty), so a join after the branches always completes and
+each item comes out once. A target marked `default: true` receives the items that match none of the other
+conditions. Conditional edges are Agent Framework conditional edges combined with per-item routing in the source
+executor, so they work in the library, the API and the worker. This pipeline runs locally (verified with
+`sample.pdf`, `sample.xlsx` and a CSV file):
+
+```yaml
+pipeline:
+  name: route-by-file-type
+  executors:
+    - id: get_content
+      type: content_retriever
+    - id: extract_pdf
+      type: pdf_extractor
+    - id: extract_excel
+      type: excel_extractor
+    - id: unsupported
+      type: pass_through
+    - id: merge
+      type: fan_in_aggregator
+  edges:
+    - from: get_content
+      to:
+        - target: extract_pdf
+          condition: "id.filename regex_match '(?i)\\.pdf$'"
+        - target: extract_excel
+          condition: "id.filename regex_match '(?i)\\.xlsx$'"
+        - target: unsupported
+          default: true
+    - from: [extract_pdf, extract_excel, unsupported]
+      to: merge
+      type: join
+```
+
+```mermaid
+flowchart LR
+    get_content -- ".pdf" --> extract_pdf
+    get_content -- ".xlsx" --> extract_excel
+    get_content -- "otherwise" --> unsupported
+    extract_pdf & extract_excel & unsupported --> merge[fan_in_aggregator]
+```
+
+- A `condition` on a plain edge (`{from: a, to: b, condition: "..."}`) filters what `b` receives; the source's
+  other, unconditional edges still receive every item.
+- Conditional edges and step conditions combine: a branch can still skip individual items with its own
+  `condition`.
+- A branch can be a [sub-pipeline](#subpipeline), which keeps per-type chains readable (see
+  [`samples/conditional_routing.yaml`](../contentflow-lib/samples/conditional_routing.yaml)).
+- When the pipeline is started with a single `Content` instead of a list, an item that matches no condition is
+  not sent anywhere; start pipelines with lists (the API and worker always do).
 
 ### Expression syntax
 
@@ -349,23 +421,21 @@ Conditions are parsed by [`SecureConditionEvaluator`](../contentflow-lib/content
 | Membership | `in` `not_in` (value is a list) | `data.doc_type in ['invoice', 'receipt']` |
 | Text | `contains` `not_contains` `starts_with` `ends_with` `regex_match` | `id.filename regex_match '(?i)\.pdf$'` |
 | Emptiness | `is_empty` `is_not_empty` (no value) | `data.summary is_not_empty` |
-| Values | `'text'` or `"text"`, integers, decimals, `true`/`false`, `[a, b]` lists; unquoted words are strings | `data.n == 5` (numeric) vs `data.n == '5'` (string) |
-| Logic | `and`, `or` (case-insensitive) | `summary_data.language == 'en' and data.score > 2` |
+| Values | `'text'` or `"text"` (may contain spaces, `and`, `or`), integers, decimals, `true`/`false`, `[a, b]` lists; unquoted words are strings | `data.n == 5` (numeric) vs `data.n == '5'` (string) |
+| Logic | `not`, `and`, `or` (case-insensitive), parentheses; `not in` / `not contains` are aliases of `not_in` / `not_contains` | `(data.kind == 'invoice' or data.kind == 'receipt') and not data.total is_empty` |
 
-Behavior and limitations to design around (all verified):
+Behavior to design around (all verified):
 
-- **Precedence:** the expression is split on `and` first, then each part on `or`, so `A or B and C` means
-  `(A or B) and C`. Parentheses only strip a pair around a single comparison; they cannot group.
-- **Operator keywords are matched as substrings, longest first.** If a field name or value contains an operator
-  word, the split happens in the wrong place: `data.kind in ['pdf']` fails because `kind` contains `in`, and
-  `data.contains_pii == true` fails because of `contains`. Rename the field (for example with `field_mapper`) or
-  rewrite the test (`data.kind == 'pdf' or data.kind == 'docx'`).
-- Quoted values must not contain the words ` and ` or ` or `.
-- Missing fields evaluate as `None`: `!=` is true, comparisons such as `>` raise. Test for presence with
-  `is_empty`/`is_not_empty`; `== null` is rejected.
+- **Precedence:** `not` binds tighter than `and`, which binds tighter than `or`: `A or B and C` means
+  `A or (B and C)`. Use parentheses to group.
+- Operators and keywords are matched as **whole words**, so field names and values may contain them
+  (`data.kind in ['pdf']`, `data.contains_pii == true`, `data.title == 'Terms and conditions'`).
+- Missing fields evaluate as `None`: `==` is false, `!=` is true, and ordering or text comparisons (`>`,
+  `contains`, `starts_with`, `regex_match`, …) are false. Test for presence with `is_empty`/`is_not_empty`.
 - `ends_with`/`starts_with`/`contains` are case-sensitive; use `regex_match '(?i)…'` for case-insensitive tests.
-- An invalid expression raises at run time; the executor then fails according to `fail_pipeline_on_error`.
-  Expressions containing `;`, `eval(`, `exec(`, `__class__` and similar patterns are rejected.
+- Step conditions are evaluated at run time (an invalid one fails the step according to `fail_pipeline_on_error`);
+  edge conditions are checked when the pipeline is built. Expressions containing `;`, `eval(`, `exec(`,
+  `__class__` and similar patterns are rejected.
 
 Check an expression quickly with the library:
 
@@ -374,8 +444,8 @@ from contentflow.utils import evaluate_condition
 
 item = {"id": {"filename": "Q1.PDF"}, "data": {"classification": {"category": "invoice", "confidence": 0.91}}}
 print(evaluate_condition("id.filename regex_match '(?i)\\.pdf$'", item))                    # True
-print(evaluate_condition("data.classification.category == 'invoice' and "
-                         "data.classification.confidence >= 0.8", item))                    # True
+print(evaluate_condition("data.classification.category in ['invoice', 'receipt'] and "
+                         "not data.classification.confidence < 0.8", item))                 # True
 ```
 
 ---
@@ -419,53 +489,67 @@ pipeline:
 
 Things to know:
 
-- Steps are called directly (`process_input`), so a step's own `condition` and `enabled` settings are **not**
-  evaluated. Put conditions on the `for_each_content` executor itself.
+- Steps honour their own settings: a step with `enabled: false` is skipped (and not created), and a step's
+  `condition` is evaluated per item — non-matching items skip that step unchanged with a `skipped` log entry.
 - Steps are created from the library's default catalog
   ([`contentflow-lib/executor_catalog.yaml`](../contentflow-lib/executor_catalog.yaml)), so custom executors used
   as steps must be registered there.
 - A step that returns several items (for example `table_row_splitter`) expands the output list.
 - Concurrency multiplies: `for_each_content.max_concurrent` × a step's own `max_concurrent`.
 
-### `subpipeline` (library only)
+### `subpipeline`
 
-`type: subpipeline` embeds another pipeline from the **same `pipelines:` document**:
+`type: subpipeline` runs another pipeline as one step. Declare the sub-pipeline under the pipeline's
+`subpipelines:` key — this form works in the library, the API and the worker:
 
 ```yaml
-pipelines:
-  - name: per_document
-    executors:
-      - id: extract_pdf
-        type: pdf_extractor
-      - id: chunk
-        type: recursive_text_chunker
-        settings:
-          input_field: pdf_output.text
-    execution_sequence: [extract_pdf, chunk]
-
-  - name: batch_with_subpipeline
-    executors:
-      - id: get_content
-        type: content_retriever
-      - id: process_document
-        type: subpipeline
-        settings:
-          pipeline: per_document      # name of the pipeline above
-          # max_iterations: 100       # superstep limit of the sub-pipeline
-          # allow_direct_output: false
-      - id: done
-        type: pass_through
-    execution_sequence: [get_content, process_document, done]
+pipeline:
+  name: batch_with_subpipeline
+  subpipelines:
+    - name: per_document
+      executors:
+        - id: extract_pdf
+          type: pdf_extractor
+        - id: chunk
+          type: recursive_text_chunker
+          settings:
+            input_field: pdf_output.text
+      execution_sequence: [extract_pdf, chunk]
+  executors:
+    - id: get_content
+      type: content_retriever
+    - id: process_document
+      type: subpipeline
+      settings:
+        pipeline: per_document      # name of a sub-pipeline (or an inline definition)
+        # max_iterations: 100       # superstep limit of the sub-pipeline
+        # allow_direct_output: false
+    - id: done
+      type: pass_through
+  execution_sequence: [get_content, process_document, done]
 ```
 
-Limitations (verified):
+Behavior (verified):
 
-- The API runner and the worker build a single pipeline definition, so `subpipeline` fails there with
-  `Subworkflow '<name>' not found in pipelines configuration`. Use `for_each_content` for deployed pipelines.
-- The sub-pipeline is wrapped in an Agent Framework `WorkflowExecutor` that forwards **every** inner executor
-  output downstream. The executor after a sub-pipeline therefore runs once per inner step (three times for a
-  three-step sub-pipeline). Make the sub-pipeline the last step, or use `for_each_content`.
-- The type is `subpipeline`; `sub-pipeline` (used by samples 19 and 21) is not registered.
+- The sub-pipeline runs once per incoming batch, and only the outputs of its **final** executors are passed on:
+  `done` above runs once. With several final executors (unjoined branches) their outputs are concatenated.
+- The definition can also be another entry of a `pipelines:` document (library runs; the vault worker passes the
+  whole document), or inline: `settings.pipeline: {executors: [...], execution_sequence: [...]}` (also usable as
+  a `for_each_content` step). Sub-pipelines can call sub-pipelines; cycles fail the build.
+- The API and worker pass the selected pipeline together with the other pipelines of a `pipelines:` document.
+- **Saved pipelines.** The web UI's sub-pipeline node references a saved pipeline with `settings.pipeline_id`
+  (plus its display name in `settings.pipeline`). `pipeline_id` is authoritative: the API and worker resolve it
+  with the same governance as the pipeline itself (it must exist and be enabled; with approval required its
+  approved revision runs), fill its `${execution.*}` with the parent run's values and reject `${inputs.*}` in it,
+  nesting up to five levels without cycles. The API freezes the resolved revisions on the execution record so a
+  recovered execution replays the same definitions. Library runs have no resolver, so a `pipeline_id` step fails
+  the build — define the pipeline in the document instead. Hosts pass a resolver with
+  `pipeline_resolver=` (it receives the step settings and returns a definition named `saved_<pipeline_id>`).
+- `sub-pipeline` is accepted as an alias of the type; settings are validated against the catalog entry
+  ([control-flow executors](executors/control-flow-and-pipelines.md#sub-pipeline-subpipeline)).
+- Use `PipelineExecutor.from_pipeline_document(document, pipeline_name=None)` (or
+  `from_pipeline_definition_dict` with a whole document) to run a pipeline whose sub-pipelines are siblings in a
+  `pipelines:` list.
 
 ---
 
@@ -536,7 +620,7 @@ in [Solution scenarios](15-solution-scenarios.md#8-document-set-comparison).
 | `${ENV_VAR}` | Executor (`get_setting`) | When the executor reads the setting | Whole setting value only |
 | `${keyvault:<name>}` / `${keyvault:<name>/<version>}` | Executor, from the Key Vault at `AZURE_KEY_VAULT_URL` | When the executor reads the setting | Whole setting value only |
 | `${inputs.<name>}` | API execution runner | Before the pipeline is built | Anywhere in the definition (whole or embedded) |
-| `${execution.id}`, `${execution.pipeline_id}` | API execution runner | Before the pipeline is built | Anywhere in the definition (whole or embedded) |
+| `${execution.id}`, `${execution.pipeline_id}` | API execution runner, vault worker, library (when still unfilled) | Before the pipeline is built | Anywhere in the definition (whole or embedded) |
 
 ### Environment variables and Key Vault references
 
@@ -628,10 +712,12 @@ are rejected. Request-level `configuration` overrides are not supported — decl
 contract: [API reference](09-api-reference.md).
 
 > [!NOTE]
-> Only the API runner fills `${inputs.*}` and `${execution.*}`. The vault worker and the library do not, so the
-> literal text remains (and `${execution.id}` inside a blob `path_template` then renders as `$unknown`). Avoid these
-> placeholders in vault pipelines; for local tests, substitute them yourself (see
-> [testing](#testing-pipelines-locally)).
+> Only the API runner fills `${inputs.*}`; the vault worker fails a pipeline that references it with a clear error
+> (see [Worker and vaults](10-worker-and-vaults.md)) and library runs leave it as is (substitute it yourself, see
+> [testing](#testing-pipelines-locally)). `${execution.id}` and `${execution.pipeline_id}` are filled everywhere:
+> by the API and the worker with their execution ids, and by the library with a new UUID per `execute()` call (or
+> `PipelineExecutor.from_…(…, execution_id="…")`) and the pipeline name, so local runs write to the same kind of
+> execution-scoped paths as hosted runs.
 
 ---
 
@@ -639,10 +725,16 @@ contract: [API reference](09-api-reference.md).
 
 ### Failure semantics (verified)
 
-| `fail_pipeline_on_error` | What happens when an item fails |
-|---|---|
-| `true` (catalog default) | The exception propagates; the run ends with status `failed` (`executor_failed` and `failed` events, then an `Error` event in `execute_stream`). |
-| `false` | `ParallelExecutor`-based executors record a `failed` log entry with the error on that item and return it unchanged; other items continue and later steps still run (and may fail on it too). The run completes; use `Content.get_status()` to find failed items. For other executors the whole input passes through unchanged. |
+| `fail_pipeline_on_error` | `continue_on_error` | What happens when an item fails in a `ParallelExecutor`-based step |
+|---|---|---|
+| `true` (catalog default) | `true` (default) | The other items of the batch are still processed and the failed item gets a `failed` log entry; then the exception propagates and the run ends with status `failed` (`executor_failed` and `failed` events, then an `Error` event in `execute_stream`). |
+| `true` | `false` | Items not yet started are skipped and the run fails. |
+| `false` | `true` | The failed item keeps its data and gets a `failed` log entry; other items continue and later steps still run (and may fail on it too). The run completes; use `Content.get_status()` to find failed items. |
+| `false` | `false` | Items not yet started are marked `failed` and skipped; the step's input passes through unchanged and the run continues. |
+
+For executors that process the whole batch at once (`BaseExecutor`), an error fails the run when
+`fail_pipeline_on_error` is `true`; otherwise the input passes through unchanged and each item gets a `failed` log
+entry for that step.
 
 Choose per step: keep `true` for steps whose failure makes the output meaningless (extraction, indexing of a
 mandatory field); set `false` for best-effort enrichment so one bad document does not fail a batch.
@@ -652,8 +744,8 @@ mandatory field); set `false` for best-effort enrichment so one bad document doe
 | Level | Mechanism |
 |---|---|
 | Executor | Built-in retry settings where the service call supports it: AI executors `max_retries`, `retry_backoff_seconds` (and `retry_backoff_factor` on `azure_openai_agent`); `ai_search_index_output` `max_retries`, `retry_delay`; Content Understanding `content_understanding_max_retries`, `content_understanding_retry_backoff_factor`. |
-| API execution | An execution is re-run only if the replica that owns it disappears (lease expiry), up to `EXECUTION_MAX_ATTEMPTS` (3). A pipeline that fails is not retried. The pipeline-level `retries` and `retry_delay` fields are stored but not used by the runner. |
-| Worker | A pipeline that fails is recorded as failed and its queue message is deleted (no retry). If task processing raises an unhandled exception, the message is not deleted and is redelivered after `QUEUE_VISIBILITY_TIMEOUT_SECONDS`. Note that the `MAX_TASK_RETRIES` check compares a `retry_count` that the current worker never increments. See [Worker and vaults](10-worker-and-vaults.md). |
+| API execution | An execution is re-run only if the replica that owns it disappears (lease expiry), up to `EXECUTION_MAX_ATTEMPTS` (3). A pipeline that fails is not retried. |
+| Worker | A pipeline that fails is recorded as failed and its queue message is deleted (no retry). If task processing raises an unhandled exception, the message is redelivered after the visibility timeout until `MAX_TASK_RETRIES` deliveries, after which the vault execution is marked failed. See [Worker and vaults](10-worker-and-vaults.md). |
 
 ### Timeouts
 
@@ -674,7 +766,7 @@ mandatory field); set `false` for best-effort enrichment so one bad document doe
 | `for_each_content.max_concurrent` | Pipeline YAML | 5 | Multiplies with step concurrency. |
 | Parallel branches | Pipeline YAML | — | Branches run concurrently; each branch's executors also apply `max_concurrent`. |
 | `batch_size` on `azure_blob_input_discovery` | Pipeline YAML | 100 | In a vault, one queue task (and one execution record) per batch. Smaller batches give more parallelism across worker processes and smaller result documents. |
-| `polling_interval_seconds` | Input executor settings | Not set → worker uses `DEFAULT_POLLING_INTERVAL_SECONDS` (60 s in the deployment) | How often the vault re-crawls. The worker reads the raw setting, so the catalog default (300) does not apply. |
+| `polling_interval_seconds` | Input executor settings | Not set (no catalog default) → worker uses `DEFAULT_POLLING_INTERVAL_SECONDS` (60 s in the deployment) | How often the vault re-crawls. |
 | `EXECUTION_RUNNER_CONCURRENCY` | API setting | 4 | Concurrent executions per API replica. |
 | `EXECUTION_MAX_CONTENT_ITEMS` | API setting | 100 | Max `inputs.content` items per request. |
 | `NUM_PROCESSING_WORKERS` | Worker setting | 4 | Content worker processes per replica. |
@@ -683,7 +775,7 @@ Performance tips:
 
 - Prefer `use_temp_file_for_content: true` (default) and avoid `include_content_bytes_as_field` and
   `include_full_result` for large files; they inflate every downstream message and stored result. Temp files go
-  to the container's ephemeral storage (`./tmp/contentflow`).
+  to the container's ephemeral storage (`/tmp/contentflow` by default) and are deleted when the run ends.
 - Keep results small. API events are capped (`EXECUTION_EVENT_MAX_BYTES`, `EXECUTION_MAX_EVENTS`) and inline
   results above `EXECUTION_INLINE_RESULT_MAX_BYTES` (256 KB) are available only in the `result.json` artifact;
   vault outputs larger than a Cosmos DB item are replaced by a note. Use `field_selector` to drop bulky fields and
@@ -743,7 +835,8 @@ last `output` event), `events`, `start_time`, `end_time`, `duration_seconds`, `e
 
 ### Run a definition dict and stream events
 
-This is the code path the API runner and worker use.
+This is the code path the API runner and worker use. `from_pipeline_definition_dict()` also accepts a whole
+parsed document (`{"pipeline": …}` / `{"pipelines": […]}`) and an optional `pipeline_name`.
 
 ```python
 import asyncio
@@ -784,20 +877,20 @@ print(factory.validate_pipeline_executors(definition["name"]))
 # {'valid': True, 'errors': [], 'warnings': []}
 ```
 
-`validate_pipeline_executors()` reports unknown types, missing required settings and type errors, but not
-misspelt setting names, edges, or condition syntax. Also check that every settings key exists in the executor's
-`settings_schema`, that list-valued edges carry `type: parallel`/`join`, and that conditions parse
-(`SecureConditionEvaluator().validate_condition_string(...)`).
+`validate_pipeline_executors()` reports unknown types, missing required settings, type errors, invalid
+conditions, invalid edges and undefined sub-pipelines as errors, and setting names that are not in the
+executor's `settings_schema` as warnings. It does not create executors or call services.
 
-### Simulate API placeholders
+### Simulate API parameters
+
+The library fills `${execution.*}` itself; `${inputs.*}` parameters must be substituted before loading:
 
 ```python
 import re
 
-def fill_runtime_values(text: str, parameters: dict, execution_id: str = "local-test") -> str:
-    """Rough local equivalent of the API runner's ${inputs.*} / ${execution.*} substitution."""
-    text = re.sub(r"\$\{inputs\.([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: str(parameters[m.group(1)]), text)
-    return text.replace("${execution.id}", execution_id).replace("${execution.pipeline_id}", "local")
+def fill_runtime_values(text: str, parameters: dict) -> str:
+    """Rough local equivalent of the API runner's ${inputs.*} substitution."""
+    return re.sub(r"\$\{inputs\.([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: str(parameters[m.group(1)]), text)
 ```
 
 Apply it to the YAML text before `yaml.safe_load`. The API keeps the native type of whole-value parameters;
@@ -848,8 +941,8 @@ sequenceDiagram
 - Executions run the stored snapshot, so a later edit cannot change an accepted execution. Executions can be
   restricted to listed pipelines with `EXECUTION_ALLOWED_PIPELINES`.
 - Saving and approving require `FEATURE_PIPELINE_AUTHORING_ENABLED`; deleting requires `ContentFlow.Admin`.
-- Vault processing in the worker reads the pipeline's current `yaml`, not the approved snapshot. Treat
-  attaching a pipeline to an enabled vault as a release step and control who holds the Author role.
+- Vault processing in the worker runs the approved revision when `PIPELINE_APPROVAL_REQUIRED` is true and skips
+  disabled pipelines and pipelines without an approved revision ([Worker and vaults](10-worker-and-vaults.md)).
 
 Roles, endpoints and audit events are described in [Security](04-security.md) and the
 [API reference](09-api-reference.md).
@@ -866,9 +959,10 @@ Roles, endpoints and audit events are described in [Security](04-security.md) an
   saving.
 - Use managed identity everywhere; reference unavoidable keys as `${keyvault:<name>}`.
 - Join parallel branches with `fan_in_aggregator`, give each branch its own output field, and end with one sink.
-- Use `for_each_content` for multi-step per-document processing in deployed pipelines.
+- Use `for_each_content` for multi-step per-document processing, conditional edges to route items, and
+  `subpipelines:` to reuse chains of steps.
 - Set `fail_pipeline_on_error` deliberately per step and check `Content.get_status()` in consumers.
-- Scope outputs with `${execution.id}` (API runs) or `{id.unique_id}` templates so reruns do not collide.
+- Scope outputs with `${execution.id}` or `{id.unique_id}` templates so reruns do not collide.
 - Keep heavy payloads out of results: write them with `azure_blob_output`, then `field_selector` the rest.
 - Test locally with representative files before submitting a revision for approval.
 
@@ -876,14 +970,12 @@ Roles, endpoints and audit events are described in [Security](04-security.md) an
 
 | Anti-pattern | Why | Instead |
 |---|---|---|
-| Conditional edges (`to: [{target, condition}]`) | Not implemented; build fails | `condition` settings + parallel edge + `fan_in_aggregator` |
-| `to: [a, b]` without `type: parallel` | Build fails | Add `type: parallel` (or `join` for list `from`) |
-| `enabled: false` on a middle step | Truncates the graph | Rewire or use a never-true `condition` |
+| Unjoined branches after conditional edges or fan-out | The result is whichever branch finished last | Join into `fan_in_aggregator` |
+| `type: sequential` with a list in `to` | Build fails | Omit `type` or use `parallel` |
 | `debug_mode` / settings outside `settings:` | Ignored | Put them under `settings:` |
-| YAML lists for `string` settings (`file_extensions: [".pdf"]`) | Coerced to `"['.pdf']"` | `file_extensions: ".pdf,.docx"` |
 | Joining into `pass_through` | Join target never runs | `fan_in_aggregator` |
-| `subpipeline` in API/vault pipelines | Not supported there | `for_each_content` |
+| `pipeline_id` sub-pipeline references in library tests | No resolver outside the API/worker; the build fails | Define the sub-pipeline in the document (`subpipelines:`) for local runs |
 | Literal keys in settings | Rejected by the API; leaks risk | Managed identity or `${keyvault:<name>}` |
-| `${inputs.*}` in vault pipelines | Never substituted | Settings or environment variables |
+| `${inputs.*}` in vault pipelines | The worker rejects the pipeline | Settings or environment variables |
 | `web_scraper`/`content_retriever` as a vault's first input executor | Worker requires an `InputExecutor` | `azure_blob_input_discovery` first, or run via the API |
-| Legacy sample formats (`workflows:`, `connectors:`, `custom_ai_prompt`, `batch_processor`, `document_intelligence_extractor`, …) | Not read / not registered | Current catalog types — see the [scenario catalogue](15-solution-scenarios.md) |
+| Legacy formats (`workflows:`, `connectors:`, `custom_ai_prompt`, `batch_processor`, `document_intelligence_extractor`, …) | Not read / not registered | Current catalog types — see the [scenario catalogue](15-solution-scenarios.md) and the [samples](../contentflow-lib/samples/README.md) |

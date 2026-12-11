@@ -144,7 +144,7 @@ class AzureBlobOutputExecutor(ParallelExecutor):
         
         # Content configuration
         self.content_field = self.get_setting("content_field", default=None)
-        self.metadata_fields = self.get_setting("metadata_fields", default=None)
+        self.metadata_fields = self.get_list_setting("metadata_fields")
         
         # Write options
         self.compression = self.get_setting("compression", default=None)

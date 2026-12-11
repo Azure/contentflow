@@ -11,6 +11,15 @@ from .base import BaseExecutor
 from .executor_config import ExecutorInstanceConfig
 from ..models import Content, ExecutorLogEntry
 
+EXECUTOR_TYPE_ALIASES = {"sub-pipeline": "subpipeline", "sub_pipeline": "subpipeline"}
+
+
+def _is_disabled(settings: Dict[str, Any]) -> bool:
+    enabled = (settings or {}).get("enabled", True)
+    if isinstance(enabled, str):
+        return enabled.strip().lower() in ("false", "0", "no", "off")
+    return enabled is False
+
 logger = logging.getLogger("contentflow.executors.for_each_content")
 
 
@@ -120,8 +129,9 @@ class ForEachContentExecutor(BaseExecutor):
                     f"Got keys: {list(step_def.keys())}"
                 )
         
-        # Inner executor instances — built lazily on first use via _ensure_inner_executors()
+        # Inner executor instances (enabled steps only) — built lazily via _ensure_inner_executors()
         self._inner_executors: Optional[List[BaseExecutor]] = None
+        self._active_steps: List[Dict[str, Any]] = []
         
         if self.debug_mode:
             step_ids = [s["id"] for s in self.steps]
@@ -154,10 +164,15 @@ class ForEachContentExecutor(BaseExecutor):
         registry = ExecutorRegistry.load_default_catalog()
         
         executors = []
+        active_steps = []
         for step_def in self.steps:
             step_id = step_def["id"]
-            step_type = step_def["type"]
-            step_settings = step_def.get("settings", {})
+            step_type = EXECUTOR_TYPE_ALIASES.get(step_def["type"], step_def["type"])
+            step_settings = step_def.get("settings") or {}
+            
+            if _is_disabled(step_settings):
+                logger.info(f"{self.id}: step '{step_id}' is disabled and is skipped")
+                continue
             
             if step_type not in registry:
                 raise ValueError(
@@ -177,6 +192,7 @@ class ForEachContentExecutor(BaseExecutor):
                 instance_config=instance_config
             )
             executors.append(executor)
+            active_steps.append(step_def)
             
             if self.debug_mode:
                 logger.debug(
@@ -185,9 +201,10 @@ class ForEachContentExecutor(BaseExecutor):
                 )
         
         self._inner_executors = executors
+        self._active_steps = active_steps
         logger.info(
             f"{self.id}: Initialized {len(executors)} inner executors: "
-            f"{[s['id'] for s in self.steps]}"
+            f"{[s['id'] for s in active_steps]}"
         )
         return executors
     
@@ -302,6 +319,33 @@ class ForEachContentExecutor(BaseExecutor):
         
         return processed
     
+    async def cleanup(self) -> None:
+        """Release resources of the inner step executors (for example temporary files)."""
+        for executor in self._inner_executors or []:
+            try:
+                await executor.cleanup()
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"{self.id}: cleanup of step '{executor.id}' failed: {e}")
+    
+    @staticmethod
+    def _split_by_condition(
+        executor: BaseExecutor,
+        value: Union[Content, List[Content]]
+    ) -> tuple:
+        """Split a step input into (items to process or None, items skipped by the step's condition)."""
+        condition = getattr(executor, "condition", None)
+        if not condition:
+            return value, []
+        items = value if isinstance(value, list) else [value]
+        flags = [executor.evaluate_condition(item, condition) for item in items]
+        matching = [item for item, flag in zip(items, flags) if flag]
+        skipped = [item for item, flag in zip(items, flags) if not flag]
+        if not matching:
+            return None, skipped
+        if isinstance(value, list):
+            return matching, skipped
+        return matching[0], skipped
+    
     async def _process_item_through_steps(
         self,
         index: int,
@@ -341,7 +385,8 @@ class ForEachContentExecutor(BaseExecutor):
             
             result = content
             for step_idx, executor in enumerate(executors):
-                step_id = self.steps[step_idx]["id"]
+                step_def = self._active_steps[step_idx]
+                step_id = step_def["id"]
                 step_start = datetime.now()
                 
                 if self.debug_mode:
@@ -350,8 +395,23 @@ class ForEachContentExecutor(BaseExecutor):
                         f"step {step_idx + 1}/{len(executors)}: {step_id}"
                     )
                 
+                # Honour the step's own condition: non-matching items skip this step unchanged
+                to_process, skipped = self._split_by_condition(executor, result)
+                for skipped_item in skipped:
+                    skipped_item.executor_logs.append(ExecutorLogEntry(
+                        executor_id=f"{self.id}.{step_id}",
+                        start_time=step_start,
+                        end_time=datetime.now(),
+                        status="skipped",
+                        details={"for_each_parent": self.id, "item_index": index,
+                                 "step_index": step_idx, "reason": "condition not met"},
+                        errors=[]
+                    ))
+                if to_process is None:
+                    continue
+                
                 try:
-                    step_result = await executor.process_input(result, ctx)
+                    step_result = await executor.process_input(to_process, ctx)
                     
                     # # Normalize: per-item executors should return Content.
                     # # If a step returns a list (e.g. a ParallelExecutor-based
@@ -388,7 +448,7 @@ class ForEachContentExecutor(BaseExecutor):
                                         "for_each_parent": self.id,
                                         "item_index": index,
                                         "step_index": step_idx,
-                                        "step_type": self.steps[step_idx]["type"],
+                                        "step_type": step_def["type"],
                                         "list_index": i,
                                     },
                                     errors=[]
@@ -404,7 +464,7 @@ class ForEachContentExecutor(BaseExecutor):
                                 "for_each_parent": self.id,
                                 "item_index": index,
                                 "step_index": step_idx,
-                                "step_type": self.steps[step_idx]["type"],
+                                "step_type": step_def["type"],
                             },
                             errors=[]
                         ))
@@ -415,6 +475,8 @@ class ForEachContentExecutor(BaseExecutor):
                             f"step {step_id} completed in {step_elapsed:.2f}s"
                         )
                     
+                    if skipped:
+                        step_result = (step_result if isinstance(step_result, list) else [step_result]) + skipped
                     result = step_result
                     
                 except Exception as e:
@@ -438,7 +500,7 @@ class ForEachContentExecutor(BaseExecutor):
                                         "for_each_parent": self.id,
                                         "item_index": index,
                                         "step_index": step_idx,
-                                        "step_type": self.steps[step_idx]["type"],
+                                        "step_type": step_def["type"],
                                         "list_index": i,
                                     },
                                     errors=[str(e)]
@@ -453,7 +515,7 @@ class ForEachContentExecutor(BaseExecutor):
                                 "for_each_parent": self.id,
                                 "item_index": index,
                                 "step_index": step_idx,
-                                "step_type": self.steps[step_idx]["type"],
+                                "step_type": step_def["type"],
                             },
                             errors=[str(e)]
                         ))

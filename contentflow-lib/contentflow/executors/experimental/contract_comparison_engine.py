@@ -13,14 +13,7 @@ from datetime import datetime
 from difflib import SequenceMatcher
 import re
 
-try:
-    from agent_framework.azure import AzureOpenAIResponsesClient
-    from agent_framework import ChatAgent
-except ImportError:
-    raise ImportError(
-        "agent-framework and azure-identity are required. "
-        "Install them with: pip install agent-framework azure-identity"
-    )
+from ._compat import AzureOpenAIResponsesClient, ChatAgent
 
 from agent_framework import WorkflowContext
 from contentflow.models import Content

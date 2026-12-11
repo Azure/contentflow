@@ -101,7 +101,7 @@ class AzureDocumentIntelligenceExtractorExecutor(ParallelExecutor):
         # Extract configuration
         self.model_id = self.get_setting("model_id", default="prebuilt-layout")
         self.output_format = self.get_setting("output_format", default="markdown")
-        self.doc_intel_features = self.get_setting("doc_intel_features", default=None)
+        self.doc_intel_features = self.get_list_setting("doc_intel_features")
         self.extract_text = self.get_setting("extract_text", default=True)
         self.extract_tables = self.get_setting("extract_tables", default=True)
         self.extract_kv_pairs = self.get_setting("extract_key_value_pairs", default=False)
@@ -113,13 +113,6 @@ class AzureDocumentIntelligenceExtractorExecutor(ParallelExecutor):
         self.output_field = self.get_setting("output_field", default="doc_intell_output")
         self.include_full_result = self.get_setting("include_full_result", default=False)
         
-        if self.doc_intel_features is not None:
-            if isinstance(self.doc_intel_features, str):
-                if self.doc_intel_features.strip() == "":
-                    self.doc_intel_features = None
-                else:
-                    self.doc_intel_features = self.doc_intel_features.strip().split(",")
-                    self.doc_intel_features = [feature.strip() for feature in self.doc_intel_features]
         
         # Document intelligence connector config
         self.doc_intelligence_endpoint = self.get_setting("doc_intelligence_endpoint", default=None)
@@ -134,7 +127,8 @@ class AzureDocumentIntelligenceExtractorExecutor(ParallelExecutor):
             settings={
                 "endpoint": self.doc_intelligence_endpoint,
                 "credential_type": self.doc_intelligence_credential_type,
-                "credential_key": self.doc_intelligence_credential_key
+                # The connector reads the key from "api_key"
+                "api_key": self.doc_intelligence_credential_key
             }
         )
                 

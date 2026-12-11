@@ -40,7 +40,7 @@ Splits a text field into chunks of roughly `chunk_size` using a hierarchy of sep
 | `output_field` | string | `"chunks"` | no | Field to store chunks |
 | `chunk_size` | integer | `1000` | no | Target maximum chunk size (in characters, words, or tokens based on length_function). Range: 100–10000. |
 | `chunk_overlap` | integer | `200` | no | Overlap between consecutive chunks for context continuity. Range: 0–2000. |
-| `separators` | string | `"\n\n,\n,."` | no | List of separators to try in order as a comma separated list (e.g., '\n\n,\n,.') |
+| `separators` | array | `"\n\n,\n,. , ,"` | no | Separators to try in order, as a list or comma-separated text with escapes (e.g., '\n\n,\n,. , ,' — \n newline, \t tab, \, a literal comma; a trailing empty item splits by character) |
 | `length_function` | string | `"characters"` | no | How to measure text length. Options: `characters`, `words`, `tokens`. |
 | `keep_separator` | boolean | `true` | no | Keep separators in the resulting chunks |
 | `strip_whitespace` | boolean | `true` | no | Strip leading/trailing whitespace from chunks |
@@ -71,14 +71,14 @@ pipeline:
         output_field: chunks
         chunk_size: 1000
         chunk_overlap: 150
-        separators: ".\n ,"
+        separators: ["\n\n", "\n", ". ", " "]
         min_chunk_size: 200
   execution_sequence: [retrieve, extract, chunk]
 ```
 
 **Notes and gotchas**
 
-- **Separators are single characters (known issue).** The catalog describes `separators` as a comma-separated list, but the code treats the string as a sequence of one-character separators, and string settings are whitespace-trimmed when read. The shipped default `"\n\n,\n,."` therefore becomes `,` → newline → `,` → `.`, which splits on commas first. A YAML list is converted to its string form by catalog validation and splits on `[`, `'` and so on — do not use one. Recommended: `separators: ".\n ,"` (sentence end → line break → space → comma), with whitespace only in the middle of the string.
+- **Separators** are tried in order: the default is paragraph (`"\n\n"`) → line (`"\n"`) → sentence (`". "`) → word (`" "`) → character (`""`). Give a YAML list (whitespace is kept), or comma-separated text with escapes as the web UI stores it — `\n` newline, `\t` tab, `\,` a literal comma, and a trailing comma adds the character-level fallback (`"\n\n,\n,. , ,"` equals the default).
 - `chunk_overlap` must be less than `chunk_size`, and `min_chunk_size` must not exceed `chunk_size`, or executor creation fails.
 - Chunk `text` keeps separators when `keep_separator` is `true`.
 - To embed or analyse each chunk separately, fan chunks out with [`table_row_splitter`](#table-row-splitter-table_row_splitter) (`table_field: chunks`).
@@ -109,7 +109,7 @@ Turns a table — or any list of dictionaries — inside each item into **new it
 
 | Setting | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `table_field` | string | `"table"` | no | Field in data containing the table (supports nested paths like 'word_output.tables') |
+| `table_field` | string | `"table"` | no | Field in data containing the table (dot path; numeric segments index into lists, e.g. 'excel_output.tables.1.data'). Items without this field pass through unchanged with a 'skipped' log entry. |
 | `table_format` | string | `"auto"` | no | Format of the table data. Options: `auto`, `list_of_lists`, `list_of_dicts`, `csv`, `word_tables`, `excel_rows`. |
 | `has_header` | boolean | `true` | no | Whether first row contains column headers |
 | `header_row_index` | integer | `0` | no | Index of the header row (for list_of_lists format). Minimum: 0. |
@@ -119,7 +119,7 @@ Turns a table — or any list of dictionaries — inside each item into **new it
 | `include_row_index` | boolean | `true` | no | Include original row index in output |
 | `include_headers` | boolean | `true` | no | Include header information in each row content |
 | `preserve_parent_data` | boolean | `false` | no | Copy parent document's data fields to each row |
-| `parent_data_fields` | string | — | no | Specific parent fields to copy (if preserve_parent_data is true) as a comma separated list |
+| `parent_data_fields` | array | — | no | Specific parent fields to copy (if preserve_parent_data is true), as a list or comma-separated text |
 | `output_format` | string | `"dict"` | no | How to structure row data in Content item. Options: `dict`, `list`, `both`. |
 | `csv_delimiter` | string | `","` | no | Delimiter for CSV parsing |
 | `csv_quotechar` | string | `"""` | no | Quote character for CSV parsing |
@@ -144,7 +144,7 @@ pipeline:
       type: recursive_text_chunker
       settings:
         input_field: pdf_output.text
-        separators: ".\n ,"
+        separators: ["\n\n", "\n", ". ", " "]
     - id: chunk_items
       type: table_row_splitter
       settings:
@@ -157,11 +157,12 @@ pipeline:
 
 **Notes and gotchas**
 
-- An item whose `table_field` is missing produces **no** output rows (a warning is logged) — it is dropped from the rest of the pipeline.
+- An item whose `table_field` is missing passes through **unchanged** with a `skipped` log entry (and a warning), so it is not lost; later row-level steps can skip it with a `condition` such as `data.row_data is_not_empty`. A table with no rows produces no row items.
 - Rows carry no `executor_logs` from the parent; the parent's history ends at the splitter.
 - `start_row` and `max_rows` are applied after the header is removed; `row_index` is counted after slicing.
-- `parent_data_fields` (known issue): the comma-separated string is iterated character by character, so specific fields are not copied. Use `preserve_parent_data: true` without `parent_data_fields` to copy every parent field except the table, then prune with [`field_selector`](#field-selector-field_selector).
-- `csv_delimiter` is whitespace-trimmed, so a tab delimiter falls back to `,`. Parse TSV with [`csv_extractor`](extraction.md#csv-extractor-csv_extractor) and split `csv_output.rows` instead.
+- `parent_data_fields` takes a YAML list or comma-separated text; with `preserve_parent_data: true` only those parent fields are copied (without it, every parent field except the table).
+- `csv_delimiter` accepts a tab: `csv_delimiter: "\t"` (a real tab or the two characters `\t`).
+- `table_field` is a dot path; numeric segments index into lists (`excel_output.tables.1.data` is the second table's cells).
 
 ## Field Mapper (`field_mapper`)
 
@@ -237,11 +238,11 @@ pipeline:
 
 **Notes and gotchas**
 
-- `mappings`, `object_mappings` and `source_id_mappings` must be **JSON strings** (use a YAML block scalar `|-`). A YAML map is converted to Python syntax by catalog validation and fails JSON parsing. At least one of the three is required.
-- Catalog default `copy_mode` is `copy` (the code default `move` only applies outside the catalog). With `move`, set `remove_empty_objects: true` to clean up emptied parents.
+- `mappings`, `object_mappings` and `source_id_mappings` take a YAML mapping or JSON text (the web UI stores JSON in a block scalar `|-`). At least one of the three is required.
+- `copy_mode` defaults to `copy` (keep the source field), in the catalog and in code. With `move`, set `remove_empty_objects: true` to clean up emptied parents.
 - `case_transform` changes the **target** path's case.
 - `template_fields` (default `true`) resolves `{field}` placeholders in mapping paths from `data`; unresolvable placeholders are left as is.
-- `join_separator` is whitespace-trimmed when read; a whitespace-only value falls back to a newline.
+- `join_separator` keeps whitespace and accepts `\n`/`\t` escapes typed as text.
 
 ## Field Selector (`field_selector`)
 
@@ -256,7 +257,7 @@ Keeps (`include`) or removes (`exclude`) fields in `data` by exact path, parent 
 | Setting | Type | Default | Required | Description |
 |---|---|---|---|---|
 | `mode` | string | `"include"` | no | Select mode: include - Keep only specified fields \| exclude - Remove specified fields. Options: `include`, `exclude`. |
-| `fields` | string | `"["field1", "field2", "metadata.*"]"` | **yes** | List of field names or patterns to select/exclude. Supports wildcards (temp_*, internal_*) and nested paths (metadata.author.name) |
+| `fields` | array | — | **yes** | Field names or patterns to select/exclude, as a list, a JSON array or comma-separated text. Supports wildcards (temp_*, internal_*) and nested paths (metadata.author.name) |
 | `nested_delimiter` | string | `"."` | no | Delimiter for nested field paths |
 | `preserve_structure` | boolean | `true` | no | Preserve nested dictionary structures (true) or flatten to top level (false) |
 | `conditional_selection` | boolean | `false` | no | Enable conditional field selection based on field values |
@@ -372,7 +373,7 @@ pipeline:
         input_field: doc_intell_output.text
         chunk_size: 2000
         chunk_overlap: 200
-        separators: ".\n ,"
+        separators: ["\n\n", "\n", ". ", " "]
     - id: to_search_docs
       type: gptrag_search_index_document_generator
       settings:
@@ -421,7 +422,7 @@ Looks up reference data in an Azure Cosmos DB for NoSQL container — by point r
 | `cosmos_container` | string | `""` | **yes** | Cosmos DB container name to query |
 | `lookup_mode` | string | `"query"` | no | Use 'point_read' for direct id+partition key reads, or 'query' for SQL queries. Options: `point_read`, `query`. |
 | `query_template` | string | `""` | no | Cosmos DB SQL query with @param placeholders. Example: SELECT * FROM c WHERE c.sku = @sku |
-| `field_mappings` | string | `"{}"` | no | Maps @param names (or 'id'/'partition_key' for point_read) to dot-paths in content.data. Example: {"@sku": "product.sku"} |
+| `field_mappings` | string | `"{}"` | no | Maps @param names (or 'id'/'partition_key' for point_read) to dot-paths in content.data, as a YAML mapping or JSON text. Example: {"@sku": "product.sku"} |
 | `partition_key_field` | string | `""` | no | Dot-path in content.data to use as partition key for query mode (enables single-partition queries) |
 | `output_field` | string | `"cosmos_lookup_result"` | no | Field name in content.data where lookup results are stored |
 | `result_mode` | string | `"all"` | no | Return 'first' match only or 'all' matches. Options: `first`, `all`. |
@@ -467,7 +468,7 @@ pipeline:
 
 **Notes and gotchas**
 
-- **Known issue — currently non-functional.** The code expects `field_mappings` to be an object, but the catalog declares it as a string, and catalog validation converts YAML maps to strings. Every lookup therefore fails with `'str' object has no attribute 'items'` (verified locally for both JSON strings and YAML maps). With the catalog default `fail_pipeline_on_error: true` the run fails; with `false` each item gets `supplier: null` and `cosmos_lookup_status: error`. Treat this executor as preview until the code parses JSON strings.
+- `field_mappings` takes a YAML mapping or JSON text (`{"@sku": "product.sku"}`); invalid JSON fails executor creation.
 - The catalog default `credential_type` is `key`; prefer managed identity.
 - In `point_read` mode `field_mappings` must contain `id` and `partition_key`; a missing value returns `null` without querying.
 - Parameters are passed as Cosmos DB query parameters (no string concatenation), so values from documents cannot inject SQL.
