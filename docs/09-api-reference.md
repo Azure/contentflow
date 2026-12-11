@@ -1019,7 +1019,8 @@ updated at or after it; `end_date` filters on `created_at` and applies only when
 
 `status` is `pending`, `running`, `completed`, `failed` or `skipped`. A `skipped` record means the worker didn't
 run the vault's pipeline and carries `skip_reason`, a `status_message` that explains what to fix, `occurrences`
-(how often the condition was seen) and `last_checked_at`. When the pipeline uses
+(how often the condition was seen) and `last_checked_at`. `pipeline_revision` is the revision the worker ran (the
+approved revision when approval is required). When the pipeline uses
 [saved-pipeline references](#sub-pipelines), `subpipeline_revisions` maps each referenced pipeline ID to the
 revision the worker ran. See [Skipped pipelines](10-worker-and-vaults.md#skipped-pipelines) for the skip reasons.
 

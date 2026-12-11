@@ -51,6 +51,7 @@ class VaultExecution(CosmosBaseModel):
     skip_reason: Optional[str] = Field(default=None, description="Why the worker skipped the vault (status 'skipped')")
     occurrences: Optional[int] = Field(default=None, description="Times the same skip condition was observed")
     last_checked_at: Optional[str] = Field(default=None, description="Last time the skip condition was observed")
+    pipeline_revision: Optional[int] = Field(default=None, description="Pipeline revision the worker ran (the approved revision when approval is required)")
     subpipeline_revisions: Optional[Dict[str, int]] = Field(default=None, description="Revision of each saved pipeline referenced as a sub-pipeline, by pipeline ID")
     task_id: Optional[str] = Field(default=None, description="ID of the associated processing task")
     source_worker_id: Optional[str] = Field(default=None, description="ID of the source worker that handled the execution")

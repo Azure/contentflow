@@ -206,7 +206,8 @@ def test_vault_executions_window_includes_long_running_skip_records(client, auth
                        "skip_reason": "pipeline_disabled", "occurrences": 42,
                        "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-03-01T00:00:00+00:00",
                        "last_checked_at": "2026-03-01T00:00:00+00:00"}
-    records["new"] = {**base, "id": "new", "status": "completed", "created_at": "2026-03-01T00:00:00+00:00"}
+    records["new"] = {**base, "id": "new", "status": "completed", "created_at": "2026-03-01T00:00:00+00:00",
+                      "pipeline_revision": 3, "subpipeline_revisions": {"shared": 2}}
 
     response = client.get(f"/api/vaults/executions/{vault['id']}", headers=auth(Role.READER),
                           params={"start_date": "2026-02-01T00:00:00+00:00"})
@@ -217,5 +218,7 @@ def test_vault_executions_window_includes_long_running_skip_records(client, auth
     assert by_id["skip"]["status"] == "skipped"
     assert by_id["skip"]["occurrences"] == 42
     assert by_id["skip"]["skip_reason"] == "pipeline_disabled"
+    assert by_id["new"]["pipeline_revision"] == 3
+    assert by_id["new"]["subpipeline_revisions"] == {"shared": 2}
 
 # endregion
