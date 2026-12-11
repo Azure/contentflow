@@ -1,35 +1,13 @@
-# Parallel Processing Sample
+# Sample: parallel processing (earlier format)
 
-This sample demonstrates parallel execution of independent processing branches.
+Uses an earlier parallel workflow format. The current engine uses parallel edges and `fan_in_aggregator`.
 
-## Features
+> **Documentation:** [Parallel processing](../../../docs/06-pipeline-authoring.md#parallel-processing-fan-out-and-fan-in)
 
-- **Parallel Branches**: Multiple independent execution paths
-- **Concurrent Execution**: Process different aspects simultaneously
-- **Result Merging**: Combine outputs from parallel branches
-- **Performance Optimization**: Reduce total processing time
-
-## Configuration
-
-See `parallel_config.yaml` for the pipeline configuration.
-
-## Usage
+## Run
 
 ```bash
+conda activate contentflow
+cd contentflow-lib/samples/32-parallel-processing
 python parallel_example.py
-```
-
-## Key Concepts
-
-1. **Parallel Edges**: Define multiple targets from a single source
-2. **Independent Branches**: Each path processes independently
-3. **Merge Point**: Combine results from all parallel paths
-4. **Concurrency Benefits**: Faster processing for independent tasks
-
-## Pipeline Flow
-
-```
-get_content → extract → ┬─→ extract_metadata ─┐
-                        ├─→ extract_entities  ─┼→ merge_results
-                        └─→ extract_summary   ─┘
 ```

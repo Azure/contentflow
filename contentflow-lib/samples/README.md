@@ -1,198 +1,41 @@
-# Document Processing Pipeline Samples
+# ContentFlow samples
 
-This directory contains comprehensive examples demonstrating various pipeline patterns and capabilities.
+Runnable examples for the ContentFlow library. Each folder contains a pipeline YAML and a `run.py` (or example
+script). Sample documents are in [`99-assets/`](99-assets/).
 
-## Prerequisites
+> **Documentation:** [Pipeline authoring](../../docs/06-pipeline-authoring.md) ·
+> [Executor reference](../../docs/07-executor-reference.md) · [Solution scenarios](../../docs/15-solution-scenarios.md)
+
+## Running a sample
 
 ```bash
-# Set up environment
-cp .env.example .env
-# Edit .env with your Azure credentials
-
-# Install dependencies
-pip install -r ../requirements.txt
+conda activate contentflow
+cp .env.example .env          # set the Azure endpoints the sample needs; az login for credentials
+cd 01-simple && python run.py
 ```
 
-## 📁 Sample Directory
+Samples that call Azure services need the matching resources and data-plane roles for your identity (see each
+executor's prerequisites in the [Executor reference](../../docs/07-executor-reference.md)).
 
-### [01-simple/](01-simple/)
-**Basic pipeline configuration and execution**
-- Minimal configuration
-- Simple document processing  
-- Event streaming
-- Perfect starting point for beginners
+## Index
 
-### [02-batch-processing/](02-batch-processing/)
-**Efficient batch processing of multiple documents**
-- BatchSplitterExecutor usage
-- BatchAggregatorExecutor for result merging
-- Handling large document collections
-- Resource optimization
-
-### [03-concurrent-processing/](03-concurrent-processing/)
-**Parallel processing of document sections**
-- ParallelExecutor configuration
-- Worker pool management
-- Timeout handling
-- Concurrent event tracking
-
-### [04-conditional-routing/](04-conditional-routing/)
-**Dynamic routing based on document properties**
-- Conditional edges
-- Type-specific processing
-- Metadata-based decisions
-- Fallback handling
-
-### [05-parallel-processing/](05-parallel-processing/)
-**Parallel execution paths with result merging**
-- Multiple concurrent branches
-- Independent task execution
-- Result aggregation from parallel paths
-- Performance optimization
-
-### [06-subpipeline-processing/](06-subpipeline-processing/)
-**Nested pipelines for hierarchical processing**
-- SubworkflowExecutor usage
-- Page-level processing
-- Chunk-level processing
-- Multi-level pipeline composition
-
-## 🚀 Quick Start
-
-1. **Choose a sample**:
-   ```bash
-   cd 01-simple
-   ```
-
-2. **Run the example**:
-   ```bash
-   python simple_example.py
-   ```
-
-## 📚 Learning Path
-
-**Beginner** → 01-simple → 02-batch-processing
-
-**Intermediate** → 03-concurrent-processing → 04-conditional-routing
-
-**Advanced** → 05-parallel-processing → 06-subpipeline-processing
-
----
-
-## Legacy Examples (Old Pattern)
-
-### 1. Simple Sequential Workflow (`simple_sequential.py`)
-
-Demonstrates basic sequential execution using existing pipeline configurations.
-
-**Key Concepts:**
-- Document classification
-- Switch-case conditional routing
-- Type-specific processing paths
-- Default fallback handling
-
-**Run:**
-```bash
-python conditional_routing.py
-```
-
-## Understanding the Examples
-
-### Event Streaming
-
-All examples use event streaming to observe workflow execution:
-
-```python
-from agent_framework import (
-    ExecutorInvokedEvent,
-    ExecutorCompletedEvent,
-    WorkflowOutputEvent
-)
-
-async for event in workflow.run_stream(input_data):
-    if isinstance(event, ExecutorInvokedEvent):
-        print(f"Executor {event.executor_id} started")
-    elif isinstance(event, ExecutorCompletedEvent):
-        print(f"Executor {event.executor_id} completed")
-    elif isinstance(event, WorkflowOutputEvent):
-        print(f"Final output: {event.data}")
-```
-
-### Custom Executors
-
-Examples show how to create custom document processors:
-
-```python
-from doc_proc_workflow.executors import DocumentExecutor
-
-class MyProcessor(DocumentExecutor):
-    def __init__(self):
-        super().__init__(id="my_processor")
-    
-    async def process_document(self, document, ctx):
-        # Your processing logic
-        document.summary_data["processed"] = True
-        return document
-```
-
-### Workflow Patterns
-
-**Sequential:**
-```python
-workflow = (
-    WorkflowBuilder()
-    .add_edge(step1, step2)
-    .add_edge(step2, step3)
-    .set_start_executor(step1)
-    .build()
-)
-```
-
-**Concurrent:**
-```python
-workflow = (
-    ConcurrentBuilder()
-    .participants([proc1, proc2, proc3])
-    .build()
-)
-```
-
-**Conditional:**
-```python
-workflow = (
-    WorkflowBuilder()
-    .add_switch_case_edge_group(
-        classifier,
-        [
-            Case(condition=lambda x: x.type == "pdf", target=pdf_proc),
-            Case(condition=lambda x: x.type == "image", target=img_proc),
-            Default(target=default_proc)
-        ]
-    )
-    .build()
-)
-```
-
-## Next Steps
-
-- Explore the [Agent Framework documentation](https://github.com/microsoft/agent-framework)
-- Review [workflow samples](https://github.com/microsoft/agent-framework/tree/main/python/samples/getting_started/workflows)
-- Check out advanced patterns like:
-  - Loops and iterations
-  - Human-in-the-loop
-  - Checkpointing and resume
-  - Sub-workflows
-  - State management
-
-## Troubleshooting
-
-**ImportError: agent_framework not found**
-```bash
-pip install agent-framework-azure-ai --pre
-```
-
-**Configuration files not found**
-Ensure you're running from the examples directory and that doc-proc-lib configuration files exist.
-
-**Module import errors**
-Make sure doc-proc-lib is in your Python path or installed.
+| Sample | Shows | Status |
+|---|---|---|
+| `01-simple` | Minimal pipeline | Current |
+| `02-batch-processing` | Batch of items | Current |
+| `03-pdf-extractor_chunker` | PDF extraction and chunking | Current |
+| `04-word-extractor`, `05-powerpoint-extractor`, `11-excel-extractor` | Office extraction | Current |
+| `06-ai-analysis/*` | Agent, summarization, entities, sentiment, classification, PII, keywords, language, translation | Current (see the executor reference for list-valued settings) |
+| `07-embeddings` | Embeddings | Current |
+| `08-content-understanding` | Azure Content Understanding | Current ([scenario](../../docs/15-solution-scenarios.md#4-content-understanding-extraction)) |
+| `09-blob-input` | Blob discovery and retrieval | Current |
+| `10-table-row-splitter`, `12-field-transformation` | Rows and field mapping | Current |
+| `13-blob-output-sample` | Blob output | Current |
+| `14-gpt-rag-ingestion` | GPT-RAG ingestion | Partly outdated; use the [scenario](../../docs/15-solution-scenarios.md#1-gpt-rag-ingestion-into-azure-ai-search) |
+| `15-document-analysis` | Multi-step AI analysis | Partly outdated; use the [scenario](../../docs/15-solution-scenarios.md#3-document-analysis-with-ai-executors) |
+| `16-spreadsheet-pipeline` | Spreadsheet processing | Partly outdated; use the [scenario](../../docs/15-solution-scenarios.md#5-spreadsheet-and-table-processing) |
+| `17-knowledge-graph` | Knowledge graph (experimental modules) | Outdated; use the [scenario](../../docs/15-solution-scenarios.md#6-knowledge-graph-extraction) |
+| `18-web-scraping` | Playwright scraping | Needs Chromium (`playwright install chromium`) |
+| `19-sub-pipelines` | Nested sub-pipelines | Uses `sub-pipeline` (unregistered); use `subpipeline` or `for_each_content` |
+| `20`–`23` document sets | Static, comparison, dynamic and inline document sets | Current (`21` uses `sub-pipeline`) ([scenario](../../docs/15-solution-scenarios.md#8-document-set-comparison)) |
+| `27-subpipeline-processing`, `28-advanced-batch`, `32-parallel-processing`, `44-conditional-routing` | Earlier workflow formats | Outdated; see [Pipeline authoring](../../docs/06-pipeline-authoring.md) |
