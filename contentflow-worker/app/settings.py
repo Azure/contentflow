@@ -40,6 +40,7 @@ class WorkerSettings(BaseModel):
     QUEUE_MAX_MESSAGES: int = Field(default=1, description="Messages received per poll per processing process (1-32); held messages are kept invisible while waiting")
     DEFAULT_POLLING_INTERVAL_SECONDS: int = Field(default=300, description="Default polling interval if not specified in input executor (5 minutes)")
     SCHEDULER_SLEEP_INTERVAL_SECONDS: int = Field(default=5, description="How often scheduler checks for ready pipelines")
+    CHECKPOINT_OVERLAP_SECONDS: int = Field(default=5, description="Crawl checkpoints are set this many seconds before the crawl start (in whole seconds) so items committed during the crawl are found by the next one")
     LOCK_TTL_SECONDS: int = Field(default=300, description="A discovery lock not renewed for this long is stale; also the lock document ttl")
     
     # Processing settings
@@ -109,6 +110,7 @@ class WorkerSettings(BaseModel):
             "DEFAULT_POLLING_INTERVAL_SECONDS": int(os.getenv("DEFAULT_POLLING_INTERVAL_SECONDS", "300")),
             "SCHEDULER_SLEEP_INTERVAL_SECONDS": int(os.getenv("SCHEDULER_SLEEP_INTERVAL_SECONDS", "5")),
             "LOCK_TTL_SECONDS": int(os.getenv("LOCK_TTL_SECONDS", "300")),
+            "CHECKPOINT_OVERLAP_SECONDS": int(os.getenv("CHECKPOINT_OVERLAP_SECONDS", "5")),
             "BLOB_STORAGE_ACCOUNT_NAME": os.getenv("BLOB_STORAGE_ACCOUNT_NAME", ""),
             "BLOB_STORAGE_CONTAINER_NAME": os.getenv("BLOB_STORAGE_CONTAINER_NAME", "content"),
             "API_ENABLED": os.getenv("API_ENABLED", "True").lower() in ("true", "1", "yes"),
@@ -151,7 +153,8 @@ class WorkerSettings(BaseModel):
                 "SHUTDOWN_GRACE_SECONDS",
                 "DEFAULT_POLLING_INTERVAL_SECONDS",
                 "SCHEDULER_SLEEP_INTERVAL_SECONDS",
-                "LOCK_TTL_SECONDS"
+                "LOCK_TTL_SECONDS",
+                "CHECKPOINT_OVERLAP_SECONDS"
             ]
             
             for key in config_keys:
@@ -161,7 +164,7 @@ class WorkerSettings(BaseModel):
                     if key in ["NUM_PROCESSING_WORKERS", "NUM_SOURCE_WORKERS", "API_PORT", "QUEUE_POLL_INTERVAL_SECONDS", 
                                "QUEUE_VISIBILITY_TIMEOUT_SECONDS", "QUEUE_MAX_MESSAGES", "MAX_TASK_RETRIES", "TASK_TIMEOUT_SECONDS", "SHUTDOWN_GRACE_SECONDS",
                                "SOURCE_WORKER_POLL_INTERVAL_SECONDS", "DEFAULT_POLLING_INTERVAL_SECONDS", "SCHEDULER_SLEEP_INTERVAL_SECONDS", 
-                               "LOCK_TTL_SECONDS"]:
+                               "LOCK_TTL_SECONDS", "CHECKPOINT_OVERLAP_SECONDS"]:
                         value = int(value)
                     elif key in ["API_ENABLED", "DEBUG"]:
                         value = value.lower() in ("true", "1", "yes")

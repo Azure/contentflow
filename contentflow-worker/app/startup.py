@@ -118,7 +118,7 @@ class StartupValidator:
         if not 1 <= self.settings.QUEUE_VISIBILITY_TIMEOUT_SECONDS <= 604800:
             return False, "QUEUE_VISIBILITY_TIMEOUT_SECONDS must be between 1 and 604800 (7 days)"
         
-        for name in ("TASK_TIMEOUT_SECONDS", "LOCK_TTL_SECONDS"):
+        for name in ("TASK_TIMEOUT_SECONDS", "LOCK_TTL_SECONDS", "CHECKPOINT_OVERLAP_SECONDS"):
             if getattr(self.settings, name) <= 0:
                 return False, f"{name} must be > 0"
         

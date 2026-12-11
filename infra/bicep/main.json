@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "13350943631625006317"
+      "templateHash": "1352162335366356469"
     }
   },
   "parameters": {
@@ -683,6 +683,7 @@
       "DEFAULT_POLLING_INTERVAL_SECONDS": "60",
       "SCHEDULER_SLEEP_INTERVAL_SECONDS": "5",
       "LOCK_TTL_SECONDS": "300",
+      "CHECKPOINT_OVERLAP_SECONDS": "5",
       "SHUTDOWN_GRACE_SECONDS": "90"
     },
     "workerGovernanceEnvironmentVariables": [

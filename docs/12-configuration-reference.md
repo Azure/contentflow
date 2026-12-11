@@ -111,6 +111,7 @@ All keys have no label and content type `text/plain`. These keys are written at 
 | `contentflow.worker.SCHEDULER_SLEEP_INTERVAL_SECONDS` | `5` |
 | `contentflow.worker.LOCK_TTL_SECONDS` | `300` |
 | `contentflow.worker.SHUTDOWN_GRACE_SECONDS` | `90` |
+| `contentflow.worker.CHECKPOINT_OVERLAP_SECONDS` | `5` |
 | `sentinel` | `1`. Change it to signal a configuration refresh. |
 
 To override another operational API setting, add a key with the matching prefix, for example
@@ -434,6 +435,7 @@ Configuration when `AZURE_APP_CONFIG_ENDPOINT` is set.
 | `DEFAULT_POLLING_INTERVAL_SECONDS` | int | `300` | `60` | ✅ | Crawl interval when the input executor sets none |
 | `SCHEDULER_SLEEP_INTERVAL_SECONDS` | int | `5` | `5` | ✅ | Source worker schedule loop interval |
 | `LOCK_TTL_SECONDS` | int | `300` | `300` | ✅ | Age (by Cosmos DB `_ts`) after which a discovery lock that wasn't renewed is taken over |
+| `CHECKPOINT_OVERLAP_SECONDS` | int | `5` | `5` | ✅ | The crawl checkpoint is set this many seconds before the crawl start (rounded down to the second), so blobs committed while a crawl starts are found by the next crawl; items already queued inside the overlap aren't queued again ([details](10-worker-and-vaults.md#crawl-checkpoints)). Keep it above the clock difference between the worker and Storage. Minimum: 1. |
 | `MAX_TASK_RETRIES` | int | `3` | `3` | ✅ | Retries after the first attempt, with exponential back-off from 30 s; then the record is `failed` and the message goes to `<queue>-poison` if that queue exists (see [Failure handling](10-worker-and-vaults.md#failure-handling)) |
 | `TASK_TIMEOUT_SECONDS` | int | `600` | `600` | ✅ | Hard limit per task; the pipeline is cancelled and the task marked `failed` |
 | `SHUTDOWN_GRACE_SECONDS` | int | `20` | `90` | ✅ | Time an in-flight task may keep running after a shutdown signal (for example scale-in) before it's released to the queue without using an attempt. Keep it below the app's termination grace period (120 s). |

@@ -129,22 +129,25 @@ scheduling loop every `SCHEDULER_SLEEP_INTERVAL_SECONDS` (5 s):
 7. **Crawl from the checkpoint.** It calls the input executor's `crawl(checkpoint_timestamp=…)`, which yields
    batches of content (sized by the executor's `batch_size`, capped by `max_results`). In the input executor's
    settings, `${execution.pipeline_id}` is filled in and `${execution.id}` becomes a per-crawl ID (`crawl_<id>`).
-8. **Queue each batch.** For each non-empty batch it creates a `pending` record in `vault_executions` (with the
-   discovered content and the `pipeline_revision`) and sends **one** `ContentProcessingTask` message for the whole
+8. **Queue each batch.** It drops items the previous crawl already queued inside its
+   [overlap window](#checkpoint-overlap). For each remaining non-empty batch it creates a `pending` record in
+   `vault_executions` (with the discovered content and the `pipeline_revision`) and sends **one**
+   `ContentProcessingTask` message for the whole
    batch. Between batches it renews the lock and stops the crawl if the lock was lost.
 9. **Record the outcome.** The queued batch records are the record of the crawl; a crawl that finds nothing
    writes no vault execution record. A summary of every crawl (status, batches and items queued, error) is stored on
    the checkpoint document. If the crawl raises an error, the worker writes one `failed` record ("Content discovery
    failed") per polling interval.
-10. **Save the checkpoint and release the lock.** The checkpoint advances to the time the crawl started **only** when
-   the crawl completed and every batch was queued. The next run is scheduled at *crawl start + interval*.
+10. **Save the checkpoint and release the lock.** **Only** when the crawl completed and every batch was queued, the
+   checkpoint advances to the crawl start time, rounded down to the second, minus `CHECKPOINT_OVERLAP_SECONDS`
+   (see [Checkpoint overlap](#checkpoint-overlap)). The next run is scheduled at *crawl start + interval*.
 
 | Crawl outcome (`last_crawl_status`) | Checkpoint | Vault execution records |
 |---|---|---|
-| `completed` | Advanced to the crawl start time | One `pending` record per queued batch; none if nothing was found |
-| `incomplete` (a batch couldn't be queued) | Unchanged | The batch's record is `failed` with the queue error |
-| `interrupted` (worker shutdown or lock lost) | Unchanged | Records of the batches queued before the interruption |
-| `failed` (the input executor raised) | Unchanged | Records of batches queued before the error, plus one `failed` discovery record |
+| `completed` | Advanced to the crawl start (whole second) minus `CHECKPOINT_OVERLAP_SECONDS`; the items queued inside the overlap are remembered | One `pending` record per queued batch; none if nothing was found |
+| `incomplete` (a batch couldn't be queued) | Unchanged, with the previous remembered items | The batch's record is `failed` with the queue error |
+| `interrupted` (worker shutdown or lock lost) | Unchanged, with the previous remembered items | Records of the batches queued before the interruption |
+| `failed` (the input executor raised) | Unchanged, with the previous remembered items | Records of batches queued before the error, plus one `failed` discovery record |
 
 When the checkpoint isn't advanced, the next crawl starts from the old checkpoint and queues the earlier items
 again. Processing is at-least-once, so output executors should be idempotent (see [Failure handling](#failure-handling)).
@@ -201,9 +204,37 @@ renewed between batches, `LOCK_TTL_SECONDS` only needs to exceed the time to lis
 |---|---|
 | Container | `vault_crawl_checkpoints` (`COSMOS_DB_CONTAINER_CRAWL_CHECKPOINTS`) |
 | Document ID | `<pipeline_id>_<executor_id>` |
-| Fields | `pipeline_id`, `vault_id`, `executor_id`, `checkpoint_timestamp` (start time of the last **complete** crawl, UTC), `worker_id`, `pipeline_revision`, and the last crawl's summary: `last_crawl_started_at`, `last_crawl_finished_at`, `last_crawl_status`, `last_crawl_items_queued`, `last_crawl_batches_queued`, `last_crawl_batches_failed`, `last_crawl_error` |
-| Semantics | The first crawl has no checkpoint and discovers everything the executor's filters allow. Later crawls pass the checkpoint, so `azure_blob_input_discovery` returns only blobs modified after it. The document is first written after the first complete crawl. |
-| API | `GET /api/vaults/crawl-checkpoints/{vault_id}` (returns the core fields; the summary fields are in Cosmos DB) |
+| Fields | `pipeline_id`, `vault_id`, `executor_id`, `checkpoint_timestamp` (start of the last **complete** crawl in whole seconds, minus the overlap, UTC), `checkpoint_overlap_seconds`, `boundary_items` and `boundary_items_truncated` (see below), `worker_id`, `pipeline_revision`, and the last crawl's summary: `last_crawl_started_at`, `last_crawl_finished_at`, `last_crawl_status`, `last_crawl_items_queued`, `last_crawl_batches_queued`, `last_crawl_batches_failed`, `last_crawl_duplicates_dropped`, `last_crawl_error` |
+| Semantics | The first crawl has no checkpoint and discovers everything the executor's filters allow. Later crawls pass the checkpoint, so `azure_blob_input_discovery` returns only blobs whose `Last-Modified` is after it. The document is first written after the first complete crawl. |
+| API | `GET /api/vaults/crawl-checkpoints/{vault_id}` (returns the core fields; the summary and boundary fields are in Cosmos DB) |
+
+#### Checkpoint overlap
+
+A source reports when an item was last modified, and the checkpoint has to separate items the crawl saw from items
+it didn't. Two things make the raw crawl start time unsafe for that:
+
+- Azure Blob Storage reports `Last-Modified` in **whole seconds**. A blob committed a few hundred milliseconds after a
+  crawl listed the container, in the same second the crawl started, gets a `Last-Modified` *before* the precise crawl
+  start time. `azure_blob_input_discovery` skips blobs with `Last-Modified <= checkpoint`, so with the raw crawl start
+  as checkpoint that blob would never be discovered.
+- The worker's clock and the storage service's clock can differ slightly.
+
+So a complete crawl saves the checkpoint as the crawl start **rounded down to the second, minus
+`CHECKPOINT_OVERLAP_SECONDS`** (default 5). The next crawl lists everything modified in that overlap window again.
+To keep this exactly-once, the checkpoint document remembers, in `boundary_items`, every item queued (by this crawl
+or, if it's still inside the window, an earlier one) whose last-modified time is after the new checkpoint. The next
+crawl drops discovered items that match before queuing them, and counts them in `last_crawl_duplicates_dropped`.
+
+| Detail | Behaviour |
+|---|---|
+| Item identity | A hash of the item's canonical ID, last-modified time and size, taken from `id.metadata` of the content item (`azure_blob_input_discovery` sets them). A blob overwritten later has a new last-modified time, so it's queued again. |
+| Size | At most 5,000 remembered items per checkpoint (the newest are kept). If more items were queued inside the window, the worker logs a warning, sets `boundary_items_truncated`, and the forgotten items are queued once more by the next crawl. |
+| Failed, interrupted or incomplete crawl | The previous checkpoint **and** the previous remembered items are kept. |
+| Items without a last-modified time | Not remembered, so an input executor that doesn't report `last_modified` can queue items inside the overlap twice. |
+| Checkpoints written by an earlier worker version | They hold the raw crawl start. The worker applies the overlap to them on the next crawl, so blobs missed by that race are discovered once. |
+
+Keep `CHECKPOINT_OVERLAP_SECONDS` above the expected clock difference between the worker and the source (a few
+seconds is plenty for Azure Storage).
 
 To **re-crawl everything**, for example after changing the pipeline, delete the vault's checkpoint document from
 `vault_crawl_checkpoints`. This needs Cosmos DB data-plane write access. No API exists for it.
@@ -521,7 +552,8 @@ worker runs the rest of the pipeline on it.
 
 - `GET /api/vaults/executions/{vault_id}?start_date=…&end_date=…` lists status, `status_message`, `error`, the
   `source_worker_id` and `processing_worker_id`, timestamps, `number_of_items` and `content` (identifiers or full output).
-- `GET /api/vaults/crawl-checkpoints/{vault_id}` shows the start time of the last complete crawl. The checkpoint
+- `GET /api/vaults/crawl-checkpoints/{vault_id}` shows the checkpoint of the last complete crawl (its start, minus
+  the overlap). The checkpoint
   document in Cosmos DB also holds the last crawl's status and counts.
 - Records with status `skipped` mean the pipeline can't run; `last_checked_at` shows the condition still holds (see
   [Skipped pipelines](#skipped-pipelines)).
@@ -570,6 +602,7 @@ of batches one process finishes in the time you're willing to wait. Often the li
 | `QUEUE_POLL_INTERVAL_SECONDS` | 5 | 5 | Wait after an empty poll. A process that received work polls again immediately. |
 | `DEFAULT_POLLING_INTERVAL_SECONDS` | 300 | 60 | Used when the input executor has no `polling_interval_seconds` |
 | `SCHEDULER_SLEEP_INTERVAL_SECONDS` | 5 | 5 | How often source workers check schedules and refresh the vault list |
+| `CHECKPOINT_OVERLAP_SECONDS` | 5 | 5 | Seconds the checkpoint is set before the crawl start (rounded down to the second); items queued inside this window are remembered so they're queued once. Must be at least 1; keep it above the clock difference between the worker and the source. |
 | `LOCK_TTL_SECONDS` | 300 | 300 | Lock age after which it's treated as stale, and the lock document's `ttl`. Must exceed the time to list and queue one batch. |
 | `MAX_TASK_RETRIES` | 3 | 3 | Retries after an unexpected processing error; a message is attempted at most `1 + MAX_TASK_RETRIES` times |
 | `TASK_TIMEOUT_SECONDS` | 600 | 600 | Maximum pipeline run time for one batch. Applies to vault processing only; API executions use the pipeline's `timeout`. |

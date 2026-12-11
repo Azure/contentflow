@@ -1,10 +1,14 @@
 """Source worker: approved revision and skip records (W1), placeholders (W2), crawl bookkeeping,
 checkpoints and locks (W6)."""
 import asyncio
+import json
+import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+
+import pytest
 
 from contentflow.executors import InputExecutor
 from contentflow.models import Content, ContentIdentifier
@@ -59,9 +63,34 @@ class FakeInput(InputExecutor):
         return input
 
 
+class FakeBlobInput(InputExecutor):
+    """Lists a fake container like azure_blob_input_discovery: whole-second last_modified, strict
+    ``last_modified <= checkpoint`` filter, and an upload hook that runs right after the listing."""
+    store: list = []
+    after_listing = None
+
+    async def crawl(self, checkpoint_timestamp=None):
+        self.checkpoint_timestamp = checkpoint_timestamp
+        listed = [b for b in self.store if checkpoint_timestamp is None or b["last_modified"] > checkpoint_timestamp]
+        if self.after_listing:
+            self.after_listing()
+        if listed:
+            yield [Content(id=ContentIdentifier(
+                canonical_id=f"https://storagetest.blob.core.windows.net/content/{b['name']}", unique_id=b["name"],
+                source_name="storagetest", source_type="azure_blob", container="content", path=b["name"],
+                filename=b["name"], metadata={"last_modified": b["last_modified"], "size": b.get("size", 1)}))
+                for b in listed], True
+        yield None, False
+
+    async def process_input(self, input, ctx):
+        return input
+
+
 class FakeRegistry:
-    def __init__(self, plan):
+    def __init__(self, plan, blob_store=None):
         self.plan = plan
+        self.blob_store = blob_store
+        self.after_listing = None
         self.created = []
 
     def get_executor_info(self, executor_type):
@@ -70,6 +99,11 @@ class FakeRegistry:
         return SimpleNamespace(category="output")
 
     def create_executor_instance(self, executor_id, instance_config):
+        if self.blob_store is not None:
+            executor = FakeBlobInput(id=instance_config.id, settings=instance_config.settings)
+            executor.store, executor.after_listing = self.blob_store, self.after_listing
+            self.created.append(executor)
+            return executor
         executor = FakeInput(id=instance_config.id, settings=instance_config.settings)
         executor.plan = self.plan
         self.created.append(executor)
@@ -110,7 +144,8 @@ def seed_old_checkpoint(cosmos):
     old = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     cosmos.container(CHECKPOINTS).upsert_item({
         "id": CHECKPOINT_ID, "pipeline_id": "pipe-1", "vault_id": "vault-1", "executor_id": "discover",
-        "checkpoint_timestamp": old, "worker_id": "earlier",
+        "checkpoint_timestamp": old, "worker_id": "earlier", "checkpoint_overlap_seconds": 5,
+        "boundary_items": ["kept-from-previous-crawl"],
     })
     return old
 
@@ -129,7 +164,8 @@ def test_crawl_queues_each_batch_and_writes_no_crawl_finished_record(cosmos, mak
     assert len(queue.messages) == 2
     state = checkpoint(cosmos)
     assert state["last_crawl_status"] == "completed"
-    assert state["checkpoint_timestamp"] == state["last_crawl_started_at"]
+    started = datetime.fromisoformat(state["last_crawl_started_at"])
+    assert state["checkpoint_timestamp"] == (started.replace(microsecond=0) - timedelta(seconds=5)).isoformat()
     assert (state["last_crawl_batches_queued"], state["last_crawl_items_queued"]) == (2, 3)
     assert cosmos.container(LOCKS).items == {}
 
@@ -266,6 +302,7 @@ def test_failed_crawl_records_failure_and_keeps_the_checkpoint(cosmos, make_sett
     assert statuses[1][0] == "pending"
     state = checkpoint(cosmos)
     assert state["checkpoint_timestamp"] == old
+    assert state["boundary_items"] == ["kept-from-previous-crawl"]
     assert state["last_crawl_status"] == "failed"
     assert "listing failed" in state["last_crawl_error"]
 
@@ -367,3 +404,143 @@ def test_discovery_waits_while_a_saved_subpipeline_cannot_run(cosmos, make_setti
     record = records(cosmos)[0]
     assert (record["status"], record["skip_reason"]) == ("skipped", "subpipeline_not_runnable")
     assert "saved pipeline 'shared-1', which can't run: Pipeline 'shared' is disabled" in record["status_message"]
+
+
+
+# region checkpoint overlap (exactly once across the crawl-start second)
+
+class Clock:
+    def __init__(self, start: datetime):
+        self.now = start
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, seconds: float):
+        self.now += timedelta(seconds=seconds)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    c = Clock(datetime(2026, 12, 11, 19, 34, 34, 419000, tzinfo=timezone.utc))
+    monkeypatch.setattr("app.worker.source_worker._now", c)
+    return c
+
+
+def blob_worker(cosmos, settings, store, queue):
+    worker = make_worker(cosmos, settings, azure_queue=queue)
+    worker.executor_registry = FakeRegistry([], blob_store=store)
+    return worker
+
+
+def queued_names(queue):
+    names = []
+    for record in queue.messages.values():
+        payload = json.loads(record["content"])["payload"]
+        names += [c["id"]["path"] for c in payload["content"]]
+    return sorted(names)
+
+
+def whole_second(moment):
+    return moment.replace(microsecond=0)
+
+
+def test_blob_committed_after_the_listing_in_the_crawl_start_second_is_queued_once(cosmos, make_settings, clock):
+    seed(cosmos)
+    store, queue = [], FakeAzureQueue()
+    worker = blob_worker(cosmos, make_settings(), store, queue)
+
+    def upload_once():
+        if not store:  # committed a few hundred ms after the first listing; Last-Modified has 1 s resolution
+            store.append({"name": "late.pdf", "last_modified": whole_second(clock.now)})
+
+    worker.executor_registry.after_listing = upload_once
+
+    run_once(worker)
+    assert queued_names(queue) == []
+    assert checkpoint(cosmos)["checkpoint_timestamp"] == "2026-12-11T19:34:29+00:00"
+
+    for _ in range(3):
+        clock.advance(601)
+        run_once(worker)
+
+    assert queued_names(queue) == ["late.pdf"]
+    assert len(records(cosmos)) == 1
+
+
+def test_item_queued_inside_the_overlap_window_is_not_queued_again(cosmos, make_settings, clock):
+    seed(cosmos)
+    store = [{"name": "a.pdf", "last_modified": whole_second(clock.now) - timedelta(seconds=2)}]
+    queue = FakeAzureQueue()
+    worker = blob_worker(cosmos, make_settings(), store, queue)
+
+    run_once(worker)
+    assert queued_names(queue) == ["a.pdf"]
+    assert len(checkpoint(cosmos)["boundary_items"]) == 1
+
+    clock.advance(601)
+    run_once(worker)  # the executor returns a.pdf again (inside the overlap); it is dropped
+    state = checkpoint(cosmos)
+    assert queued_names(queue) == ["a.pdf"]
+    assert state["last_crawl_duplicates_dropped"] == 1
+    assert state["boundary_items"] == []
+
+    # A new version of the blob is a different item
+    clock.advance(601)
+    store[0] = {"name": "a.pdf", "last_modified": whole_second(clock.now) - timedelta(seconds=1)}
+    run_once(worker)
+    assert queued_names(queue) == ["a.pdf", "a.pdf"]
+
+
+def test_dropped_items_still_inside_the_new_window_stay_remembered(cosmos, make_settings, clock):
+    seed(cosmos)
+    # Last-Modified ahead of the worker clock (clock skew), so the item stays inside the next window too
+    store = [{"name": "ahead.pdf", "last_modified": whole_second(clock.now) + timedelta(seconds=603)}]
+    queue = FakeAzureQueue()
+    worker = blob_worker(cosmos, make_settings(), store, queue)
+
+    for _ in range(3):
+        run_once(worker)
+        clock.advance(601)
+
+    assert queued_names(queue) == ["ahead.pdf"]
+
+
+def test_remembered_items_are_bounded(cosmos, make_settings, clock, monkeypatch, caplog):
+    monkeypatch.setattr("app.worker.source_worker.MAX_BOUNDARY_ITEMS", 3)
+    seed(cosmos)
+    base = whole_second(clock.now)
+    store = [{"name": f"f{i}.pdf", "last_modified": base - timedelta(seconds=i)} for i in range(5)]
+    queue = FakeAzureQueue()
+    worker = blob_worker(cosmos, make_settings(), store, queue)
+
+    with caplog.at_level(logging.WARNING, logger="contentflow.worker.source_worker"):
+        run_once(worker)
+
+    state = checkpoint(cosmos)
+    assert len(state["boundary_items"]) == 3 and state["boundary_items_truncated"] is True
+    assert "remembering the newest 3" in caplog.text
+
+    clock.advance(601)
+    run_once(worker)  # only the two oldest (forgotten) items are queued again
+    assert queued_names(queue) == sorted([f"f{i}.pdf" for i in range(5)] + ["f3.pdf", "f4.pdf"])
+
+
+def test_checkpoint_from_an_earlier_worker_version_gets_the_overlap(cosmos, make_settings, clock):
+    seed(cosmos)
+    raw_start = clock.now
+    cosmos.container(CHECKPOINTS).upsert_item({
+        "id": CHECKPOINT_ID, "pipeline_id": "pipe-1", "vault_id": "vault-1", "executor_id": "discover",
+        "checkpoint_timestamp": raw_start.isoformat(), "worker_id": "earlier-version",
+    })
+    store = [{"name": "lost.pdf", "last_modified": whole_second(raw_start)}]
+    queue = FakeAzureQueue()
+    worker = blob_worker(cosmos, make_settings(), store, queue)
+    clock.advance(601)
+
+    run_once(worker)
+
+    assert queued_names(queue) == ["lost.pdf"]
+    assert checkpoint(cosmos)["checkpoint_overlap_seconds"] == 5
+
+# endregion

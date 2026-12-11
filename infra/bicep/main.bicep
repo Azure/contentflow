@@ -658,6 +658,8 @@ var workerSettings = {
   DEFAULT_POLLING_INTERVAL_SECONDS: '60'
   SCHEDULER_SLEEP_INTERVAL_SECONDS: '5'
   LOCK_TTL_SECONDS: '300'
+  // Crawl checkpoints overlap the previous crawl so blobs committed while a crawl starts aren't missed
+  CHECKPOINT_OVERLAP_SECONDS: '5'
   // In-flight work may finish on scale-in before being released; keep below terminationGracePeriodSeconds (120)
   SHUTDOWN_GRACE_SECONDS: '90'
 }

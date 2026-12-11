@@ -9,7 +9,9 @@ This module implements the InputSourceWorker that:
 - Uses a renewed, ownership-checked distributed lock to prevent concurrent crawls of a pipeline
 - Executes the pipeline's input executor from the last crawl checkpoint
 - Creates one content processing task per discovered batch and sends it to the processing queue
-- Advances the checkpoint only when a crawl completed and every batch was queued
+- Advances the checkpoint only when a crawl completed and every batch was queued, to the crawl start
+  (whole second) minus CHECKPOINT_OVERLAP_SECONDS, and remembers the items queued inside that overlap
+  window so the next crawl doesn't queue them again
 """
 import asyncio
 import contextlib
@@ -59,6 +61,8 @@ CRAWL_FAILED = "failed"
 CRAWL_INTERRUPTED = "interrupted"
 CRAWL_INCOMPLETE = "incomplete"
 MAX_ERROR_LENGTH = 4000
+# Bound for the remembered items of the overlap window (keeps the checkpoint document small)
+MAX_BOUNDARY_ITEMS = 5000
 
 
 def _now() -> datetime:
@@ -73,6 +77,26 @@ def _parse_time(value: Any) -> Optional[datetime]:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _last_modified(item: Content) -> Optional[datetime]:
+    """The item's last-modified time as reported by the input executor (``id.metadata.last_modified``)."""
+    metadata = getattr(item.id, "metadata", None) or {}
+    value = metadata.get("last_modified") if isinstance(metadata, dict) else None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    return _parse_time(value)
+
+
+def _boundary_key(item: Content) -> Optional[tuple[str, datetime]]:
+    """Identity of one version of a discovered item (canonical id, last modified, size), or None when the
+    executor reports no last-modified time."""
+    last_modified = _last_modified(item)
+    if last_modified is None:
+        return None
+    metadata = item.id.metadata if isinstance(item.id.metadata, dict) else {}
+    raw = f"{item.id.canonical_id}|{last_modified.isoformat()}|{metadata.get('size', '')}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32], last_modified
 
 
 def _truncate(text: Optional[str]) -> Optional[str]:
@@ -550,15 +574,28 @@ class InputSourceWorker:
             logger.debug(f"{self.name}: pipeline '{pipeline_name}' was crawled at {reference.isoformat()}; not due yet")
             return reference + timedelta(seconds=interval)
         
+        if checkpoint_timestamp is not None and "checkpoint_overlap_seconds" not in state:
+            # Checkpoint written by an earlier worker version (raw crawl start): apply the overlap so items
+            # committed in the same second as that crawl, and missed by it, are discovered now
+            checkpoint_timestamp = self._overlapped_checkpoint(checkpoint_timestamp)
+        previous_keys = set((state or {}).get("boundary_items") or [])
+        # The checkpoint this crawl saves if it completes, and the items it must remember for it
+        new_checkpoint = self._overlapped_checkpoint(crawl_start)
+        boundary: Dict[str, datetime] = {}
+        
         logger.info(
             f"{self.name}: crawling pipeline '{pipeline_name}' (revision {runnable.revision}) "
             f"from checkpoint {checkpoint_timestamp.isoformat() if checkpoint_timestamp else 'none (full crawl)'}"
         )
         
         status, error = CRAWL_COMPLETED, None
-        items_queued = batches_queued = batches_failed = 0
+        items_queued = batches_queued = batches_failed = duplicates = 0
         crawl_id = f"crawl_{uuid.uuid4().hex[:12]}"
         settings = apply_execution_values(input_executor_config.get('settings') or {}, crawl_id, pipeline_id)
+        
+        def remember(key_and_time: Optional[tuple[str, datetime]]):
+            if key_and_time is not None and key_and_time[1] > new_checkpoint:
+                boundary[key_and_time[0]] = key_and_time[1]
         
         try:
             executor = self._create_executor(input_executor_config.get('type'), executor_id, settings)
@@ -578,15 +615,27 @@ class InputSourceWorker:
                         logger.warning(f"{self.name}: lost the lock for '{pipeline_name}'; stopping the crawl")
                         break
                     
+                    # Items the previous crawl queued inside its overlap window are returned again; drop them
+                    fresh = []
+                    for item in content_items:
+                        key = _boundary_key(item)
+                        if key is not None and key[0] in previous_keys:
+                            duplicates += 1
+                            remember(key)
+                        else:
+                            fresh.append(item)
+                    
                     # Content may have been retrieved from the source but filtered out by the input executor
-                    if len(content_items) > 0:
+                    if fresh:
                         try:
-                            self._create_processing_task(pipeline, runnable, content_items, executor_id)
+                            self._create_processing_task(pipeline, runnable, fresh, executor_id)
                             batches_queued += 1
-                            items_queued += len(content_items)
+                            items_queued += len(fresh)
+                            for item in fresh:
+                                remember(_boundary_key(item))
                         except Exception as e:
                             batches_failed += 1
-                            error = _truncate(f"Failed to queue a batch of {len(content_items)} item(s): {e}")
+                            error = _truncate(f"Failed to queue a batch of {len(fresh)} item(s): {e}")
                             logger.error(f"{self.name}: {error}")
                     
                     if self.stop_event.is_set():
@@ -603,7 +652,8 @@ class InputSourceWorker:
         
         logger.info(
             f"{self.name}: crawl of '{pipeline_name}' {status}: queued {batches_queued} batch(es) "
-            f"with {items_queued} item(s), {batches_failed} batch(es) failed"
+            f"with {items_queued} item(s), {batches_failed} batch(es) failed, "
+            f"{duplicates} item(s) already queued by the previous crawl"
         )
         
         # Only a complete crawl advances the checkpoint; otherwise the next crawl starts from the old one
@@ -612,14 +662,23 @@ class InputSourceWorker:
             executor_id=executor_id,
             previous=state,
             crawl_start=crawl_start,
+            new_checkpoint=new_checkpoint,
+            boundary=boundary,
             status=status,
             items_queued=items_queued,
             batches_queued=batches_queued,
             batches_failed=batches_failed,
+            duplicates=duplicates,
             error=error,
             revision=runnable.revision,
         )
         return crawl_start + timedelta(seconds=interval)
+    
+    def _overlapped_checkpoint(self, moment: datetime) -> datetime:
+        """``moment`` floored to the whole second (sources such as Blob Storage report last-modified times in
+        whole seconds) minus CHECKPOINT_OVERLAP_SECONDS (clock skew and commit latency)."""
+        overlap = max(1, int(self.settings.CHECKPOINT_OVERLAP_SECONDS))
+        return moment.replace(microsecond=0) - timedelta(seconds=overlap)
     
     def _find_input_executor(self, definition: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Find the first input executor (catalog category ``input``) in a pipeline definition"""
@@ -918,23 +977,42 @@ class InputSourceWorker:
         executor_id: str,
         previous: Optional[Dict[str, Any]],
         crawl_start: datetime,
+        new_checkpoint: datetime,
+        boundary: Dict[str, datetime],
         status: str,
         items_queued: int,
         batches_queued: int,
         batches_failed: int,
+        duplicates: int,
         error: Optional[str],
         revision: Optional[int],
     ):
         """
         Save the checkpoint and a summary of the last crawl.
         
-        ``checkpoint_timestamp`` advances to the crawl start time only when the crawl completed and
-        every batch was queued. Nothing is saved before the first complete crawl.
+        When the crawl completed and every batch was queued, ``checkpoint_timestamp`` advances to
+        ``new_checkpoint`` (crawl start in whole seconds minus the overlap) and ``boundary_items`` holds the
+        items queued with a last-modified time after it. Otherwise the previous checkpoint and boundary
+        items are kept. Nothing is saved before the first complete crawl.
         """
+        previous = previous or {}
         if status == CRAWL_COMPLETED:
-            checkpoint_timestamp = crawl_start.isoformat()
+            checkpoint_timestamp = new_checkpoint.isoformat()
+            ordered = sorted(boundary.items(), key=lambda kv: kv[1], reverse=True)
+            truncated = len(ordered) > MAX_BOUNDARY_ITEMS
+            if truncated:
+                logger.warning(
+                    f"{self.name}: {len(ordered)} items were queued inside the checkpoint overlap window of "
+                    f"{pipeline_id}/{executor_id}; remembering the newest {MAX_BOUNDARY_ITEMS}. The others may be "
+                    "queued once more by the next crawl."
+                )
+            boundary_items = [key for key, _ in ordered[:MAX_BOUNDARY_ITEMS]]
+            overlap = max(1, int(self.settings.CHECKPOINT_OVERLAP_SECONDS))
         else:
-            checkpoint_timestamp = (previous or {}).get("checkpoint_timestamp")
+            checkpoint_timestamp = previous.get("checkpoint_timestamp")
+            boundary_items = previous.get("boundary_items") or []
+            truncated = bool(previous.get("boundary_items_truncated"))
+            overlap = previous.get("checkpoint_overlap_seconds")
         if not checkpoint_timestamp:
             return
         
@@ -952,8 +1030,13 @@ class InputSourceWorker:
             "last_crawl_items_queued": items_queued,
             "last_crawl_batches_queued": batches_queued,
             "last_crawl_batches_failed": batches_failed,
+            "last_crawl_duplicates_dropped": duplicates,
             "last_crawl_error": error,
+            "boundary_items": boundary_items,
+            "boundary_items_truncated": truncated,
         }
+        if overlap is not None:
+            checkpoint_doc["checkpoint_overlap_seconds"] = overlap
         try:
             self._container(self.settings.COSMOS_DB_CONTAINER_CRAWL_CHECKPOINTS).upsert_item(checkpoint_doc)
             logger.debug(f"{self.name} saved crawl state for {pipeline_id}/{executor_id} ({status})")
