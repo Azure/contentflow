@@ -197,6 +197,8 @@ class EntraTokenValidator:
 
 _validator: Optional[EntraTokenValidator] = None
 _auth_failure_limiter = RateLimiter()
+_caller_limiter = RateLimiter()
+_route_limiters: dict[str, RateLimiter] = {}
 
 DEVELOPMENT_PRINCIPAL = Principal(
     object_id="00000000-0000-0000-0000-000000000000",
@@ -237,21 +239,31 @@ def _unauthorized(error: str, description: str) -> HTTPException:
     )
 
 
+def _too_many_requests(detail: str, limiter: RateLimiter) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=detail,
+                         headers={"Retry-After": str(limiter.retry_after())})
+
+
 def _register_auth_failure(request: Request) -> None:
     settings = get_settings()
     if not _auth_failure_limiter.hit(f"authfail:{client_ip(request)}", settings.RATE_LIMIT_AUTH_FAILURES_PER_MINUTE):
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail="Too many failed authentication attempts",
-                            headers={"Retry-After": "60"})
+        raise _too_many_requests("Too many failed authentication attempts", _auth_failure_limiter)
+
+
+def _enforce_caller_rate_limit(principal: Principal) -> None:
+    """Per-caller budget across all authenticated routes (RATE_LIMIT_PER_MINUTE, per replica)."""
+    if not _caller_limiter.hit(f"caller:{principal.object_id}", get_settings().RATE_LIMIT_PER_MINUTE):
+        raise _too_many_requests("Rate limit exceeded", _caller_limiter)
 
 
 async def get_current_principal(request: Request) -> Principal:
-    """Authenticate the request and return the caller."""
+    """Authenticate the request, apply the per-caller rate limit and return the caller."""
     settings = get_settings()
     if not settings.AUTH_ENABLED:
         if not settings.is_development:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Authentication is not configured")
         request.state.principal = DEVELOPMENT_PRINCIPAL
+        _enforce_caller_rate_limit(DEVELOPMENT_PRINCIPAL)
         return DEVELOPMENT_PRINCIPAL
 
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
@@ -273,6 +285,7 @@ async def get_current_principal(request: Request) -> Principal:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Token validation unavailable")
 
     request.state.principal = principal
+    _enforce_caller_rate_limit(principal)
     return principal
 
 
@@ -290,14 +303,13 @@ def require_roles(*roles: Role):
 
 
 def rate_limited(bucket: str, limit_setting: str):
-    """Dependency that applies a per-caller request budget per minute."""
-    limiter = RateLimiter()
+    """Dependency that applies an additional per-caller request budget per minute to a route."""
 
     async def _limit(principal: Principal = Depends(get_current_principal)) -> Principal:
+        limiter = _route_limiters.setdefault(bucket, RateLimiter())
         limit = int(getattr(get_settings(), limit_setting))
         if not limiter.hit(f"{bucket}:{principal.object_id}", limit):
-            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                                detail="Rate limit exceeded", headers={"Retry-After": "60"})
+            raise _too_many_requests("Rate limit exceeded", limiter)
         return principal
 
     return _limit

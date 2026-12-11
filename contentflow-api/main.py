@@ -11,9 +11,21 @@ from fastapi.responses import JSONResponse
 
 from contentflow.utils import setup_logging
 
-from app.core.security import BodySizeLimitMiddleware, SecurityHeadersMiddleware, register_exception_handlers
+from app.core.security import (
+    UPLOAD_ROUTE_PATTERNS,
+    BodySizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+    register_exception_handlers,
+)
 from app.dependencies import get_execution_runner, is_cosmos_ready
-from app.routers import auth_router, executors_router, health_router, pipelines_router, vaults_router
+from app.routers import (
+    auth_router,
+    content_router,
+    executors_router,
+    health_router,
+    pipelines_router,
+    vaults_router,
+)
 from app.settings import get_settings
 from app.startup import shutdown, startup
 
@@ -27,7 +39,8 @@ async def lifespan(app: FastAPI):
 
 def initialize_api_application() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(**settings.get_fastapi_attributes(), lifespan=lifespan)
+    # Collection routes are registered with and without the trailing slash, so no request is redirected
+    app = FastAPI(**settings.get_fastapi_attributes(), lifespan=lifespan, redirect_slashes=False)
 
     register_exception_handlers(app)
 
@@ -43,13 +56,15 @@ def initialize_api_application() -> FastAPI:
             expose_headers=["Location", "Retry-After", "X-Correlation-ID"],
             max_age=600,
         )
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.MAX_REQUEST_BODY_BYTES)
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.MAX_REQUEST_BODY_BYTES,
+                       exempt_post_paths=UPLOAD_ROUTE_PATTERNS)
     app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(health_router, prefix="/api")
     app.include_router(auth_router, prefix="/api")
     app.include_router(pipelines_router, prefix="/api")
     app.include_router(executors_router, prefix="/api")
+    app.include_router(content_router, prefix="/api")
     if settings.FEATURE_VAULTS_ENABLED:
         app.include_router(vaults_router, prefix="/api")
 

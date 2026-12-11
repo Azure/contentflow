@@ -16,12 +16,15 @@ immutable result artifacts). Every `/api/*` call requires a Microsoft Entra ID t
 | Probes (anonymous) | `GET /`, `/healthz`, `/readyz` |
 | Identity | `GET /api/auth/me` |
 | Pipelines | `GET/POST /api/pipelines/`, `GET/DELETE /api/pipelines/{id}`, `POST /api/pipelines/{id}/approve` |
-| Executions | `POST /api/pipelines/{id}/execute`, `GET /api/pipelines/executions/{id}`, events (SSE), cancel, history |
+| Executions | `POST /api/pipelines/{id}/execute`, `GET /api/pipelines/executions/{id}`, events (SSE), cancel, result download, history |
+| Content | `POST /api/content/uploads` (multipart upload for executions), `GET /api/content/` (browse) |
 | Executor catalog | `GET /api/executors/` |
-| Vaults | `GET/POST /api/vaults/`, `GET/PUT/DELETE /api/vaults/{id}`, executions, crawl checkpoints |
+| Vaults | `GET/POST /api/vaults/`, `GET/PUT/DELETE /api/vaults/{id}`, `POST /api/vaults/{id}/content` (upload), executions, crawl checkpoints |
 | Health (Reader) | `GET /api/health/` |
 
 The complete list with roles and examples is in the [API reference](../docs/09-api-reference.md#endpoint-summary).
+Security, governance, limit and upload settings are read from environment variables only, never from App
+Configuration ([details](../docs/09-api-reference.md#settings-that-only-environment-variables-can-set)).
 
 ## Run locally
 

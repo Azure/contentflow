@@ -5,6 +5,7 @@ from .pipelines import router as pipelines_router
 from .executors import router as executors_router
 from .vaults import router as vaults_router
 from .auth import router as auth_router
+from .content import router as content_router
 
 try:
     __version__ = importlib.metadata.version(__name__)
@@ -17,4 +18,5 @@ __all__ = [
             "executors_router",
             "vaults_router",
             "auth_router",
+            "content_router",
           ]

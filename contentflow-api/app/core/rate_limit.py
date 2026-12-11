@@ -1,5 +1,6 @@
 """In-process, per-replica fixed-window rate limiting."""
 
+import math
 import threading
 import time
 
@@ -29,6 +30,10 @@ class RateLimiter:
             count += 1
             self._counters[key] = (window, count)
             return count <= limit
+
+    def retry_after(self) -> int:
+        """Seconds until the current window ends (the value for a ``Retry-After`` header)."""
+        return max(1, math.ceil(self._window - (time.time() % self._window)))
 
 
 def client_ip(request: Request) -> str:

@@ -10,14 +10,29 @@ from pydantic import BaseModel, Field
 
 from app.core.audit import audit
 from app.core.auth import Principal, Role, rate_limited, require_roles
-from app.dependencies import get_execution_runner, get_pipeline_execution_service, get_pipeline_service
-from app.models import EXECUTION_PRIVATE_FIELDS, TERMINAL_STATUSES, Pipeline, PipelineExecution
+from app.dependencies import (
+    get_content_store,
+    get_execution_runner,
+    get_pipeline_execution_service,
+    get_pipeline_service,
+)
+from app.models import (
+    EXECUTION_PRIVATE_FIELDS,
+    TERMINAL_STATUSES,
+    Pipeline,
+    PipelineExecution,
+    PipelineResource,
+    public_execution,
+)
+from app.services.content_store import BlobNotFoundError, ContentStore
 from app.services.pipeline_definition import (
     ExecutionRequestError,
     PipelineDefinitionError,
     get_pipeline_definition,
     parse_pipeline_yaml,
     redact_pipeline_document,
+    runnable_parameters,
+    runnable_yaml,
     validate_execution_inputs,
 )
 from app.services.pipeline_execution_service import IdempotencyConflictError, PipelineExecutionService
@@ -42,11 +57,10 @@ class SavePipelineRequest(BaseModel):
     nodes: Optional[List[Any]] = None
     edges: Optional[List[Any]] = None
     tags: Optional[List[str]] = []
+    version: Optional[str] = Field(default=None, max_length=64)  # free-text label; kept when omitted on update
     # settings
     enabled: Optional[bool] = True
-    retry_delay: Optional[int] = Field(default=5, ge=0, le=3600) # in seconds
     timeout: Optional[int] = Field(default=600, ge=1, le=86400)  # in seconds
-    retries: Optional[int] = Field(default=3, ge=0, le=10)
 
 
 class ApprovePipelineRequest(BaseModel):
@@ -80,8 +94,9 @@ def _feature_guard(enabled: bool, feature: str) -> None:
         raise HTTPException(status_code=404, detail=f"{feature} is not enabled in this deployment profile")
 
 
-def _view(pipeline: Pipeline) -> Pipeline:
-    return Pipeline(**redact_pipeline_document(pipeline.model_dump()))
+def _view(pipeline: Pipeline) -> PipelineResource:
+    declared = runnable_parameters(pipeline, get_settings().PIPELINE_APPROVAL_REQUIRED)
+    return PipelineResource(**redact_pipeline_document(pipeline.model_dump()), declared_parameters=declared)
 
 
 async def _get_visible_execution(execution_id: str, principal: Principal,
@@ -102,7 +117,8 @@ def _is_execution_allowed(pipeline: Pipeline, allowed: List[str]) -> bool:
 
 # region pipeline definitions
 
-@router.get("/", response_model=List[Pipeline])
+@router.get("/", response_model=List[PipelineResource])
+@router.get("", response_model=List[PipelineResource], include_in_schema=False)
 async def get_pipelines(
     principal: Principal = Depends(require_roles(*ANY_ROLE)),
     service: PipelineService = Depends(get_pipeline_service),
@@ -111,7 +127,7 @@ async def get_pipelines(
     return [_view(p) for p in await service.get_pipelines()]
 
 
-@router.get("/{pipeline_id_or_name}", response_model=Pipeline)
+@router.get("/{pipeline_id_or_name}", response_model=PipelineResource)
 async def get_pipeline(
     pipeline_id_or_name: str,
     principal: Principal = Depends(require_roles(*ANY_ROLE)),
@@ -126,7 +142,8 @@ async def get_pipeline(
     return _view(pipeline)
 
 
-@router.post("/", response_model=Pipeline)
+@router.post("/", response_model=PipelineResource)
+@router.post("", response_model=PipelineResource, include_in_schema=False)
 async def save_pipeline(
     pipeline_data: SavePipelineRequest,
     principal: Principal = Depends(require_roles(Role.AUTHOR)),
@@ -146,7 +163,7 @@ async def save_pipeline(
     return _view(saved)
 
 
-@router.post("/{pipeline_id}/approve", response_model=Pipeline)
+@router.post("/{pipeline_id}/approve", response_model=PipelineResource)
 async def approve_pipeline(
     pipeline_id: str,
     request: ApprovePipelineRequest,
@@ -215,12 +232,9 @@ async def execute_pipeline(
         raise HTTPException(status_code=400, detail="configuration overrides are not supported; "
                             "declare ${inputs.<name>} parameters in the pipeline instead")
 
-    if settings.PIPELINE_APPROVAL_REQUIRED:
-        if not pipeline.approved_yaml or not pipeline.approved_revision:
-            raise HTTPException(status_code=409, detail="Pipeline has no approved revision")
-        yaml_snapshot, revision = pipeline.approved_yaml, pipeline.approved_revision
-    else:
-        yaml_snapshot, revision = pipeline.yaml, pipeline.revision
+    yaml_snapshot, revision = runnable_yaml(pipeline, settings.PIPELINE_APPROVAL_REQUIRED)
+    if not yaml_snapshot:
+        raise HTTPException(status_code=409, detail="Pipeline has no approved revision")
 
     try:
         definition = get_pipeline_definition(parse_pipeline_yaml(yaml_snapshot), pipeline.name)
@@ -277,13 +291,33 @@ async def get_execution_status(
 ):
     """Get pipeline execution status, and the result once completed"""
     execution = await _get_visible_execution(execution_id, principal, execution_service)
+    headers = {}
     if execution.status not in TERMINAL_STATUSES:
-        settings = get_settings()
-        return JSONResponse(
-            content=execution.model_dump(mode="json", exclude=EXECUTION_PRIVATE_FIELDS),
-            headers={"Retry-After": str(settings.EXECUTION_RETRY_AFTER_SECONDS)},
-        )
-    return execution
+        headers["Retry-After"] = str(get_settings().EXECUTION_RETRY_AFTER_SECONDS)
+    return JSONResponse(content=public_execution(execution), headers=headers)
+
+
+@router.get("/executions/{execution_id}/result")
+async def get_execution_result(
+    execution_id: str,
+    principal: Principal = Depends(require_roles(Role.READER, Role.OPERATOR)),
+    execution_service: PipelineExecutionService = Depends(get_pipeline_execution_service),
+    store: ContentStore = Depends(get_content_store),
+):
+    """Download the immutable result artifact (``result.json``) of a completed execution"""
+    execution = await _get_visible_execution(execution_id, principal, execution_service)
+    artifact = execution.result_artifact
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Execution has no result artifact")
+    try:
+        chunks = await store.open_read(artifact.container, artifact.blob_path)
+    except BlobNotFoundError:
+        raise HTTPException(status_code=404, detail="Result artifact not found")
+    return StreamingResponse(
+        chunks,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{execution.id}-result.json"'},
+    )
 
 
 @router.get("/executions/{execution_id}/stream")
@@ -356,6 +390,7 @@ async def get_pipeline_executions(
 ):
     """Get execution history for a pipeline (Readers see all; Operators see their own)"""
     created_by = None if principal.has_role(Role.READER) else principal.object_id
-    return await execution_service.get_execution_history(pipeline_id=pipeline_id, limit=limit, created_by=created_by)
+    history = await execution_service.get_execution_history(pipeline_id=pipeline_id, limit=limit, created_by=created_by)
+    return JSONResponse(content=[public_execution(execution) for execution in history])
 
 # endregion

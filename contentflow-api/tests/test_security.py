@@ -44,7 +44,7 @@ def _api_routes(app):
 
 def test_every_api_route_rejects_anonymous_callers(client, app):
     routes = _api_routes(app)
-    assert len(routes) >= 20, routes
+    assert len(routes) >= 30, routes
     for method, path in routes:
         response = client.request(method, path, json={})
         assert response.status_code == 401, (method, path, response.status_code)
@@ -161,6 +161,10 @@ def test_unknown_roles_are_ignored(client, auth):
     ("POST", "/api/pipelines/p1/execute", [Role.OPERATOR, Role.ADMIN], [Role.READER, Role.AUTHOR, Role.APPROVER]),
     ("GET", "/api/health/", [Role.READER, Role.ADMIN], [Role.OPERATOR, Role.AUTHOR]),
     ("DELETE", "/api/vaults/v1", [Role.ADMIN], [Role.READER, Role.AUTHOR, Role.OPERATOR]),
+    ("GET", "/api/content/", [Role.READER, Role.OPERATOR, Role.ADMIN], [Role.AUTHOR, Role.APPROVER]),
+    ("POST", "/api/content/uploads", [Role.OPERATOR, Role.ADMIN], [Role.READER, Role.AUTHOR, Role.APPROVER]),
+    ("POST", "/api/vaults/v1/content", [Role.AUTHOR, Role.OPERATOR, Role.ADMIN], [Role.READER, Role.APPROVER]),
+    ("GET", "/api/pipelines/executions/e1/result", [Role.READER, Role.OPERATOR, Role.ADMIN], [Role.AUTHOR, Role.APPROVER]),
 ])
 def test_role_enforcement(client, auth, method, path, allowed, denied):
     body = {"name": "n", "yaml": SAMPLE_PIPELINE} if path == "/api/pipelines/" else {"revision": 1} if path.endswith("approve") else {}
@@ -228,6 +232,7 @@ def test_caller_identity_is_exposed_for_ui(client, auth):
     assert me["roles"] == ["ContentFlow.Author", "ContentFlow.Operator"]
     assert me["client_app_id"] == SPA_CLIENT_ID
     assert me["features"]["pipeline_approval_required"] is True
+    assert me["limits"] == {"upload_max_file_bytes": 104857600, "upload_max_files": 20, "execution_max_content_items": 100}
 
 
 def test_failed_authentication_is_rate_limited(client, monkeypatch):
@@ -260,3 +265,67 @@ async def test_jwks_is_fetched_on_first_use_even_right_after_process_start(issue
     with pytest.raises(auth_module.AuthenticationError):
         await jwks.get_key("unknown-kid")
     assert jwks.refreshes == 1
+
+
+def test_every_authenticated_route_is_rate_limited_per_caller(client, auth, monkeypatch):
+    from app.settings import get_settings
+    monkeypatch.setattr(get_settings(), "RATE_LIMIT_PER_MINUTE", 3)
+    caller = auth(Role.READER, oid="eeeeeeee-0000-0000-0000-000000000005")
+    paths = ["/api/auth/me", "/api/pipelines/", "/api/vaults/", "/api/executors/"]
+    codes = [client.get(path, headers=caller).status_code for path in paths]
+    assert codes == [200, 200, 200, 429]
+    limited = client.get("/api/auth/me", headers=caller)
+    assert limited.status_code == 429
+    assert 1 <= int(limited.headers["retry-after"]) <= 60
+    other = auth(Role.READER, oid="eeeeeeee-0000-0000-0000-000000000006")
+    assert client.get("/api/auth/me", headers=other).status_code == 200
+
+
+class _FakeConfigProvider:
+    def __init__(self, values: dict):
+        self.values = values
+
+    def get_config_value(self, key, default=None, allow_none=True, allow_env_vars=True, type=str):
+        assert allow_env_vars is False
+        return self.values.get(key, default)
+
+
+def test_app_configuration_cannot_override_security_settings(monkeypatch, caplog):
+    from app import dependencies
+    from app.settings import is_environment_only
+
+    store = {
+        "AUTH_ENABLED": "false", "AUTH_TENANT_ID": "attacker-tenant", "AUTH_ALLOWED_CLIENT_APP_IDS": "evil-app",
+        "ENVIRONMENT": "development", "DEBUG": "true", "API_DOCS_ENABLED": "true",
+        "CORS_ALLOW_ORIGINS": "https://evil.example", "PIPELINE_APPROVAL_REQUIRED": "false",
+        "FEATURE_VAULTS_ENABLED": "false", "EXECUTION_ALLOWED_CONTAINERS": "secrets",
+        "MAX_REQUEST_BODY_BYTES": "999999999", "RATE_LIMIT_PER_MINUTE": "0", "UPLOAD_MAX_FILES": "100000",
+        # operational settings remain configurable centrally
+        "LOG_LEVEL": "DEBUG", "COSMOS_DB_NAME": "from-app-config", "BLOB_STORAGE_CONTAINER_NAME": "from-app-config",
+    }
+    monkeypatch.setenv("AZURE_APP_CONFIG_ENDPOINT", "https://fake.azconfig.io")
+    monkeypatch.setattr(dependencies, "get_config_provider", lambda refresh=False: _FakeConfigProvider(store))
+
+    with caplog.at_level("WARNING", logger="contentflow.api.settings"):
+        settings = AppSettings()
+
+    assert settings.AUTH_ENABLED is True and settings.AUTH_TENANT_ID == "11111111-1111-1111-1111-111111111111"
+    assert "evil-app" not in settings.AUTH_ALLOWED_CLIENT_APP_IDS
+    assert settings.ENVIRONMENT == "test" and settings.DEBUG is False and settings.API_DOCS_ENABLED is False
+    assert settings.CORS_ALLOW_ORIGINS == [ALLOWED_ORIGIN]
+    assert settings.PIPELINE_APPROVAL_REQUIRED is True and settings.FEATURE_VAULTS_ENABLED is True
+    assert settings.MAX_REQUEST_BODY_BYTES == 65536 and settings.RATE_LIMIT_PER_MINUTE == 300
+    assert settings.UPLOAD_MAX_FILES == 20
+    assert settings.EXECUTION_ALLOWED_CONTAINERS == ["from-app-config"]  # derived from the operational container name
+    assert settings.LOG_LEVEL == "DEBUG" and settings.COSMOS_DB_NAME == "from-app-config"
+
+    warned = {key for key in store if is_environment_only(key) and f"'{key}'" in caplog.text}
+    assert warned == {key for key in store if is_environment_only(key)}
+    assert "LOG_LEVEL" not in caplog.text
+
+
+def test_environment_only_settings_are_still_read_from_the_environment(monkeypatch):
+    monkeypatch.setenv("UPLOAD_MAX_FILE_BYTES", "1234")
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "42")
+    settings = AppSettings()
+    assert settings.UPLOAD_MAX_FILE_BYTES == 1234 and settings.RATE_LIMIT_PER_MINUTE == 42

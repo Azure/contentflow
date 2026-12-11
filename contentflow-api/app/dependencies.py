@@ -17,6 +17,7 @@ logger = logging.getLogger("contentflow-api.dependencies")
 __cosmos_client: CosmosDBClient = None
 __config: ConfigurationProvider = None
 __execution_runner = None
+__content_store = None
 __cache_ttl: int = 60 * 10  # cache for 10 minutes for all services
 
 
@@ -93,6 +94,21 @@ async def get_pipeline_execution_service():
 def get_execution_runner():
     """The durable execution runner of this replica (None when disabled or not started)."""
     return __execution_runner
+
+
+def get_content_store():
+    """Blob access to this deployment's storage account with the workload identity."""
+    global __content_store
+    from fastapi import HTTPException
+    from app.settings import get_settings
+    from app.services.content_store import ContentStore
+
+    account_name = get_settings().BLOB_STORAGE_ACCOUNT_NAME
+    if not account_name:
+        raise HTTPException(status_code=503, detail="Content storage is not configured")
+    if __content_store is None:
+        __content_store = ContentStore(account_name=account_name)
+    return __content_store
 
 
 async def start_execution_runner():
@@ -213,9 +229,12 @@ async def initialize_blob_storage():
 
 async def close_all():
     """Close all dependencies"""
-    global __cosmos_client
+    global __cosmos_client, __content_store
     if __cosmos_client:
         await __cosmos_client.close()
+    if __content_store is not None:
+        await __content_store.close()
+        __content_store = None
     
     # Close blob storage
     from app.utils.blob_storage import close_blob_storage_service

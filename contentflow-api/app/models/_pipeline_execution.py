@@ -118,3 +118,8 @@ class PipelineExecution(CosmosBaseModel):
 # Internal fields that are never returned to API callers
 EXECUTION_PRIVATE_FIELDS = {"pipeline_snapshot", "request_sha256"}
 
+
+def public_execution(execution: PipelineExecution) -> dict:
+    """The JSON projection of an execution returned to API callers (internal fields removed)."""
+    return execution.model_dump(mode="json", exclude=EXECUTION_PRIVATE_FIELDS)
+

@@ -27,7 +27,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import dependencies
+from app.core import auth as auth_module
 from app.core.auth import EntraTokenValidator, Role, _JwksCache, set_token_validator
+from app.core.rate_limit import RateLimiter
+from app.services.content_store import ContentStore
 from app.services.executor_catalog_service import ExecutorCatalogService
 from app.services.pipeline_execution_service import PipelineExecutionService
 from app.services.pipeline_service import PipelineService
@@ -39,6 +42,7 @@ from tests.fakes import (
     SPA_CLIENT_ID,
     TENANT_ID,
     WORKLOAD_CLIENT_ID,
+    FakeBlobServiceClient,
     FakeCosmos,
     TokenIssuer,
 )
@@ -86,13 +90,31 @@ def token_validator(issuer):
     set_token_validator(None)
 
 
+@pytest.fixture(autouse=True)
+def fresh_rate_limiters(monkeypatch):
+    """Rate limit windows are per process; every test starts with empty budgets."""
+    monkeypatch.setattr(auth_module, "_caller_limiter", RateLimiter())
+    monkeypatch.setattr(auth_module, "_auth_failure_limiter", RateLimiter())
+    monkeypatch.setattr(auth_module, "_route_limiters", {})
+
+
 @pytest.fixture
 def cosmos() -> FakeCosmos:
     return FakeCosmos()
 
 
 @pytest.fixture
-def app(cosmos, monkeypatch):
+def blob_service() -> FakeBlobServiceClient:
+    return FakeBlobServiceClient(containers=("content", "vault-docs"))
+
+
+@pytest.fixture
+def content_store(blob_service) -> ContentStore:
+    return ContentStore(account_name="fakeaccount", service_client=blob_service, block_size=1024)
+
+
+@pytest.fixture
+def app(cosmos, content_store, monkeypatch):
     import main
 
     overrides = {
@@ -101,6 +123,7 @@ def app(cosmos, monkeypatch):
         dependencies.get_executor_catalog_service: lambda: ExecutorCatalogService(cosmos),
         dependencies.get_vault_service: lambda: VaultService(cosmos),
         dependencies.get_health_service: lambda: FakeHealthService(),
+        dependencies.get_content_store: lambda: content_store,
     }
     main.app.dependency_overrides.update(overrides)
 

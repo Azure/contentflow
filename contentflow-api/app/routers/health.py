@@ -14,6 +14,7 @@ from app.dependencies import get_health_service
 router = APIRouter(prefix="/health", tags=["health"], dependencies=[Depends(require_roles(Role.READER))])
 
 @router.get("/", response_model=SystemHealth)
+@router.get("", response_model=SystemHealth, include_in_schema=False)
 async def health(health_service: HealthService = Depends(get_health_service)):
     """
     Detailed health check that tests all configured services.

@@ -287,3 +287,141 @@ def test_approval_can_be_disabled_per_deployment(client, auth, save, monkeypatch
     assert _execute(client, auth, pipeline["id"]).status_code == 202
 
 # endregion
+
+# region pipeline resource (contract 6 / A9)
+
+def test_version_is_stored_and_retired_retry_fields_are_ignored(save, client, auth):
+    created = save(version="2024.1-beta", retries=7, retry_delay=99).json()
+    assert created["version"] == "2024.1-beta"
+    assert "retries" not in created and "retry_delay" not in created
+    kept = save(pipeline_id=created["id"], description="no version sent").json()
+    assert kept["version"] == "2024.1-beta"
+    assert save(pipeline_id=created["id"], version="2").json()["version"] == "2"
+    assert save(name="defaults").json()["version"] == "1.0"
+
+
+def test_legacy_retry_fields_are_dropped_on_update(save, cosmos):
+    created = save().json()
+    cosmos.data["pipelines"][created["id"]].update({"retries": 3, "retry_delay": 5})
+    save(pipeline_id=created["id"], description="touch")
+    assert "retries" not in cosmos.data["pipelines"][created["id"]]
+    assert "retry_delay" not in cosmos.data["pipelines"][created["id"]]
+
+
+def test_declared_parameters_follow_the_revision_that_would_run(client, auth, save, approved_pipeline, monkeypatch):
+    pipeline_id = approved_pipeline["id"]
+    assert approved_pipeline["declared_parameters"] == ["label"]
+
+    draft = save(PIPELINE_YAML.replace('label: "${inputs.label}"', 'label: "${inputs.label}-${inputs.region}"'),
+                 pipeline_id=pipeline_id).json()
+    assert draft["declared_parameters"] == ["label"], "approval required: the approved revision runs"
+    listed = client.get("/api/pipelines/", headers=auth(Role.READER)).json()
+    assert listed[0]["declared_parameters"] == ["label"]
+
+    from app.settings import get_settings
+    monkeypatch.setattr(get_settings(), "PIPELINE_APPROVAL_REQUIRED", False)
+    current = client.get(f"/api/pipelines/{pipeline_id}", headers=auth(Role.READER)).json()
+    assert current["declared_parameters"] == ["label", "region"]
+
+
+def test_unapproved_pipeline_declares_no_parameters(save):
+    assert save().json()["declared_parameters"] == []
+
+# endregion
+
+# region execution history projection (contract 7 / A1)
+
+def test_execution_history_uses_the_public_projection(client, auth, approved_pipeline):
+    _execute(client, auth, approved_pipeline["id"])
+    for headers in (auth(Role.OPERATOR, oid=OPERATOR), auth(Role.READER, oid=READER)):
+        history = client.get(f"/api/pipelines/{approved_pipeline['id']}/executions", headers=headers).json()
+        assert len(history) == 1
+        assert "pipeline_snapshot" not in history[0] and "request_sha256" not in history[0]
+        assert history[0]["pipeline_revision"] == 1
+
+# endregion
+
+# region content source account (A3)
+
+def test_blob_content_targets_this_deployments_storage_account(client, auth, approved_pipeline, cosmos):
+    for source_name in (None, "FakeAccount"):
+        item = {"id": {**BLOB_ITEM["id"], **({"source_name": source_name} if source_name else {})}}
+        response = _execute(client, auth, approved_pipeline["id"], inputs={"content": [item], "parameters": {"label": "x"}})
+        assert response.status_code == 202, response.text
+        stored = cosmos.data["pipeline_executions"][response.json()["execution_id"]]["inputs"]["content"][0]["id"]
+        assert stored["source_name"] == "fakeaccount"
+
+    other = {"id": {**BLOB_ITEM["id"], "source_name": "attackeraccount"}}
+    response = _execute(client, auth, approved_pipeline["id"], inputs={"content": [other], "parameters": {"label": "x"}})
+    assert response.status_code == 400
+    assert "storage account" in response.json()["detail"]
+
+# endregion
+
+# region result artifact (contract 5)
+
+def _complete_with_artifact(cosmos, execution_id, blob_service=None, payload=b'{"content": []}'):
+    path = f"executions/{execution_id}/result.json"
+    cosmos.data["pipeline_executions"][execution_id].update({
+        "status": "completed",
+        "result_artifact": {"url": f"https://fakeaccount.blob.core.windows.net/content/{path}", "container": "content",
+                            "blob_path": path, "size_bytes": len(payload), "sha256": "ab",
+                            "created_at": "2026-12-07T00:00:00Z"},
+    })
+    if blob_service is not None:
+        blob_service.put("content", path, payload, "application/json")
+
+
+def test_result_artifact_download(client, auth, approved_pipeline, cosmos, blob_service):
+    mine = _execute(client, auth, approved_pipeline["id"], oid=OPERATOR).json()["execution_id"]
+    payload = b'{"execution_id": "x", "content": [{"id": {"canonical_id": "inbox/a.pdf"}}]}'
+    _complete_with_artifact(cosmos, mine, blob_service, payload)
+
+    response = client.get(f"/api/pipelines/executions/{mine}/result", headers=auth(Role.OPERATOR, oid=OPERATOR))
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert response.content == payload
+    assert client.get(f"/api/pipelines/executions/{mine}/result", headers=auth(Role.READER, oid=READER)).status_code == 200
+    other = auth(Role.OPERATOR, oid=OTHER_OPERATOR)
+    assert client.get(f"/api/pipelines/executions/{mine}/result", headers=other).status_code == 404
+    assert client.get(f"/api/pipelines/executions/{mine}/result", headers=auth(Role.AUTHOR)).status_code == 403
+
+
+def test_result_artifact_missing(client, auth, approved_pipeline, cosmos):
+    operator = auth(Role.OPERATOR, oid=OPERATOR)
+    pending = _execute(client, auth, approved_pipeline["id"]).json()["execution_id"]
+    assert client.get(f"/api/pipelines/executions/{pending}/result", headers=operator).status_code == 404
+    expired = _execute(client, auth, approved_pipeline["id"], inputs={"content": [], "parameters": {"label": "y"}}).json()["execution_id"]
+    _complete_with_artifact(cosmos, expired)
+    assert client.get(f"/api/pipelines/executions/{expired}/result", headers=operator).status_code == 404
+    assert client.get("/api/pipelines/executions/unknown/result", headers=operator).status_code == 404
+
+# endregion
+
+# region trailing slashes (contract 8 / A7)
+
+@pytest.mark.parametrize("path, role", [
+    ("/api/pipelines", Role.READER), ("/api/pipelines/", Role.READER),
+    ("/api/executors", Role.READER), ("/api/executors/", Role.READER),
+    ("/api/vaults", Role.READER), ("/api/vaults/", Role.READER),
+    ("/api/health", Role.READER), ("/api/health/", Role.READER),
+    ("/api/content", Role.READER), ("/api/content/", Role.READER),
+])
+def test_collection_routes_answer_without_redirect(client, auth, path, role):
+    response = client.get(path, headers=auth(role), follow_redirects=False)
+    assert response.status_code == 200, (path, response.status_code)
+    assert "location" not in response.headers
+
+
+def test_save_pipeline_without_trailing_slash(client, auth):
+    response = client.post("/api/pipelines", headers=auth(Role.AUTHOR), json={"name": "noslash", "yaml": PIPELINE_YAML},
+                           follow_redirects=False)
+    assert response.status_code == 200 and response.json()["name"] == "noslash"
+
+
+def test_item_routes_with_trailing_slash_are_not_redirected(client, auth, save):
+    pipeline = save().json()
+    response = client.get(f"/api/pipelines/{pipeline['id']}/", headers=auth(Role.READER), follow_redirects=False)
+    assert response.status_code == 404
+
+# endregion

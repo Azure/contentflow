@@ -14,6 +14,7 @@ code in [`contentflow-api/`](../contentflow-api/).
 - [Endpoint summary](#endpoint-summary)
 - [Pipelines](#pipelines)
 - [Executions](#executions)
+- [Content](#content)
 - [Executor catalog](#executor-catalog)
 - [Vaults](#vaults)
 - [Health and identity](#health-and-identity)
@@ -25,15 +26,16 @@ code in [`contentflow-api/`](../contentflow-api/).
 ## Overview
 
 The API is a FastAPI application. It stores pipelines, vaults and executions in Azure Cosmos DB, runs
-pipeline executions in a durable background runner inside each API replica, and writes execution results
-to Azure Blob Storage. The web UI uses the same API, so anything the UI does can also be automated.
+pipeline executions in a durable background runner inside each API replica, accepts document uploads for
+executions and vaults, and writes execution results to Azure Blob Storage. The web UI uses the same API, so
+anything the UI does can also be automated.
 
 | Item | Value |
 |---|---|
 | Base URL (Azure) | `https://<api-host>/api`. `azd env get-value API_ENDPOINT` returns `https://<api-host>`. |
 | Base URL (local) | `http://localhost:8090/api` (see [Local development](13-local-development.md)) |
 | Anonymous routes | `GET /`, `GET /healthz`, `GET /readyz` (outside `/api`) |
-| Content type | `application/json` (the execution event stream is `text/event-stream`) |
+| Content type | `application/json`. Uploads are `multipart/form-data`; the execution event stream is `text/event-stream`. |
 | OpenAPI / Swagger UI | `/openapi.json`, `/docs`, `/redoc`. Served only when `API_DOCS_ENABLED=true`; this is the default only when `ENVIRONMENT` is `development`, `dev`, `local` or `test`. Deployed environments don't serve them. |
 | API version | `0.2.0` (`AppSettings.VERSION`) |
 
@@ -50,9 +52,10 @@ Some design choices shape the whole API:
   submitted values. Unhandled errors return a generic message with a correlation ID.
 
 > [!NOTE]
-> Collection routes are declared with a trailing slash: `/api/pipelines/`, `/api/vaults/`, `/api/executors/`
-> and `/api/health/`. A request without the slash gets `307 Temporary Redirect` to the slash form, and the
-> redirect `Location` is built from the scheme the app sees. Call the slash form directly from scripts and integrations.
+> Collection routes (`/api/pipelines/`, `/api/vaults/`, `/api/executors/`, `/api/health/` and `/api/content/`)
+> answer both with and without the trailing slash, and so do the upload routes. The API never redirects. The
+> canonical form, used in this reference and by the web UI, has the trailing slash for collections and none for
+> `POST /api/content/uploads`. Item routes such as `/api/pipelines/{id}` have no trailing slash; adding one returns `404`.
 
 ### Deployment profiles change the surface
 
@@ -63,6 +66,22 @@ Some design choices shape the whole API:
 | `EXECUTION_ALLOWED_PIPELINES` (API setting) | When set, only the listed pipeline IDs or names can be executed. Other pipelines return `404 Pipeline not found` on `execute`. |
 
 See the [Configuration reference](12-configuration-reference.md) for every setting.
+
+### Settings that only environment variables can set
+
+The API reads its operational settings (endpoints, account and database names, `LOG_LEVEL`, server options)
+from Azure App Configuration (`contentflow.common.*`, `contentflow.api.*`) and then from environment variables.
+Security, governance, limit and upload settings are read **from environment variables only**, so write access to
+the configuration store can't weaken them:
+
+| Environment-only settings | |
+|---|---|
+| Names | `ENVIRONMENT`, `DEBUG`, `API_DOCS_ENABLED`, `MAX_REQUEST_BODY_BYTES` |
+| Prefixes | `AUTH_*`, `CORS_*`, `PIPELINE_*`, `FEATURE_*`, `EXECUTION_*`, `RATE_LIMIT_*`, `UPLOAD_*` |
+
+If App Configuration holds one of these keys, the API ignores it and logs the warning
+`Ignoring App Configuration value for '<key>': security, governance and limit settings are read from environment variables only`.
+Set them as container environment variables instead (the Bicep templates do).
 
 ## Authentication
 
@@ -159,9 +178,9 @@ If you manage the registrations yourself (`ENTRA_SETUP=false`), use your own IDs
 
 | Role (value) | App role ID | Grants |
 |---|---|---|
-| `ContentFlow.Reader` | `65e1242d-260c-40de-98ae-7a51dcc8edbd` | Read pipelines (credentials redacted), the executor catalog, vaults, **all** executions and detailed health |
-| `ContentFlow.Operator` | `58e0c369-22f9-450b-8276-0f4bb420d269` | Execute approved pipelines; read, stream and cancel **own** executions |
-| `ContentFlow.Author` | `f20cc42b-c554-4e8f-931a-8a96cd9ca508` | Create and update pipelines and vaults |
+| `ContentFlow.Reader` | `65e1242d-260c-40de-98ae-7a51dcc8edbd` | Read pipelines (credentials redacted), the executor catalog, vaults, **all** executions and their results, the execution content container and detailed health |
+| `ContentFlow.Operator` | `58e0c369-22f9-450b-8276-0f4bb420d269` | Upload and browse execution content; execute approved pipelines; read, stream and cancel **own** executions and download their results; upload content into vaults |
+| `ContentFlow.Author` | `f20cc42b-c554-4e8f-931a-8a96cd9ca508` | Create and update pipelines and vaults; upload content into vaults |
 | `ContentFlow.Approver` | `46d255ca-da72-4f6f-ac72-60f2376e1167` | Approve the current revision of a pipeline, but not one they authored |
 | `ContentFlow.Admin` | `f0eff0f1-cf7b-4c5a-9b4d-e734f9bab1da` | Everything, including deletion. `Admin` satisfies every role check. |
 
@@ -186,8 +205,11 @@ the execution exists.
 | POST | `/api/pipelines/{pipeline_id}/execute` | | ✅ | | | ✅ |
 | GET | `/api/pipelines/executions/{execution_id}` | ✅ all | ✅ own | | | ✅ all |
 | GET | `/api/pipelines/executions/{execution_id}/stream` | ✅ all | ✅ own | | | ✅ all |
+| GET | `/api/pipelines/executions/{execution_id}/result` | ✅ all | ✅ own | | | ✅ all |
 | POST | `/api/pipelines/executions/{execution_id}/cancel` | | ✅ own | | | ✅ all |
 | GET | `/api/pipelines/{pipeline_id}/executions` | ✅ all | ✅ own | | | ✅ all |
+| POST | `/api/content/uploads` | | ✅ | | | ✅ |
+| GET | `/api/content/` | ✅ | ✅ | | | ✅ |
 | GET | `/api/executors/` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | GET | `/api/executors/{executor_definition_id}` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | GET | `/api/vaults/` | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -195,6 +217,7 @@ the execution exists.
 | POST | `/api/vaults/` | | | ✅ | | ✅ |
 | PUT | `/api/vaults/{vault_id}` | | | ✅ | | ✅ |
 | DELETE | `/api/vaults/{vault_id}` | | | | | ✅ |
+| POST | `/api/vaults/{vault_id}/content` | | ✅ | ✅ | | ✅ |
 | GET | `/api/vaults/executions/{vault_id}` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | GET | `/api/vaults/crawl-checkpoints/{vault_id}` | ✅ | ✅ | ✅ | ✅ | ✅ |
 
@@ -206,7 +229,8 @@ the token check requires one. Every denial is logged as an `authorization.denied
 
 ## Endpoint summary
 
-There are 25 routes: 22 authenticated routes under `/api` and three anonymous probes.
+There are 29 routes: 26 authenticated routes under `/api` and three anonymous probes. Collection routes are listed
+in their canonical trailing-slash form; they also answer without it.
 
 | Method | Path | Success | Purpose |
 |---|---|---|---|
@@ -224,8 +248,11 @@ There are 25 routes: 22 authenticated routes under `/api` and three anonymous pr
 | POST | `/api/pipelines/{pipeline_id}/execute` | **202** | Accept an execution |
 | GET | `/api/pipelines/executions/{execution_id}` | 200 | Execution status and result |
 | GET | `/api/pipelines/executions/{execution_id}/stream` | 200 (SSE) | Execution events |
+| GET | `/api/pipelines/executions/{execution_id}/result` | 200 | Download the result artifact (`result.json`) |
 | POST | `/api/pipelines/executions/{execution_id}/cancel` | **202** | Request cancellation |
 | GET | `/api/pipelines/{pipeline_id}/executions` | 200 | Execution history |
+| POST | `/api/content/uploads` | **201** | Upload files for executions (multipart) |
+| GET | `/api/content/` | 200 | Browse the execution content container |
 | GET | `/api/executors/` | 200 | Executor catalog |
 | GET | `/api/executors/{executor_definition_id}` | 200 | One executor definition |
 | GET | `/api/vaults/` | 200 | List vaults |
@@ -233,6 +260,7 @@ There are 25 routes: 22 authenticated routes under `/api` and three anonymous pr
 | GET | `/api/vaults/{vault_id}` | 200 | Get a vault |
 | PUT | `/api/vaults/{vault_id}` | 200 | Update a vault |
 | DELETE | `/api/vaults/{vault_id}` | 200 | Delete a vault, its executions and its crawl checkpoints |
+| POST | `/api/vaults/{vault_id}/content` | **201** | Upload files into the vault's source location (multipart) |
 | GET | `/api/vaults/executions/{vault_id}` | 200 | Vault (worker) executions |
 | GET | `/api/vaults/crawl-checkpoints/{vault_id}` | 200 | Vault crawl checkpoints |
 
@@ -250,8 +278,8 @@ There are 25 routes: 22 authenticated routes under `/api` and three anonymous pr
 | `tags` | string[] | |
 | `enabled` | bool | A disabled pipeline can't be executed (`409`) |
 | `timeout` | int (s) | 1–86400, default 600. Becomes the execution timeout. |
-| `retries`, `retry_delay` | int | Stored for compatibility. The durable runner uses `EXECUTION_MAX_ATTEMPTS` instead. |
-| `version` | string | Default `1.0` |
+| `version` | string | Free-text version label (≤ 64 characters), stored as sent. Default `1.0`. An update without `version` keeps the stored label. |
+| `declared_parameters` | string[] | Read-only. Sorted names of the `${inputs.<name>}` placeholders in the revision that would run: `approved_yaml` when `PIPELINE_APPROVAL_REQUIRED=true` (empty until a revision is approved), otherwise `yaml`. Every name is a required `inputs.parameters` entry on [execute](#execution-contract). |
 | `revision` | int | Starts at 1. Incremented whenever `yaml` changes. |
 | `yaml_sha256` | string | SHA-256 of the current `yaml` |
 | `approval_status` | string | `draft` or `approved`. Applies to the **current** revision. |
@@ -259,6 +287,10 @@ There are 25 routes: 22 authenticated routes under `/api` and three anonymous pr
 | `created_by`, `updated_by` | string | Entra object IDs |
 | `caller` | object | Identity of the last author: `object_id`, `tenant_id`, `client_app_id`, `display_name`, `is_application`, `roles` |
 | `created_at`, `updated_at` | ISO 8601 | |
+
+Earlier API versions stored `retries` and `retry_delay`. They're no longer part of the resource: values sent on
+save are ignored, and stored values are removed on the next update. Retries of an execution are governed by
+`EXECUTION_MAX_ATTEMPTS`.
 
 Literal credentials are rejected on save. Settings whose names denote credentials, such as `api_key`,
 `account_key`, `password`, `sas_token`, `connection_string`, `client_secret` or `token`, must hold a reference:
@@ -308,6 +340,7 @@ Content-Type: application/json
   "description": "Extract invoices",
   "yaml": "pipeline:\n  name: invoice-extraction\n  executors:\n    - id: retrieve\n      type: azure_blob_content_retriever\n ...",
   "tags": ["invoices"],
+  "version": "2026.12",
   "enabled": true,
   "timeout": 600
 }
@@ -320,8 +353,9 @@ Content-Type: application/json
 | `yaml` | yes | Valid YAML. It must define a non-empty `executors` list under `pipeline:`, in a `pipelines:` list, or at the root. Literal credentials are rejected. |
 | `description` | no | ≤ 4000 characters |
 | `nodes`, `edges`, `tags` | no | Literal credentials in `nodes` are also rejected |
+| `version` | no | ≤ 64 characters. Default `1.0` on create; kept when omitted on update. |
 | `enabled` | no | default `true` |
-| `retry_delay` / `timeout` / `retries` | no | 0–3600 / 1–86400 / 0–10 |
+| `timeout` | no | 1–86400 seconds, default 600 |
 
 Identity, revision and approval fields such as `revision`, `approved_*` and `created_by` are ignored when supplied.
 
@@ -345,8 +379,10 @@ Response `200` with the saved pipeline (abridged):
     "is_application": false,
     "roles": ["ContentFlow.Author"]
   },
+  "version": "2026.12",
   "enabled": true,
-  "timeout": 600
+  "timeout": 600,
+  "declared_parameters": []
 }
 ```
 
@@ -400,7 +436,6 @@ Idempotency-Key: invoice-001
       {
         "id": {
           "source_type": "azure_blob",
-          "source_name": "<storage-account>",
           "container": "content",
           "path": "inbox/invoice-001.pdf"
         },
@@ -414,6 +449,8 @@ Idempotency-Key: invoice-001
 
 **`inputs.content`** is the list of content items passed to the workflow as its input. It may be empty for
 pipelines that discover their own content, for example ones that start with `azure_blob_input_discovery`.
+Each item returned by [`POST /api/content/uploads`](#upload-content-for-an-execution), without its `size`, is a
+valid content item.
 
 | Rule | Detail |
 |---|---|
@@ -421,15 +458,16 @@ pipelines that discover their own content, for example ones that start with `azu
 | `id` fields | Only `canonical_id`, `unique_id`, `source_name`, `source_type`, `container`, `path`, `filename` and `metadata` |
 | `source_type` | Must be in `EXECUTION_ALLOWED_CONTENT_SOURCE_TYPES` (default `azure_blob`). Defaults to `azure_blob`. |
 | `container` | For `azure_blob`, must be in `EXECUTION_ALLOWED_CONTAINERS`. The default is `BLOB_STORAGE_CONTAINER_NAME`, which is `content`. If omitted, the first allowed container is used. |
+| `source_name` | For `azure_blob`, always this deployment's storage account (`BLOB_STORAGE_ACCOUNT_NAME`). It may be omitted; if supplied, it must name that account (case-insensitive), otherwise `400 ... source_name must be this deployment's storage account`. Executors therefore never read blobs from an account chosen by the caller. |
 | `path` | Non-empty, ≤ 1024 characters, relative (no leading `/`, no `\`, no control characters), and no `..` traversal. It's normalized with POSIX rules. |
 | `metadata` | A flat object (no nested objects or arrays) |
 | `data` | An object. Keys that look like paths or URLs (`path`, `file`, `dir`, `url`, `uri`, `location`, or any key ending in `path`, `url` or `uri`, at any depth) are rejected, so callers can't redirect executors to local files or arbitrary hosts. |
 | Count | ≤ `EXECUTION_MAX_CONTENT_ITEMS` (default 100) |
-| Defaults filled in | `canonical_id` (falls back to `path`, then `item-<index>`), `unique_id` (falls back to `canonical_id`), `source_name` (falls back to `request`), `filename` (basename of `path`) |
+| Defaults filled in | `canonical_id` (falls back to `path`, then `item-<index>`), `unique_id` (falls back to `canonical_id`), `source_name` (this deployment's storage account for `azure_blob`; `request` for other source types), `filename` (basename of `path`) |
 
 > [!TIP]
-> The `azure_blob_content_retriever` executor reads the storage account name from `id.source_name`. When you
-> supply blobs for that executor, set `source_name` to the storage account name (`azd env get-value STORAGE_ACCOUNT_NAME`).
+> The `azure_blob_content_retriever` executor reads the storage account name from `id.source_name`. The API sets
+> it to the deployment's storage account, so you don't need to supply it.
 
 **`inputs.parameters`** fills the `${inputs.<name>}` placeholders in the pipeline definition. A pipeline declares a
 parameter simply by referencing it. Names match `[A-Za-z_][A-Za-z0-9_]{0,63}`.
@@ -513,7 +551,8 @@ execution isn't terminal, the response includes `Retry-After`.
 | `outputs` | When `completed`: `content_count`, plus `content` (inline result) if the result payload is ≤ `EXECUTION_INLINE_RESULT_MAX_BYTES` (256 KiB), otherwise `content_truncated: true` |
 | `result_artifact` | When `completed`: an immutable result descriptor (see below) |
 
-The internal fields `pipeline_snapshot` and `request_sha256` aren't returned by this endpoint.
+The internal fields `pipeline_snapshot` and `request_sha256` are returned neither by this endpoint nor by
+[execution history](#execution-history).
 
 ```json
 {
@@ -565,7 +604,30 @@ The payload is:
 { "execution_id": "exec_…", "pipeline_id": "…", "pipeline_revision": 1, "content": [ /* output content items */ ] }
 ```
 
-The blob is read with Azure Storage RBAC, not through the API. The caller needs **Storage Blob Data Reader** on the
+Download the artifact through the API with `GET /api/pipelines/executions/{execution_id}/result` (Reader: any
+execution; Operator: own executions). The API streams the stored blob with its workload identity, so callers need
+no storage permissions or network access to the storage account:
+
+```http
+GET /api/pipelines/executions/exec_57e26e154fc67dabc514d4da/result HTTP/1.1
+Authorization: Bearer <token>
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Disposition: attachment; filename="exec_57e26e154fc67dabc514d4da-result.json"
+
+{ "execution_id": "exec_57e26e154fc67dabc514d4da", "pipeline_id": "…", "pipeline_revision": 1, "content": [ … ] }
+```
+
+| Status | Body `detail` | Cause |
+|---|---|---|
+| 404 | `Execution not found` | Unknown ID, or an Operator asking for another caller's execution |
+| 404 | `Execution has no result artifact` | The execution isn't `completed` (or ran without an artifact writer) |
+| 404 | `Result artifact not found` | The blob no longer exists, for example after retention cleanup |
+
+You can also read the blob directly with Azure Storage RBAC. That needs **Storage Blob Data Reader** on the
 account or container, and network access to the storage account (in private mode, from inside the network).
 Use `sha256` to verify integrity. Blobs under `executions/` and the execution records are deleted after
 `EXECUTION_RETENTION_DAYS` days (90 by default; 0 keeps them).
@@ -634,11 +696,115 @@ data: {"event_type":"executor_completed","executor_id":"retrieve","timestamp":"�
 ### Execution history
 
 `GET /api/pipelines/{pipeline_id}/executions?limit=20` (`limit` 1–100, default 20). Results are newest first.
-Readers see all executions of the pipeline. Operators see only their own.
+Readers see all executions of the pipeline. Operators see only their own. Each item has the same fields as
+[the status resource](#poll-the-execution-status); `pipeline_snapshot` and `request_sha256` are omitted.
 
-> [!NOTE]
-> Items in this list currently include the internal `pipeline_snapshot` (the YAML that ran) and `request_sha256`
-> fields, which the single-execution endpoint omits.
+## Content
+
+The content routes let callers supply documents for executions without access to the storage account. Files are
+stored in the **execution content container**: the first entry of `EXECUTION_ALLOWED_CONTAINERS` (default
+`BLOB_STORAGE_CONTAINER_NAME`, which is `content`) in the deployment's storage account (`BLOB_STORAGE_ACCOUNT_NAME`).
+The API reads and writes the blobs with its workload identity.
+
+### Upload content for an execution
+
+`POST /api/content/uploads` (Operator). The body is `multipart/form-data` with one or more parts named `files`.
+
+```bash
+curl -sS -X POST "$API/content/uploads" -H "Authorization: Bearer $OPERATOR_TOKEN" \
+  -F "files=@./invoice-001.pdf" -F "files=@./invoice-002.pdf"
+```
+
+Response `201 Created`:
+
+```json
+{
+  "items": [
+    {
+      "id": {
+        "source_type": "azure_blob",
+        "container": "content",
+        "path": "uploads/<caller-object-id>/0b6f1d7e-3c1a-4c55-9a8e-2f0d5f1e7a41/invoice-001.pdf",
+        "filename": "invoice-001.pdf"
+      },
+      "size": 48213
+    }
+  ]
+}
+```
+
+Each item without `size` can be passed unchanged in [`inputs.content`](#execution-contract).
+
+| Rule | Detail |
+|---|---|
+| Location | `uploads/<caller-object-id>/<uuid4>/<file-name>` in the execution content container. Every file gets its own UUID folder. Blob metadata `uploaded_by` holds the caller's object ID. |
+| No overwrite | Blobs are committed with `If-None-Match: *`; an existing blob is never replaced |
+| File name | Reduced to a safe base name: directory components (`/` and `\`) are dropped, control characters removed, characters other than letters, digits, space and `.-_()[]+,=@` replaced by `_`, leading and trailing dots and spaces removed, and the name limited to 200 characters (the extension is kept). A name with nothing usable left (for example `..`) is rejected. |
+| Content type | From the file extension; otherwise the part's `Content-Type`; otherwise `application/octet-stream` |
+| Streaming | The body is parsed as it arrives and written to Blob Storage in 4 MiB blocks. Files aren't buffered in memory or on disk, and the general `MAX_REQUEST_BODY_BYTES` limit doesn't apply; the [upload limits](#upload-limits) do. |
+| All or nothing | Any invalid, oversized or conflicting file rejects the whole request, and files already stored by the request are deleted |
+
+| Status | Body `detail` (examples) | Cause |
+|---|---|---|
+| 400 | `No files in the request; send one or more 'files' parts` | No file parts |
+| 400 | `Unexpected form field 'note'; send each file as a 'files' part` | A part that isn't a `files` file part |
+| 400 | `Too many files: at most 20 files per request` | More than `UPLOAD_MAX_FILES` parts |
+| 400 | `..: Invalid file name` | A file name with nothing usable left |
+| 400 | `Malformed multipart body`, `Incomplete multipart body` | Unparsable or truncated body |
+| 409 | `Upload target unavailable: Container 'content' does not exist` | The content container is missing |
+| 413 | `big.iso: File exceeds the upload limit of 104857600 bytes` | A file larger than `UPLOAD_MAX_FILE_BYTES` |
+| 413 | `Request exceeds the upload limits (20 files of at most 104857600 bytes each)` | `Content-Length` or streamed size above the request limit |
+| 415 | `Content-Type must be multipart/form-data` | Another content type |
+| 503 | `Content storage is not configured` | `BLOB_STORAGE_ACCOUNT_NAME` isn't set |
+
+Successful and rejected uploads are audited as `content.uploaded` (outcome `success` or `failure`) with the
+container, file count, total bytes and blob paths.
+
+### List content
+
+`GET /api/content/?prefix=<prefix>&limit=<n>` (Reader or Operator) lists committed blobs in the execution content
+container in name order. The web UI uses it to pick documents for an execution.
+
+| Parameter | Rule |
+|---|---|
+| `prefix` | Optional blob name prefix, for example `uploads/` or `inbox/2026/`. Relative (no leading `/`), no `\`, no control characters, no `.` or `..` segments, ≤ 1024 characters (`400` otherwise). |
+| `limit` | 1–500, default 100 (`422` outside the range) |
+
+Result artifacts (`<EXECUTION_RESULT_PREFIX>/`, by default `executions/`) are excluded when they live in the same
+container. Other containers are never listed. Readers and Operators see every blob in the container, including
+files uploaded by other callers.
+
+```json
+{
+  "items": [
+    {
+      "container": "content",
+      "path": "inbox/invoice-001.pdf",
+      "size": 48213,
+      "last_modified": "2026-12-11T15:00:12+00:00",
+      "content_type": "application/pdf"
+    }
+  ],
+  "truncated": false
+}
+```
+
+`truncated` is `true` when more matching blobs exist than `limit` (narrow the `prefix` to see them). A listing also
+stops, with `truncated: true`, after scanning 10,000 blobs.
+
+### Upload limits
+
+Both upload routes ([execution content](#upload-content-for-an-execution) and
+[vault content](#upload-content-into-a-vault)) enforce these limits while streaming. They're environment-only settings.
+
+| Setting | Default | Limit |
+|---|---|---|
+| `UPLOAD_MAX_FILE_BYTES` | `104857600` (100 MiB) | Size of each file |
+| `UPLOAD_MAX_FILES` | `20` | File parts per request |
+
+A request whose `Content-Length`, or streamed size, exceeds `UPLOAD_MAX_FILES × (UPLOAD_MAX_FILE_BYTES + 16 KiB) + 16 KiB`
+is rejected with `413` without reading further. `GET /api/auth/me` returns the effective limits so clients can
+check files before uploading.
 
 ## Executor catalog
 
@@ -691,7 +857,8 @@ For the concept and lifecycle, see [Worker and vaults](10-worker-and-vaults.md).
 | `tags` | string[] | |
 | `save_execution_output` | bool | `true` stores full output content in the vault execution record; `false` (default) stores only content identifiers |
 | `enabled` | bool | Only enabled vaults are scheduled by the worker |
-| `created_by` | string | Currently not populated by the API |
+| `created_by`, `created_by_name` | string | Object ID and display name of the caller who created the vault. Set by the API; ignored when supplied. |
+| `updated_by`, `updated_by_name` | string | Object ID and display name of the caller who last created or updated the vault |
 | `created_at`, `updated_at` | ISO 8601 | |
 
 ### List, get, create, update, delete
@@ -723,21 +890,74 @@ description, and by any of the tags. Results are ordered by `created_at` descend
   "pipeline_name": "invoice-extraction",
   "tags": ["finance"],
   "save_execution_output": false,
-  "created_by": null,
+  "created_by": "<author-object-id>",
+  "created_by_name": "author@contoso.example",
+  "updated_by": "<author-object-id>",
+  "updated_by_name": "author@contoso.example",
   "enabled": true,
   "created_at": "2026-12-11T15:06:37.266184+00:00",
   "updated_at": "2026-12-11T15:06:37.266188+00:00"
 }
 ```
 
-A duplicate name returns `400 {"detail": "Validation error creating vault: A vault with the name 'Invoices' already exists."}`.
-An unknown `pipeline_id` currently returns `500 {"detail": "Failed to process the vault request"}`, not `404`.
+| Status | Body `detail` | Cause |
+|---|---|---|
+| 400 | `Validation error creating vault: A vault with the name 'Invoices' already exists.` | Duplicate name |
+| 404 | `Pipeline <pipeline_id> not found` | Unknown `pipeline_id` |
+| 422 | Field errors | Missing or empty `name` or `pipeline_id`, or values out of range |
 
 `PUT /api/vaults/{vault_id}` (Author) is a partial update. Any of `name`, `description`, `tags`,
-`save_execution_output` and `enabled` can be sent, and `null` values are ignored. The pipeline of a vault can't be changed.
+`save_execution_output` and `enabled` can be sent, and `null` values are ignored. The pipeline of a vault can't be
+changed. The caller is recorded in `updated_by` and `updated_by_name`.
 
 `DELETE /api/vaults/{vault_id}` (Admin) returns `200 {"message": "Vault deleted successfully"}`. It also deletes the
 vault's execution records and crawl checkpoints, but not the processed content or outputs in storage.
+
+### Upload content into a vault
+
+`POST /api/vaults/{vault_id}/content` (Author or Operator) uploads files into the location the vault's pipeline
+discovers content from. The worker picks them up on its next crawl. The body is `multipart/form-data` with one or
+more `files` parts.
+
+```bash
+curl -sS -X POST "$API/vaults/$VAULT_ID/content" -H "Authorization: Bearer $OPERATOR_TOKEN" \
+  -F "files=@./invoice-001.pdf" -F "files=@./invoice-002.pdf"
+```
+
+The target is resolved from the revision the worker runs (`approved_yaml` when `PIPELINE_APPROVAL_REQUIRED=true`,
+otherwise `yaml`): the **first** `azure_blob_input_discovery` executor's `blob_container_name`, under its `prefix`
+(or the container root). Its `blob_storage_account` must resolve, after `${ENV_VAR}` substitution, to this
+deployment's `BLOB_STORAGE_ACCOUNT_NAME`; vaults that read from other accounts can't be uploaded to through the API.
+File names are sanitized as for [execution uploads](#upload-content-for-an-execution) and stored as
+`<prefix>/<file-name>`, never overwriting an existing blob.
+
+Response `201 Created`. Problems with individual files are reported per file in `failed` (with an HTTP-style
+`status`: `400` invalid name, `409` a blob with that name already exists, `413` larger than
+`UPLOAD_MAX_FILE_BYTES`) while the other files are stored:
+
+```json
+{
+  "vault_id": "195ff154-e468-489f-b7e8-8e5912947fae",
+  "uploaded": [
+    { "container": "invoices", "path": "incoming/invoice-001.pdf", "size": 48213 }
+  ],
+  "failed": [
+    { "filename": "invoice-002.pdf", "error": "A file with this name already exists", "status": 409 }
+  ]
+}
+```
+
+| Status | Body `detail` (examples) | Cause |
+|---|---|---|
+| 400 | `The vault's source is not in this deployment's storage account; upload content to that account directly` | `blob_storage_account` resolves to another account or can't be resolved |
+| 400 | `The vault's pipeline has no azure_blob_input_discovery executor to upload content into` | No discovery executor |
+| 400 | `The vault's source container is not a valid container name`, `The vault's source prefix is not a valid blob path` | Invalid or unresolvable container or prefix |
+| 400, 409, 413, 415 | As for [execution uploads](#upload-content-for-an-execution) | Request-level problems (no files, too many files, malformed body, missing container, request too large). Files already stored by the request are deleted. |
+| 404 | `Vault <id> not found`, `Pipeline <id> of the vault not found` | Unknown vault, or its pipeline was deleted |
+| 409 | `The vault's pipeline has no approved revision` | Approval is required and no revision is approved |
+
+Uploads are audited as `vault.content_uploaded` with the vault ID, container, counts of uploaded and failed files,
+total bytes and blob paths.
 
 ### Vault executions and crawl checkpoints
 
@@ -822,8 +1042,8 @@ connects, `error` when every check fails, and `degraded` otherwise. `GET /api/he
 
 ### Caller identity
 
-`GET /api/auth/me` returns the authenticated caller and the deployment's governance flags. The web UI uses it to
-hide actions the API would reject.
+`GET /api/auth/me` returns the authenticated caller, the deployment's governance flags and its request limits.
+The web UI uses it to hide actions the API would reject and to check files before uploading them.
 
 ```json
 {
@@ -838,6 +1058,11 @@ hide actions the API would reject.
     "pipeline_authoring": true,
     "pipeline_approval_required": true,
     "self_approval_allowed": false
+  },
+  "limits": {
+    "upload_max_file_bytes": 104857600,
+    "upload_max_files": 20,
+    "execution_max_content_items": 100
   }
 }
 ```
@@ -848,18 +1073,18 @@ hide actions the API would reject.
 
 | Status | When |
 |---|---|
-| 200 / 201 / 202 | Success. `201` for vault creation; `202` for execute and cancel. |
-| 307 | A collection route was called without its trailing slash |
-| 400 | Invalid pipeline definition, secret policy violation, invalid execution inputs, duplicate name |
+| 200 / 201 / 202 | Success. `201` for vault creation and uploads; `202` for execute and cancel. |
+| 400 | Invalid pipeline definition, secret policy violation, invalid execution inputs, duplicate name, invalid upload request or vault upload source |
 | 401 | Missing, malformed, expired or otherwise invalid token. The response includes `WWW-Authenticate: Bearer error="invalid_token", error_description="<reason>"`, or `error="invalid_request"` when no token was sent. |
 | 403 | Valid token without the required role (`Insufficient permissions`), unapproved client application, missing scope, application token without a role, or separation-of-duties violation |
-| 404 | Unknown resource, an execution that belongs to another Operator, a disabled feature, or a pipeline outside `EXECUTION_ALLOWED_PIPELINES` |
-| 409 | Stale approval revision, pipeline disabled or not approved, `Idempotency-Key` conflict, cancelling a terminal execution, deleting a pipeline that's in use |
-| 413 | Body larger than `MAX_REQUEST_BODY_BYTES` (2 MiB) |
+| 404 | Unknown resource (including an item route called with a trailing slash), an execution that belongs to another Operator, a missing result artifact, a disabled feature, or a pipeline outside `EXECUTION_ALLOWED_PIPELINES` |
+| 409 | Stale approval revision, pipeline disabled or not approved, `Idempotency-Key` conflict, cancelling a terminal execution, deleting a pipeline that's in use, missing upload container |
+| 413 | Body larger than `MAX_REQUEST_BODY_BYTES` (2 MiB), or an upload above the [upload limits](#upload-limits) |
+| 415 | An upload that isn't `multipart/form-data` |
 | 422 | Request body or parameter validation failed |
-| 429 | Rate limit exceeded. The response includes `Retry-After: 60`. |
+| 429 | Rate limit exceeded. `Retry-After` gives the seconds until the current one-minute window ends. |
 | 500 | Unhandled error. The body is generic. |
-| 503 | Token signing keys unavailable (`Token validation unavailable`), health check failure, `/readyz` not ready, or authentication disabled outside development |
+| 503 | Token signing keys unavailable (`Token validation unavailable`), health check failure, `/readyz` not ready, authentication disabled outside development, or `Content storage is not configured` |
 
 ### Error bodies
 
@@ -895,21 +1120,26 @@ generated by Container Apps authentication don't carry the header.
 
 | Control | Default | Setting | Notes |
 |---|---|---|---|
-| Request body size | 2 MiB | `MAX_REQUEST_BODY_BYTES` | Checked against `Content-Length` and the streamed body. Returns `413`. |
-| Execute requests | 30 per minute per caller | `RATE_LIMIT_EXECUTE_PER_MINUTE` | Per caller object ID, fixed one-minute window, **per replica**. Returns `429` with `Retry-After: 60`. |
+| Request body size | 2 MiB | `MAX_REQUEST_BODY_BYTES` | Checked against `Content-Length` and the streamed body. Returns `413`. Doesn't apply to the two upload routes, which enforce the upload limits instead. |
+| Upload file size | 100 MiB | `UPLOAD_MAX_FILE_BYTES` | Per file, on `POST /api/content/uploads` and `POST /api/vaults/{vault_id}/content`. Returns `413` (or a `failed` entry for vault uploads). |
+| Files per upload request | 20 | `UPLOAD_MAX_FILES` | Returns `400` |
+| General request rate | 300 per minute per caller | `RATE_LIMIT_PER_MINUTE` | Every authenticated `/api` request counts, per caller object ID, fixed one-minute window, **per replica**. Returns `429` with `Retry-After`. `0` disables the limit. |
+| Execute requests | 30 per minute per caller | `RATE_LIMIT_EXECUTE_PER_MINUTE` | In addition to the general limit. Per caller object ID, fixed one-minute window, **per replica**. Returns `429` with `Retry-After`. |
 | Failed authentications | 30 per minute per client IP | `RATE_LIMIT_AUTH_FAILURES_PER_MINUTE` | Per replica. The IP is the last `X-Forwarded-For` hop. |
-| General request rate | – | `RATE_LIMIT_PER_MINUTE` (300) | Defined but **not enforced** by the current code. Use Azure API Management or Azure Front Door if you need a global limit. |
 | Content items per execution | 100 | `EXECUTION_MAX_CONTENT_ITEMS` | |
 | Parameter string length | 1024 characters | – | |
 | Blob path length | 1024 characters | – | |
 | `Idempotency-Key` length | 200 characters | – | |
 | Execution history page size | 1–100 (default 20) | – | |
+| Content listing page size | 1–500 (default 100) | – | `truncated: true` when more blobs match |
 | Stored events per execution | 300 | `EXECUTION_MAX_EVENTS` | `events_truncated: true` after that |
 | Event data size | 16 KiB | `EXECUTION_EVENT_MAX_BYTES` | Larger data is replaced by `{"truncated": true, "size_bytes": …, "note": …}` |
 | Inline result size | 256 KiB | `EXECUTION_INLINE_RESULT_MAX_BYTES` | Larger results are available only in the result artifact |
 | SSE stream lifetime | 1 hour | – | |
 
-Rate limits are kept in memory per replica. With N replicas, the effective limits are up to N times the configured values.
+Rate limits are kept in memory per replica. With N replicas, the effective limits are up to N times the configured
+values. Use Azure API Management or Azure Front Door if you need a global limit. All limits in this table are
+[environment-only settings](#settings-that-only-environment-variables-can-set).
 
 ### CORS
 
@@ -1028,7 +1258,15 @@ Separation of duties needs two identities: an **Author** saves the pipeline and 
 `$AUTHOR_TOKEN`, `$APPROVER_TOKEN` and `$OPERATOR_TOKEN` hold tokens from the flows above. A single Admin token
 can't approve its own revision unless `PIPELINE_ALLOW_SELF_APPROVAL=true`.
 
-1. Upload an input document. This needs Storage Blob Data Contributor and network access to the account.
+1. Upload an input document through the API (Operator). The returned item, without `size`, is the content item for step 4.
+
+   ```bash
+   ITEM=$(curl -sS -X POST "$API/content/uploads" -H "Authorization: Bearer $OPERATOR_TOKEN" \
+     -F "files=@./invoice-001.pdf" | jq -c '.items[0] | del(.size)')
+   ```
+
+   Alternatively, write the blob with Azure Storage RBAC (Storage Blob Data Contributor and network access to the
+   account) and reference it as `{"id": {"container": "content", "path": "inbox/invoice-001.pdf"}}`:
 
    ```bash
    az storage blob upload --auth-mode login --account-name "$STORAGE_ACCOUNT" \
@@ -1080,7 +1318,7 @@ can't approve its own revision unless `PIPELINE_ALLOW_SELF_APPROVAL=true`.
    ACCEPTED=$(curl -sS -X POST "$API/pipelines/$PIPELINE_ID/execute" \
      -H "Authorization: Bearer $OPERATOR_TOKEN" -H "Content-Type: application/json" \
      -H "Idempotency-Key: invoice-001" \
-     -d "{\"inputs\": {\"content\": [{\"id\": {\"source_type\": \"azure_blob\", \"source_name\": \"$STORAGE_ACCOUNT\", \"container\": \"content\", \"path\": \"inbox/invoice-001.pdf\"}}], \"parameters\": {\"document_type\": \"invoice\"}}}")
+     -d "{\"inputs\": {\"content\": [$ITEM], \"parameters\": {\"document_type\": \"invoice\"}}}")
    EXECUTION_ID=$(echo "$ACCEPTED" | jq -r .execution_id)
    ```
 
@@ -1096,12 +1334,11 @@ can't approve its own revision unless `PIPELINE_ALLOW_SELF_APPROVAL=true`.
    echo "$STATUS" | jq '{status, error, outputs: .outputs.content_count, artifact: .result_artifact.blob_path}'
    ```
 
-6. Fetch the result, either inline or from the immutable artifact. The artifact needs Storage Blob Data Reader.
+6. Fetch the result, either inline or as the immutable artifact through the API.
 
    ```bash
    echo "$STATUS" | jq '.outputs.content'
-   az storage blob download --auth-mode login --account-name "$STORAGE_ACCOUNT" \
-     --container-name content --name "executions/$EXECUTION_ID/result.json" --file result.json
+   curl -sS "$API/pipelines/executions/$EXECUTION_ID/result" -H "Authorization: Bearer $OPERATOR_TOKEN" -o result.json
    sha256sum result.json   # compare with .result_artifact.sha256
    ```
 
@@ -1114,12 +1351,12 @@ curl -N -sS "$API/pipelines/executions/$EXECUTION_ID/stream" -H "Authorization: 
 ### The same flow in Python (httpx)
 
 ```python
-# pip install httpx msal azure-identity azure-storage-blob
+# pip install httpx msal
+import contextlib
 import hashlib
+import os
 import time
 import httpx
-from azure.identity import DefaultAzureCredential
-from azure.storage.blob import BlobClient
 
 API = "https://<api-host>/api"
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -1139,12 +1376,17 @@ def save_and_approve(author_token: str, approver_token: str, yaml_text: str) -> 
     return pipeline["id"]
 
 
-def run(operator_token: str, pipeline_id: str, storage_account: str, blob_path: str, key: str) -> dict:
-    body = {"inputs": {
-        "content": [{"id": {"source_type": "azure_blob", "source_name": storage_account,
-                            "container": "content", "path": blob_path}}],
-        "parameters": {"document_type": "invoice"},
-    }}
+def upload(operator_token: str, *paths: str) -> list[dict]:
+    """Upload local files; returns content items for inputs.content."""
+    with contextlib.ExitStack() as stack, client(operator_token) as c:
+        files = [("files", (os.path.basename(path), stack.enter_context(open(path, "rb")))) for path in paths]
+        r = c.post("/content/uploads", files=files, timeout=300)
+        r.raise_for_status()  # 201
+    return [{"id": item["id"]} for item in r.json()["items"]]
+
+
+def run(operator_token: str, pipeline_id: str, content: list[dict], key: str) -> dict:
+    body = {"inputs": {"content": content, "parameters": {"document_type": "invoice"}}}
     with client(operator_token) as c:
         accepted = c.post(f"/pipelines/{pipeline_id}/execute", json=body, headers={"Idempotency-Key": key})
         if accepted.status_code == 429:
@@ -1162,13 +1404,13 @@ def run(operator_token: str, pipeline_id: str, storage_account: str, blob_path: 
             delay = int(r.headers.get("Retry-After", delay))
 
 
-def download_result(execution: dict) -> bytes:
-    artifact = execution["result_artifact"]
-    blob = BlobClient.from_blob_url(artifact["url"], credential=DefaultAzureCredential())
-    data = blob.download_blob().readall()
-    if hashlib.sha256(data).hexdigest() != artifact["sha256"]:
+def download_result(operator_token: str, execution: dict) -> bytes:
+    with client(operator_token) as c:
+        r = c.get(f"/pipelines/executions/{execution['id']}/result")
+        r.raise_for_status()
+    if hashlib.sha256(r.content).hexdigest() != execution["result_artifact"]["sha256"]:
         raise ValueError("Result artifact integrity check failed")
-    return data
+    return r.content
 ```
 
 ## Related documents

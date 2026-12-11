@@ -266,3 +266,114 @@ class FakeArtifactWriter:
 
     async def close(self):
         pass
+
+
+# region Blob Storage
+
+class _FakeContentSettings:
+    def __init__(self, content_type: Optional[str]):
+        self.content_type = content_type
+
+
+class FakeBlob:
+    def __init__(self, name: str, data: bytes, content_type: Optional[str], metadata: Optional[dict]):
+        self.name = name
+        self.data = data
+        self.size = len(data)
+        self.last_modified = datetime.now(timezone.utc)
+        self.content_settings = _FakeContentSettings(content_type)
+        self.metadata = dict(metadata or {})
+
+
+class _FakeDownloader:
+    def __init__(self, data: bytes, chunk_size: int = 5):
+        self._data = data
+        self._chunk_size = chunk_size
+
+    async def _iterate(self):
+        for start in range(0, len(self._data), self._chunk_size):
+            yield self._data[start:start + self._chunk_size]
+
+    def chunks(self):
+        return self._iterate()
+
+
+class FakeBlobClient:
+    """The async BlobClient surface used by ContentStore: block staging, conditional commit, download."""
+
+    def __init__(self, service: "FakeBlobServiceClient", container: str, blob: str):
+        self.service = service
+        self.container_name = container
+        self.blob_name = blob
+        self.url = f"https://fakeaccount.blob.core.windows.net/{container}/{blob}"
+
+    def _container(self) -> dict:
+        from azure.core.exceptions import ResourceNotFoundError
+        if self.container_name not in self.service.containers:
+            raise ResourceNotFoundError(message="ContainerNotFound")
+        return self.service.containers[self.container_name]
+
+    async def stage_block(self, block_id: str, data: bytes, length: Optional[int] = None, **_):
+        self._container()
+        self.service.staged.setdefault((self.container_name, self.blob_name), {})[block_id] = bytes(data)
+        self.service.stage_calls += 1
+
+    async def commit_block_list(self, block_list, content_settings=None, metadata=None, match_condition=None, **_):
+        from azure.core import MatchConditions
+        from azure.core.exceptions import ResourceModifiedError
+        blobs = self._container()
+        if match_condition == MatchConditions.IfMissing and self.blob_name in blobs:
+            raise ResourceModifiedError(message="ConditionNotMet")
+        staged = self.service.staged.pop((self.container_name, self.blob_name), {})
+        data = b"".join(staged[block_id] for block_id in block_list)
+        blobs[self.blob_name] = FakeBlob(self.blob_name, data, getattr(content_settings, "content_type", None), metadata)
+
+    async def download_blob(self, **_):
+        from azure.core.exceptions import ResourceNotFoundError
+        blob = self._container().get(self.blob_name)
+        if blob is None:
+            raise ResourceNotFoundError(message="BlobNotFound")
+        return _FakeDownloader(blob.data)
+
+    async def delete_blob(self, **_):
+        self._container().pop(self.blob_name, None)
+
+
+class FakeContainerClient:
+    def __init__(self, service: "FakeBlobServiceClient", container: str):
+        self.service = service
+        self.container_name = container
+
+    async def _list(self, name_starts_with: Optional[str]):
+        from azure.core.exceptions import ResourceNotFoundError
+        if self.container_name not in self.service.containers:
+            raise ResourceNotFoundError(message="ContainerNotFound")
+        for name in sorted(self.service.containers[self.container_name]):
+            if not name_starts_with or name.startswith(name_starts_with):
+                yield self.service.containers[self.container_name][name]
+
+    def list_blobs(self, name_starts_with: Optional[str] = None, **_):
+        return self._list(name_starts_with)
+
+
+class FakeBlobServiceClient:
+    """In-memory Blob Storage account with committed blobs and uncommitted (staged) blocks."""
+
+    def __init__(self, containers=("content",)):
+        self.containers: dict[str, dict[str, FakeBlob]] = {name: {} for name in containers}
+        self.staged: dict[tuple[str, str], dict[str, bytes]] = {}
+        self.stage_calls = 0
+
+    def get_blob_client(self, container: str, blob: str) -> FakeBlobClient:
+        return FakeBlobClient(self, container, blob)
+
+    def get_container_client(self, container: str) -> FakeContainerClient:
+        return FakeContainerClient(self, container)
+
+    def put(self, container: str, name: str, data: bytes, content_type: str = "application/octet-stream") -> None:
+        self.containers.setdefault(container, {})[name] = FakeBlob(name, data, content_type, {})
+
+    async def close(self):
+        pass
+
+# endregion

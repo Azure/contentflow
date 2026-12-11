@@ -30,8 +30,10 @@ class VaultService(BaseService):
         super().__init__(cosmos=cosmos, container_name=container_name)
         self.content_container_name = content_container_name
 
-    async def create_vault(self, request: VaultCreateRequest, pipeline_name: Optional[str] = None) -> Vault:
-        """Create a new vault"""
+    async def create_vault(self, request: VaultCreateRequest, pipeline_name: Optional[str] = None,
+                           caller: Optional[Dict[str, Any]] = None) -> Vault:
+        """Create a new vault, recording the calling identity"""
+        caller = caller or {}
         logger.info(f"Creating vault: {request.name}")
         
         # Check if a vault with the same name already exists
@@ -52,6 +54,10 @@ class VaultService(BaseService):
             tags=request.tags,
             save_execution_output=request.save_execution_output,
             enabled=request.enabled if request.enabled is not None else True,
+            created_by=caller.get("object_id"),
+            created_by_name=caller.get("display_name"),
+            updated_by=caller.get("object_id"),
+            updated_by_name=caller.get("display_name"),
         )
         
         saved_vault = await self.create(vault.model_dump())
@@ -103,8 +109,10 @@ class VaultService(BaseService):
         logger.debug(f"Found {len(vaults)} vaults")
         return vaults
 
-    async def update_vault(self, vault_id: str, request: VaultUpdateRequest) -> Optional[Vault]:
-        """Update a vault"""
+    async def update_vault(self, vault_id: str, request: VaultUpdateRequest,
+                           caller: Optional[Dict[str, Any]] = None) -> Optional[Vault]:
+        """Update a vault, recording the calling identity"""
+        caller = caller or {}
         logger.info(f"Updating vault: {vault_id}")
         
         vault_data = await self.get_by_id(vault_id)
@@ -118,7 +126,8 @@ class VaultService(BaseService):
             if value is not None:
                 vault_data[field] = value
         
-        # Update timestamp
+        vault_data["updated_by"] = caller.get("object_id")
+        vault_data["updated_by_name"] = caller.get("display_name")
         vault_data["updated_at"] = datetime.now(timezone.utc).isoformat()
         
         updated_vault = await self.update(vault_data)

@@ -1,10 +1,13 @@
 """
 Application settings for ContentFlow API.
 
-Values are resolved from Azure App Configuration (keys prefixed ``contentflow.common.`` or
-``contentflow.api.``), then environment variables, then the defaults below. Defaults are
-secure: authentication on, DEBUG off, interactive docs off, no cross-origin access.
+Operational values are resolved from Azure App Configuration (keys prefixed ``contentflow.common.`` or
+``contentflow.api.``), then environment variables, then the defaults below. Security, governance,
+limit and upload settings (see ``is_environment_only``) are read from environment variables only, so
+write access to the configuration store cannot weaken them. Defaults are secure: authentication on,
+DEBUG off, interactive docs off, no cross-origin access.
 """
+import logging
 import os
 import typing
 from pydantic import BaseModel
@@ -12,7 +15,18 @@ from dotenv import load_dotenv, find_dotenv
 
 load_dotenv(find_dotenv('.env'))
 
+logger = logging.getLogger("contentflow.api.settings")
+
 DEVELOPMENT_ENVIRONMENTS = ("development", "dev", "local", "test")
+
+# Settings that only environment variables can set (never Azure App Configuration)
+ENVIRONMENT_ONLY_KEYS = frozenset({"ENVIRONMENT", "DEBUG", "API_DOCS_ENABLED", "MAX_REQUEST_BODY_BYTES"})
+ENVIRONMENT_ONLY_PREFIXES = ("AUTH_", "CORS_", "PIPELINE_", "FEATURE_", "EXECUTION_", "RATE_LIMIT_", "UPLOAD_")
+
+
+def is_environment_only(key: str) -> bool:
+    """True for security, governance, limit and upload settings, which App Configuration cannot override."""
+    return key in ENVIRONMENT_ONLY_KEYS or key.startswith(ENVIRONMENT_ONLY_PREFIXES)
 
 
 class AppSettings(BaseModel):
@@ -82,6 +96,10 @@ class AppSettings(BaseModel):
     EXECUTION_RESULT_CONTAINER: str = ""
     EXECUTION_RESULT_PREFIX: str = "executions"
 
+    # Content uploads (POST /api/content/uploads and POST /api/vaults/{id}/content)
+    UPLOAD_MAX_FILE_BYTES: int = 100 * 1024 * 1024
+    UPLOAD_MAX_FILES: int = 20
+
     # Required settings (will be loaded from App Configuration)
     COSMOS_DB_ENDPOINT: str = ""
     COSMOS_DB_NAME: str = "contentflow"
@@ -126,6 +144,11 @@ class AppSettings(BaseModel):
     def is_development(self) -> bool:
         return self.ENVIRONMENT.strip().lower() in DEVELOPMENT_ENVIRONMENTS
 
+    @property
+    def execution_content_container(self) -> str:
+        """Container that holds execution input content (uploads and the content browser)."""
+        return self.EXECUTION_ALLOWED_CONTAINERS[0] if self.EXECUTION_ALLOWED_CONTAINERS else self.BLOB_STORAGE_CONTAINER_NAME
+
     @staticmethod
     def _coerce(annotation: typing.Any, raw: typing.Any) -> typing.Any:
         if not isinstance(raw, str):
@@ -157,8 +180,12 @@ class AppSettings(BaseModel):
             value = None
             if config_provider is not None:
                 try:
-                    value = config_provider.get_config_value(key)
+                    value = config_provider.get_config_value(key, allow_env_vars=False)
                 except Exception:
+                    value = None
+                if is_environment_only(key) and value not in (None, ""):
+                    logger.warning(f"Ignoring App Configuration value for '{key}': security, governance and limit "
+                                   "settings are read from environment variables only")
                     value = None
             if value in (None, ""):
                 value = os.environ.get(key)

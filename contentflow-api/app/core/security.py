@@ -1,7 +1,9 @@
 """ASGI middleware and exception handlers that harden the API host."""
 
 import logging
+import re
 import uuid
+from typing import Iterable
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -11,6 +13,13 @@ logger = logging.getLogger("contentflow.api.core.security")
 
 DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
 
+# Upload routes stream request bodies to Blob Storage and enforce UPLOAD_MAX_FILE_BYTES / UPLOAD_MAX_FILES
+# themselves (app/services/content_uploads.py), so the general body-size limit does not apply to them.
+UPLOAD_ROUTE_PATTERNS = (
+    re.compile(r"^/api/content/uploads/?$"),
+    re.compile(r"^/api/vaults/[^/]+/content/?$"),
+)
+
 
 class PayloadTooLargeError(HTTPException):
     def __init__(self):
@@ -18,14 +27,22 @@ class PayloadTooLargeError(HTTPException):
 
 
 class BodySizeLimitMiddleware:
-    """Rejects requests whose body exceeds ``max_bytes`` (declared or streamed)."""
+    """Rejects requests whose body exceeds ``max_bytes`` (declared or streamed).
 
-    def __init__(self, app, max_bytes: int):
+    ``POST`` requests to a path matching one of ``exempt_post_paths`` are passed through unchanged;
+    those routes must enforce their own limits.
+    """
+
+    def __init__(self, app, max_bytes: int, exempt_post_paths: Iterable[re.Pattern] = ()):
         self.app = app
         self.max_bytes = max_bytes
+        self.exempt_post_paths = tuple(exempt_post_paths)
+
+    def _is_exempt(self, scope) -> bool:
+        return scope.get("method") == "POST" and any(p.match(scope.get("path", "")) for p in self.exempt_post_paths)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or self.max_bytes <= 0:
+        if scope["type"] != "http" or self.max_bytes <= 0 or self._is_exempt(scope):
             return await self.app(scope, receive, send)
 
         for name, value in scope.get("headers", []):

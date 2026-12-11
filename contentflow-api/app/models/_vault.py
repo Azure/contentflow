@@ -15,7 +15,10 @@ class Vault(CosmosBaseModel):
     tags: List[str] = Field(default_factory=list, description="Tags for categorization")
     save_execution_output: Optional[bool] = Field(default=False, description="Whether to save execution output in cosmos db")
     # Metadata
-    created_by: Optional[str] = Field(default=None, description="User who created the vault")
+    created_by: Optional[str] = Field(default=None, description="Object id of the caller who created the vault")
+    created_by_name: Optional[str] = Field(default=None, description="Display name of the caller who created the vault")
+    updated_by: Optional[str] = Field(default=None, description="Object id of the caller who last updated the vault")
+    updated_by_name: Optional[str] = Field(default=None, description="Display name of the caller who last updated the vault")
     enabled: bool = Field(default=True, description="Whether the vault is enabled")
     
 
@@ -23,7 +26,7 @@ class VaultCreateRequest(BaseModel):
     """Request model for creating a vault"""
     name: str = Field(..., min_length=1, max_length=100, description="Vault name")
     description: Optional[str] = Field(default="", max_length=500, description="Vault description")
-    pipeline_id: str = Field(..., description="Pipeline ID to use for processing")
+    pipeline_id: str = Field(..., min_length=1, max_length=255, description="Pipeline ID to use for processing")
     save_execution_output: Optional[bool] = Field(default=False, description="Whether to save execution output in cosmos db")
     tags: List[str] = Field(default_factory=list, description="Tags for categorization")
     enabled: Optional[bool] = Field(default=True, description="Whether the vault is enabled")

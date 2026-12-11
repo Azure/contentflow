@@ -14,6 +14,7 @@ router = APIRouter(prefix="/executors", tags=["executors"],
 # Executor Catalog endpoints
 
 @router.get("/", response_model=List[ExecutorCatalogDefinition])
+@router.get("", response_model=List[ExecutorCatalogDefinition], include_in_schema=False)
 async def get_executor_catalog(service: ExecutorCatalogService = Depends(get_executor_catalog_service)):
     """List all executors from the executor catalog"""
     try:

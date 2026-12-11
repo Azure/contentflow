@@ -12,8 +12,10 @@ Execution request contract (``POST /api/pipelines/{id}/execute``)::
     }
 
 - ``content`` items are passed to the workflow as its input. Only allowlisted source types and
-  containers are accepted, blob paths are normalised, and ``data`` keys that look like file paths
-  or URLs are rejected so a caller cannot redirect an executor to arbitrary local files or hosts.
+  containers are accepted, blob paths are normalised, ``azure_blob`` items always target this
+  deployment's storage account (``source_name`` is set to ``BLOB_STORAGE_ACCOUNT_NAME``; another
+  account is rejected), and ``data`` keys that look like file paths or URLs are rejected so a caller
+  cannot redirect an executor to arbitrary local files, hosts or storage accounts.
 - ``parameters`` fill ``${inputs.<name>}`` placeholders in the pipeline definition. A pipeline
   declares its parameters simply by referencing them; undeclared or missing parameters are rejected
   and values cannot contain ``${`` references.
@@ -24,9 +26,10 @@ Execution request contract (``POST /api/pipelines/{id}/execute``)::
 import copy
 import hashlib
 import json
+import os
 import posixpath
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 import yaml
 
@@ -43,6 +46,7 @@ class ExecutionRequestError(ValueError):
 
 PARAMETER_PLACEHOLDER = re.compile(r"\$\{inputs\.([A-Za-z_][A-Za-z0-9_]{0,63})\}")
 EXECUTION_PLACEHOLDER = re.compile(r"\$\{execution\.(id|pipeline_id)\}")
+ENV_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _PATH_LIKE_TOKENS = {"path", "paths", "file", "files", "filepath", "dir", "directory", "url", "uri", "location"}
 _IDENTIFIER_KEYS = {"canonical_id", "unique_id", "source_name", "source_type", "container", "path", "filename", "metadata"}
 MAX_PARAMETER_LENGTH = 1024
@@ -83,6 +87,42 @@ def get_pipeline_definition(data: dict, name: str | None = None) -> dict:
             return pipelines[0]
         raise PipelineDefinitionError(f"Pipeline '{name}' not found in the pipelines list")
     return data.get("pipeline", data)
+
+
+def runnable_yaml(pipeline: Any, approval_required: bool) -> tuple[Optional[str], Optional[int]]:
+    """The (YAML, revision) an execution would run: the approved revision when approval is required,
+    otherwise the current revision. Returns (None, None) when no approved revision exists."""
+    if approval_required:
+        if not pipeline.approved_yaml or not pipeline.approved_revision:
+            return None, None
+        return pipeline.approved_yaml, pipeline.approved_revision
+    return pipeline.yaml, pipeline.revision
+
+
+def runnable_parameters(pipeline: Any, approval_required: bool) -> list[str]:
+    """Sorted ``${inputs.<name>}`` parameters of the revision an execution would run."""
+    yaml_text, _ = runnable_yaml(pipeline, approval_required)
+    if not yaml_text:
+        return []
+    try:
+        definition = get_pipeline_definition(parse_pipeline_yaml(yaml_text), pipeline.name)
+    except PipelineDefinitionError:
+        return []
+    return sorted(declared_parameters(definition))
+
+
+def resolve_environment_reference(value: Any, settings) -> Optional[str]:
+    """Resolve a whole-value ``${NAME}`` reference the way executors do (environment variable),
+    falling back to the API setting of the same name. Unresolvable references return None."""
+    if value is None or isinstance(value, (dict, list)):
+        return None
+    value = str(value).strip()
+    match = ENV_REFERENCE.match(value)
+    if match:
+        name = match.group(1)
+        resolved = os.environ.get(name) or (getattr(settings, name, None) if name in type(settings).model_fields else None)
+        return str(resolved).strip() if resolved else None
+    return None if "${" in value else value
 
 
 def check_secret_policy(yaml_text: str, nodes: Any = None) -> None:
@@ -197,11 +237,18 @@ def _validate_content_item(index: int, item: Any, settings) -> dict:
     if not isinstance(metadata, dict) or any(isinstance(v, (dict, list)) for v in metadata.values()):
         raise ExecutionRequestError(f"{location}.id.metadata must be a flat object")
 
+    source_name = str(identifier.get("source_name") or "").strip()
+    if source_type == "azure_blob":
+        account = settings.BLOB_STORAGE_ACCOUNT_NAME
+        if source_name and source_name.lower() != (account or "").lower():
+            raise ExecutionRequestError(f"{location}.id.source_name must be this deployment's storage account")
+        source_name = account
+
     canonical_id = str(identifier.get("canonical_id") or path or f"item-{index}")
     normalised_id = {
         "canonical_id": canonical_id,
         "unique_id": str(identifier.get("unique_id") or canonical_id),
-        "source_name": str(identifier.get("source_name") or "request"),
+        "source_name": source_name or "request",
         "source_type": source_type,
         "container": container,
         "path": path,

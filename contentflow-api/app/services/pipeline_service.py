@@ -10,6 +10,9 @@ from app.database.cosmos import CosmosDBClient
 
 logger = logging.getLogger("contentflow.api.services.pipeline_service")
 
+# Fields of earlier API versions that are no longer part of the pipeline resource
+_RETIRED_FIELDS = ("retries", "retry_delay")
+
 class ApprovalError(Exception):
     """Approval was rejected (stale revision or separation-of-duties violation)."""
 
@@ -75,10 +78,8 @@ class PipelineService(BaseService):
             caller=caller or None,
             tags=pipeline_data.get("tags", []),
             enabled=pipeline_data.get("enabled", True),
-            retry_delay=pipeline_data.get("retry_delay", 5),
             timeout=pipeline_data.get("timeout", 600),
-            retries=pipeline_data.get("retries", 3),
-            version=pipeline_data.get("version", "1.0"),
+            version=pipeline_data.get("version") or "1.0",
             revision=1,
             yaml_sha256=sha256_text(pipeline_data.get("yaml")),
             approval_status="draft",
@@ -120,13 +121,14 @@ class PipelineService(BaseService):
         caller = caller or {}
         
         # Identity, revision and approval fields cannot be set by callers
-        allowed_updates = ["name", "description", "yaml", "nodes", "edges", 
-                           "tags", "version", 
-                           "enabled", "retry_delay", "timeout", "retries"]
-    
+        allowed_updates = ["name", "description", "yaml", "nodes", "edges",
+                           "tags", "version", "enabled", "timeout"]
+
         for key, value in update_data.items():
-            if key in allowed_updates:
+            if key in allowed_updates and not (key == "version" and value is None):
                 existing[key] = value
+        for key in _RETIRED_FIELDS:
+            existing.pop(key, None)
         
         new_sha256 = sha256_text(existing.get("yaml"))
         if new_sha256 != existing.get("yaml_sha256"):
