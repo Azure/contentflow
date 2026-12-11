@@ -30,6 +30,7 @@ def _compile_where(where: str, params: dict[str, Any]):
     for name in sorted(params, key=len, reverse=True):
         expr = re.sub(rf"{re.escape(name)}\b", repr(params[name]), expr)
     expr = re.sub(r"NOT IS_DEFINED\(c\.(\w+)\)", r"('\1' not in d)", expr)
+    expr = re.sub(r"IS_DEFINED\(c\.(\w+)\)", r"('\1' in d)", expr)
     expr = re.sub(r"IS_NULL\(c\.(\w+)\)", r"(d.get('\1') is None)", expr)
     expr = re.sub(r"c\.(\w+)", r"d.get('\1')", expr)
     expr = re.sub(r"(?<![<>!=])=(?!=)", "==", expr)

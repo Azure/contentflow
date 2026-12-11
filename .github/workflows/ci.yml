@@ -47,7 +47,7 @@ jobs:
       - name: Worker tests
         working-directory: contentflow-worker
         run: |
-          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
           python -c "import app.engine, app.queue_client"
           pytest -q
 

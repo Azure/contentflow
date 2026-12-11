@@ -104,12 +104,13 @@ All keys have no label and content type `text/plain`. These keys are written at 
 | `contentflow.worker.API_PORT` | `8099` |
 | `contentflow.worker.QUEUE_POLL_INTERVAL_SECONDS` | `5` |
 | `contentflow.worker.QUEUE_VISIBILITY_TIMEOUT_SECONDS` | `300` |
-| `contentflow.worker.QUEUE_MAX_MESSAGES` | `32` |
+| `contentflow.worker.QUEUE_MAX_MESSAGES` | `1` |
 | `contentflow.worker.MAX_TASK_RETRIES` | `3` |
 | `contentflow.worker.TASK_TIMEOUT_SECONDS` | `600` |
 | `contentflow.worker.DEFAULT_POLLING_INTERVAL_SECONDS` | `60` |
 | `contentflow.worker.SCHEDULER_SLEEP_INTERVAL_SECONDS` | `5` |
 | `contentflow.worker.LOCK_TTL_SECONDS` | `300` |
+| `contentflow.worker.SHUTDOWN_GRACE_SECONDS` | `90` |
 | `sentinel` | `1`. Change it to signal a configuration refresh. |
 
 To override another operational API setting, add a key with the matching prefix, for example
@@ -423,18 +424,20 @@ Configuration when `AZURE_APP_CONFIG_ENDPOINT` is set.
 | `AZURE_APP_CONFIG_ENDPOINT` | string | empty | App Configuration endpoint | | Enables App Configuration |
 | `APP_CONFIG_KEY_FILTERS` | list | `contentflow.worker.*` | – | | Key filters in addition to `contentflow.common.*` |
 | `WORKER_NAME` | string | `contentflow-worker` | `contentflow-worker` (image `ENV`) | | Name reported by the health API |
-| `NUM_PROCESSING_WORKERS` | int | `0` | `4` | ✅ | Content processing processes per replica |
+| `NUM_PROCESSING_WORKERS` | int | `4` | `4` | ✅ | Content processing processes per replica |
 | `NUM_SOURCE_WORKERS` | int | `1` | `2` | ✅ | Source (discovery) processes per replica |
 | `STORAGE_ACCOUNT_WORKER_QUEUE_URL` | string | – (required) | queue endpoint | ✅ | Storage queue endpoint |
 | `STORAGE_WORKER_QUEUE_NAME` | string | `contentflow-execution-requests` | same | ✅ | Queue name |
 | `QUEUE_POLL_INTERVAL_SECONDS` | int | `5` | `5` | ✅ | Pause between receive calls |
-| `QUEUE_VISIBILITY_TIMEOUT_SECONDS` | int | `300` | `300` | ✅ | Visibility timeout for received messages |
-| `QUEUE_MAX_MESSAGES` | int | `32` | `32` | ✅ | Messages received per call (processed sequentially) |
+| `QUEUE_VISIBILITY_TIMEOUT_SECONDS` | int | `300` | `300` | ✅ | Visibility timeout for received messages; renewed every third of it while a message is held. Also caps the retry back-off. |
+| `QUEUE_MAX_MESSAGES` | int | `1` | `1` | ✅ | Messages received per poll per processing process (1–32), processed one at a time while the others are kept invisible |
 | `DEFAULT_POLLING_INTERVAL_SECONDS` | int | `300` | `60` | ✅ | Crawl interval when the input executor sets none |
 | `SCHEDULER_SLEEP_INTERVAL_SECONDS` | int | `5` | `5` | ✅ | Source worker schedule loop interval |
-| `LOCK_TTL_SECONDS` | int | `300` | `300` | ✅ | Age after which a discovery lock is considered stale |
-| `MAX_TASK_RETRIES` | int | `3` | `3` | ✅ | Stamped on messages as `max_retries` (see [Failure handling](10-worker-and-vaults.md#failure-handling)) |
-| `TASK_TIMEOUT_SECONDS` | int | `600` | `600` | ✅ | Not enforced by the current code |
+| `LOCK_TTL_SECONDS` | int | `300` | `300` | ✅ | Age (by Cosmos DB `_ts`) after which a discovery lock that wasn't renewed is taken over |
+| `MAX_TASK_RETRIES` | int | `3` | `3` | ✅ | Retries after the first attempt, with exponential back-off from 30 s; then the record is `failed` and the message goes to `<queue>-poison` if that queue exists (see [Failure handling](10-worker-and-vaults.md#failure-handling)) |
+| `TASK_TIMEOUT_SECONDS` | int | `600` | `600` | ✅ | Hard limit per task; the pipeline is cancelled and the task marked `failed` |
+| `SHUTDOWN_GRACE_SECONDS` | int | `20` | `90` | ✅ | Time an in-flight task may keep running after a shutdown signal (for example scale-in) before it's released to the queue without using an attempt. Keep it below the app's termination grace period (120 s). |
+| `PIPELINE_APPROVAL_REQUIRED` | bool | `true` | `PIPELINE_APPROVAL_REQUIRED` (env) | | Run the approved revision (`approved_yaml`); vaults on unapproved pipelines are skipped. Environment only. |
 | `COSMOS_DB_ENDPOINT` | string | – (required) | Cosmos DB endpoint | ✅ | |
 | `COSMOS_DB_NAME` | string | `contentflow` | `contentflow` | ✅ | |
 | `COSMOS_DB_CONTAINER_PIPELINES` | string | `pipelines` | – | | |
@@ -447,10 +450,10 @@ Configuration when `AZURE_APP_CONFIG_ENDPOINT` is set.
 | `API_ENABLED` | bool | `true` | `true` | ✅ | Start the health API |
 | `API_HOST` | string | `0.0.0.0` | `0.0.0.0` | ✅ | |
 | `API_PORT` | int | `8099` | `8099` | ✅ | |
-| `LOG_LEVEL` | string | `INFO` in effect | `INFO` | ✅ | `DEBUG` or `INFO`. When unset, the loader falls back to a misspelled value (`DBEUG`), which is treated as `INFO`. |
+| `LOG_LEVEL` | string | `INFO` | `INFO` | ✅ | `DEBUG` or `INFO` |
 | `DEBUG` | bool | `false` | `false` | ✅ | Not used by the worker logic |
 
-Unlike the API, an invalid integer in a worker environment variable stops the worker at startup.
+Unlike the API, an invalid or out-of-range value in a worker setting stops the worker at startup.
 
 ## Web runtime configuration
 

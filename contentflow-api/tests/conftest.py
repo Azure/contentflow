@@ -34,6 +34,7 @@ from app.services.content_store import ContentStore
 from app.services.executor_catalog_service import ExecutorCatalogService
 from app.services.pipeline_execution_service import PipelineExecutionService
 from app.services.pipeline_service import PipelineService
+from app.services.vault_execution_service import VaultExecutionService
 from app.services.vault_service import VaultService
 from app.settings import get_settings
 
@@ -122,6 +123,7 @@ def app(cosmos, content_store, monkeypatch):
         dependencies.get_pipeline_execution_service: lambda: PipelineExecutionService(cosmos),
         dependencies.get_executor_catalog_service: lambda: ExecutorCatalogService(cosmos),
         dependencies.get_vault_service: lambda: VaultService(cosmos),
+        dependencies.get_vault_execution_service: lambda: VaultExecutionService(cosmos),
         dependencies.get_health_service: lambda: FakeHealthService(),
         dependencies.get_content_store: lambda: content_store,
     }

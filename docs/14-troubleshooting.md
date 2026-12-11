@@ -116,9 +116,9 @@ The [Executor reference](07-executor-reference.md) lists known catalog/code disc
 | Symptom | Cause | Fix |
 |---|---|---|
 | New documents aren't processed | Vault disabled, documents outside the watched prefix or older than the checkpoint, polling interval not elapsed | See [The vault isn't processing new documents](11-operations.md#the-vault-isnt-processing-new-documents) |
-| `completed` vault executions saying "No content discovered" | Crawl-finished markers written at the end of every crawl | Expected; look at the batch records |
-| A failing task keeps reappearing | Retry counting isn't implemented; the message is retried until it expires | Fix the pipeline or data, or clear the message |
-| The same document processed twice | A large batch can exceed the queue visibility timeout | Reduce `QUEUE_MAX_MESSAGES` or batch sizes |
+| `skipped` vault executions | The vault's pipeline is disabled, has no approved revision (with `PIPELINE_APPROVAL_REQUIRED`), or uses `${inputs.*}` placeholders, which vaults can't supply | Read `status_message`; enable or approve the pipeline, or remove the placeholders |
+| A task ends `failed` after several attempts | The pipeline failed `1 + MAX_TASK_RETRIES` times or exceeded `TASK_TIMEOUT_SECONDS` | Read `error` on the record; fix the pipeline or data. Create `<queue>-poison` to keep the failed messages |
+| The same document processed twice | A processing worker was stopped mid-task and the task was retried; pipelines must be idempotent | Write outputs with deterministic paths (`${execution.id}` per vault execution) |
 | Worker exits at startup | Missing required settings or Cosmos DB containers, or both worker counts are 0 | Read the startup error in `ContainerAppConsoleLogs` |
 
 Details: [Worker and vaults — Failure handling](10-worker-and-vaults.md#failure-handling).
@@ -128,11 +128,11 @@ Details: [Worker and vaults — Failure handling](10-worker-and-vaults.md#failur
 | Symptom | Cause | Fix |
 |---|---|---|
 | API refuses to start: `AUTH_ENABLED=false is only permitted when ENVIRONMENT is development or test` | Security guard | Set `ENVIRONMENT=development` |
-| Local API uses deployed CORS or auth settings | App Configuration values override environment variables | Set `AZURE_APP_CONFIG_ENDPOINT=""` for local runs |
+| Local API uses deployed operational settings | App Configuration values override environment variables (except the environment-only security settings) | Set `AZURE_APP_CONFIG_ENDPOINT=""` for local runs |
 | Unexpected values in the local API | `contentflow-api/.env` is loaded (it doesn't override variables you set) | Set the variables explicitly or edit `.env` |
 | Local API runs executions submitted to a shared environment | The runner claims pending executions from the shared Cosmos DB | `EXECUTION_RUNNER_ENABLED=false` when pointing at a shared environment |
 | `403` from Cosmos DB / Storage locally | Your identity lacks data-plane roles, or the environment is private | Use the deploying identity or grant roles; private environments need network access |
-| Worker processes nothing locally | `NUM_PROCESSING_WORKERS` defaults to 0 in code | Set it explicitly |
+| Worker processes nothing locally | `NUM_PROCESSING_WORKERS=0` in `.env`, or the vault's pipeline isn't approved | Set it above 0; approve the pipeline |
 
 Setup and commands: [Local development](13-local-development.md).
 

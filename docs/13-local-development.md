@@ -159,8 +159,8 @@ until Cosmos DB is reachable.
 
 ## Run the worker
 
-Create `contentflow-worker/.env`. Start from [`.env.example`](../contentflow-worker/.env.example), and **set the
-worker counts explicitly**, because the code default for `NUM_PROCESSING_WORKERS` is `0`.
+Create `contentflow-worker/.env`. Start from [`.env.example`](../contentflow-worker/.env.example). For local
+debugging, lower the worker counts to one of each, as below.
 
 ```dotenv
 AZURE_APP_CONFIG_ENDPOINT=

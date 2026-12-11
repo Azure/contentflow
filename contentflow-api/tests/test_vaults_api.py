@@ -192,3 +192,30 @@ def test_vault_upload_is_exempt_from_the_general_body_limit(client, auth, make_v
     assert big_update.status_code == 413
 
 # endregion
+
+
+# region vault executions
+
+
+def test_vault_executions_window_includes_long_running_skip_records(client, auth, make_vault, cosmos):
+    vault = make_vault()
+    records = cosmos.data.setdefault("vault_executions", {})
+    base = {"vault_id": vault["id"], "pipeline_id": vault["pipeline_id"], "pipeline_name": "vault-ingest"}
+    records["old"] = {**base, "id": "old", "status": "completed", "created_at": "2026-01-01T00:00:00+00:00"}
+    records["skip"] = {**base, "id": "skip", "status": "skipped", "status_message": "Skipped: pipeline is disabled",
+                       "skip_reason": "pipeline_disabled", "occurrences": 42,
+                       "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-03-01T00:00:00+00:00",
+                       "last_checked_at": "2026-03-01T00:00:00+00:00"}
+    records["new"] = {**base, "id": "new", "status": "completed", "created_at": "2026-03-01T00:00:00+00:00"}
+
+    response = client.get(f"/api/vaults/executions/{vault['id']}", headers=auth(Role.READER),
+                          params={"start_date": "2026-02-01T00:00:00+00:00"})
+
+    assert response.status_code == 200, response.text
+    by_id = {r["id"]: r for r in response.json()}
+    assert set(by_id) == {"skip", "new"}
+    assert by_id["skip"]["status"] == "skipped"
+    assert by_id["skip"]["occurrences"] == 42
+    assert by_id["skip"]["skip_reason"] == "pipeline_disabled"
+
+# endregion

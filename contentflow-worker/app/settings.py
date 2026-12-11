@@ -12,6 +12,13 @@ from dotenv import load_dotenv, find_dotenv
 load_dotenv(find_dotenv('.env'))
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None or value.strip() == "":
+        return default
+    return value.strip().lower() in ("true", "1", "yes")
+
+
 class WorkerSettings(BaseModel):
     """Configuration settings for the worker engine"""
     
@@ -20,7 +27,7 @@ class WorkerSettings(BaseModel):
     
     # Worker settings
     WORKER_NAME: str = Field(default="contentflow-worker", description="Worker instance name")
-    NUM_PROCESSING_WORKERS: int = Field(default=0, description="Number of content processing worker processes")
+    NUM_PROCESSING_WORKERS: int = Field(default=4, description="Number of content processing worker processes")
     NUM_SOURCE_WORKERS: int = Field(default=1, description="Number of input source loading worker processes")
     
     # Queue settings
@@ -29,15 +36,19 @@ class WorkerSettings(BaseModel):
     
     # Polling settings
     QUEUE_POLL_INTERVAL_SECONDS: int = Field(default=5, description="Interval between queue polls")
-    QUEUE_VISIBILITY_TIMEOUT_SECONDS: int = Field(default=300, description="Message visibility timeout (5 minutes)")
-    QUEUE_MAX_MESSAGES: int = Field(default=32, description="Maximum messages to retrieve per poll per worker")
+    QUEUE_VISIBILITY_TIMEOUT_SECONDS: int = Field(default=300, description="Message visibility timeout; renewed every third of it while a message is held")
+    QUEUE_MAX_MESSAGES: int = Field(default=1, description="Messages received per poll per processing process (1-32); held messages are kept invisible while waiting")
     DEFAULT_POLLING_INTERVAL_SECONDS: int = Field(default=300, description="Default polling interval if not specified in input executor (5 minutes)")
     SCHEDULER_SLEEP_INTERVAL_SECONDS: int = Field(default=5, description="How often scheduler checks for ready pipelines")
-    LOCK_TTL_SECONDS: int = Field(default=300, description="Lock time-to-live (5 minutes)")
+    LOCK_TTL_SECONDS: int = Field(default=300, description="A discovery lock not renewed for this long is stale; also the lock document ttl")
     
     # Processing settings
-    MAX_TASK_RETRIES: int = Field(default=3, description="Maximum retries for failed tasks")
-    TASK_TIMEOUT_SECONDS: int = Field(default=600, description="Timeout for task processing (10 minutes)")
+    MAX_TASK_RETRIES: int = Field(default=3, description="Retries after an unexpected processing error (attempts = 1 + retries), counted with the queue dequeue count")
+    TASK_TIMEOUT_SECONDS: int = Field(default=600, description="Maximum pipeline run time for one queued batch (10 minutes)")
+    SHUTDOWN_GRACE_SECONDS: int = Field(default=20, description="Time an in-flight batch may keep running after a shutdown signal before it is released back to the queue")
+    
+    # Governance (environment variables only, never read from App Configuration)
+    PIPELINE_APPROVAL_REQUIRED: bool = Field(default=True, description="Run only the approved pipeline revision (approved_yaml)")
     
     # Cosmos DB settings (for pipeline and execution tracking)
     COSMOS_DB_ENDPOINT: str = Field(description="Cosmos DB endpoint")
@@ -58,7 +69,7 @@ class WorkerSettings(BaseModel):
     API_PORT: int = Field(default=8099, description="API port to bind to")
     
     # Logging
-    LOG_LEVEL: str = Field(default="DEBUG", description="Logging level")
+    LOG_LEVEL: str = Field(default="INFO", description="Logging level")
     DEBUG: bool = Field(default=False, description="Debug mode")
     
     def __init__(self, **kwargs):
@@ -77,15 +88,17 @@ class WorkerSettings(BaseModel):
             "AZURE_APP_CONFIG_ENDPOINT": os.getenv("AZURE_APP_CONFIG_ENDPOINT", ""),
             "APP_CONFIG_KEY_FILTERS": os.getenv("APP_CONFIG_KEY_FILTERS", "contentflow.worker.*").split(","),
             "WORKER_NAME": os.getenv("WORKER_NAME", "contentflow-worker"),
-            "NUM_PROCESSING_WORKERS": int(os.getenv("NUM_PROCESSING_WORKERS", "0")),
+            "NUM_PROCESSING_WORKERS": int(os.getenv("NUM_PROCESSING_WORKERS", "4")),
             "NUM_SOURCE_WORKERS": int(os.getenv("NUM_SOURCE_WORKERS", "1")),
             "STORAGE_ACCOUNT_WORKER_QUEUE_URL": os.getenv("STORAGE_ACCOUNT_WORKER_QUEUE_URL", ""),
             "STORAGE_WORKER_QUEUE_NAME": os.getenv("STORAGE_WORKER_QUEUE_NAME", "contentflow-execution-requests"),
             "QUEUE_POLL_INTERVAL_SECONDS": int(os.getenv("QUEUE_POLL_INTERVAL_SECONDS", "5")),
             "QUEUE_VISIBILITY_TIMEOUT_SECONDS": int(os.getenv("QUEUE_VISIBILITY_TIMEOUT_SECONDS", "300")),
-            "QUEUE_MAX_MESSAGES": int(os.getenv("QUEUE_MAX_MESSAGES", "32")),
+            "QUEUE_MAX_MESSAGES": int(os.getenv("QUEUE_MAX_MESSAGES", "1")),
             "MAX_TASK_RETRIES": int(os.getenv("MAX_TASK_RETRIES", "3")),
             "TASK_TIMEOUT_SECONDS": int(os.getenv("TASK_TIMEOUT_SECONDS", "600")),
+            "SHUTDOWN_GRACE_SECONDS": int(os.getenv("SHUTDOWN_GRACE_SECONDS", "20")),
+            "PIPELINE_APPROVAL_REQUIRED": _env_bool("PIPELINE_APPROVAL_REQUIRED", True),
             "COSMOS_DB_ENDPOINT": os.getenv("COSMOS_DB_ENDPOINT", ""),
             "COSMOS_DB_NAME": os.getenv("COSMOS_DB_NAME", "contentflow"),
             "COSMOS_DB_CONTAINER_PIPELINES": os.getenv("COSMOS_DB_CONTAINER_PIPELINES", "pipelines"),
@@ -101,7 +114,7 @@ class WorkerSettings(BaseModel):
             "API_ENABLED": os.getenv("API_ENABLED", "True").lower() in ("true", "1", "yes"),
             "API_HOST": os.getenv("API_HOST", "0.0.0.0"),
             "API_PORT": int(os.getenv("API_PORT", "8099")),
-            "LOG_LEVEL": os.getenv("LOG_LEVEL", "DBEUG"),
+            "LOG_LEVEL": os.getenv("LOG_LEVEL", "INFO"),
             "DEBUG": os.getenv("DEBUG", "False").lower() in ("true", "1", "yes"),
         }
     
@@ -135,6 +148,7 @@ class WorkerSettings(BaseModel):
                 "QUEUE_MAX_MESSAGES",
                 "MAX_TASK_RETRIES",
                 "TASK_TIMEOUT_SECONDS",
+                "SHUTDOWN_GRACE_SECONDS",
                 "DEFAULT_POLLING_INTERVAL_SECONDS",
                 "SCHEDULER_SLEEP_INTERVAL_SECONDS",
                 "LOCK_TTL_SECONDS"
@@ -145,7 +159,7 @@ class WorkerSettings(BaseModel):
                 if value is not None:
                     # Convert to appropriate type
                     if key in ["NUM_PROCESSING_WORKERS", "NUM_SOURCE_WORKERS", "API_PORT", "QUEUE_POLL_INTERVAL_SECONDS", 
-                               "QUEUE_VISIBILITY_TIMEOUT_SECONDS", "QUEUE_MAX_MESSAGES", "MAX_TASK_RETRIES", "TASK_TIMEOUT_SECONDS", 
+                               "QUEUE_VISIBILITY_TIMEOUT_SECONDS", "QUEUE_MAX_MESSAGES", "MAX_TASK_RETRIES", "TASK_TIMEOUT_SECONDS", "SHUTDOWN_GRACE_SECONDS",
                                "SOURCE_WORKER_POLL_INTERVAL_SECONDS", "DEFAULT_POLLING_INTERVAL_SECONDS", "SCHEDULER_SLEEP_INTERVAL_SECONDS", 
                                "LOCK_TTL_SECONDS"]:
                         value = int(value)

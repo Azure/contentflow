@@ -48,7 +48,9 @@ class VaultExecutionService(BaseService):
             if start_date:
                 try:
                     start_date_d = datetime.fromisoformat(start_date)
-                    query += " AND c.created_at >= @start_date"
+                    # A record is in the window if it was created or last updated in it (long-running skip records
+                    # keep their first created_at and are refreshed through updated_at)
+                    query += " AND (c.created_at >= @start_date OR (IS_DEFINED(c.updated_at) AND c.updated_at >= @start_date))"
                     parameters.append({"name": "@start_date", "value": start_date_d.isoformat()})
                     
                     if end_date:

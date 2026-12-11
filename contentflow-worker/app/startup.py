@@ -112,6 +112,22 @@ class StartupValidator:
         if self.settings.NUM_PROCESSING_WORKERS == 0 and self.settings.NUM_SOURCE_WORKERS == 0:
             return False, "At least one of NUM_PROCESSING_WORKERS or NUM_SOURCE_WORKERS must be > 0"
         
+        if not 1 <= self.settings.QUEUE_MAX_MESSAGES <= 32:
+            return False, "QUEUE_MAX_MESSAGES must be between 1 and 32"
+        
+        if not 1 <= self.settings.QUEUE_VISIBILITY_TIMEOUT_SECONDS <= 604800:
+            return False, "QUEUE_VISIBILITY_TIMEOUT_SECONDS must be between 1 and 604800 (7 days)"
+        
+        for name in ("TASK_TIMEOUT_SECONDS", "LOCK_TTL_SECONDS"):
+            if getattr(self.settings, name) <= 0:
+                return False, f"{name} must be > 0"
+        
+        if self.settings.MAX_TASK_RETRIES < 0 or self.settings.SHUTDOWN_GRACE_SECONDS < 0:
+            return False, "MAX_TASK_RETRIES and SHUTDOWN_GRACE_SECONDS must be >= 0"
+        
+        if not self.settings.PIPELINE_APPROVAL_REQUIRED:
+            self.warnings.append("PIPELINE_APPROVAL_REQUIRED is false - vaults run the current (unapproved) pipeline definition")
+        
         # Warnings for configuration
         if self.settings.NUM_PROCESSING_WORKERS == 0:
             self.warnings.append("NUM_PROCESSING_WORKERS is 0 - no content processing will occur")

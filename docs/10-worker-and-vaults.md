@@ -31,20 +31,22 @@ differ in trigger, governance and runtime:
 | Input | `inputs.content` and `inputs.parameters` from the caller | Content discovered by the pipeline's first input executor (for example `azure_blob_input_discovery`) |
 | Where it runs | The durable execution runner inside the API replicas | Worker container app: source and processing worker processes |
 | Work distribution | Cosmos DB job records with leases | Azure Storage queue `contentflow-execution-requests` |
-| Definition executed | The **approved** revision snapshot (`approved_yaml`) when approval is required | The pipeline's **current** `yaml` |
-| Placeholders | `${inputs.*}`, `${execution.id}` and `${execution.pipeline_id}` are filled in | Not filled in. Only `${ENV_VAR}` and `${keyvault:<name>}` settings are resolved. |
+| Definition executed | The **approved** revision snapshot (`approved_yaml`) when approval is required | The same rule: the **approved** revision when `PIPELINE_APPROVAL_REQUIRED=true` (default), otherwise the current `yaml`. Disabled pipelines aren't run. |
+| Placeholders | `${inputs.*}`, `${execution.id}` and `${execution.pipeline_id}` are filled in | `${execution.id}` (the vault execution ID) and `${execution.pipeline_id}` are filled in. A pipeline that declares `${inputs.*}` parameters is skipped, because vaults can't supply them. |
 | Records | `pipeline_executions` container | `vault_executions` container |
 | Result | `outputs` plus an immutable `executions/<id>/result.json` artifact | Output executors in the pipeline (for example `azure_blob_output`, `ai_search_index_output`); identifiers or full output on the vault execution record |
 | API | [Executions](09-api-reference.md#executions) | [Vaults](09-api-reference.md#vaults) |
 | Deployed with | Both deployment profiles | Deployment profile `full` only |
 
 > [!IMPORTANT]
-> **Governance.** The worker reads the pipeline's current `yaml`, not the approved snapshot, and it doesn't check
-> the pipeline's `enabled` flag (only the vault's). The approval workflow and separation of duties govern
-> API executions. A saved change to a pipeline that a vault uses takes effect for the next task the worker
-> processes. Treat `ContentFlow.Author` on vault pipelines as a production-change permission, disable or
-> delete vaults you don't need, or deploy with `DEPLOYMENT_PROFILE=api-only` when continuous processing isn't
-> required. See the [Security model](04-security.md).
+> **Governance.** The worker applies the same approval rule as the API. With `PIPELINE_APPROVAL_REQUIRED=true`
+> (the default, set on the worker as an environment variable only, never from App Configuration), source and
+> processing workers run only the pipeline's **approved** revision (`approved_yaml`). A saved but unapproved change
+> has no effect on vault processing until an approver approves it; after approval it applies to the next crawl and
+> to every task processed from then on, including tasks already queued. A vault whose pipeline is disabled, has no
+> approved revision or declares `${inputs.*}` parameters is **skipped**, and the worker records why (see
+> [Skipped pipelines](#skipped-pipelines)). Disable or delete vaults you don't need, or deploy with
+> `DEPLOYMENT_PROFILE=api-only` when continuous processing isn't required. See the [Security model](04-security.md).
 
 ## Worker architecture
 
@@ -70,7 +72,7 @@ flowchart LR
     sw -- pending record --> vexec
     sw -- ContentProcessingTask --> q
     pw -- receive / delete --> q
-    pw -- pipeline yaml --> vaults
+    pw -- approved revision --> vaults
     pw -- status and output --> vexec
     pw -- executors --> out
 ```
@@ -81,24 +83,24 @@ multi-process Python service:
 1. **Startup validation** ([`app/startup.py`](../contentflow-worker/app/startup.py)). The worker checks the required settings
    (`COSMOS_DB_ENDPOINT`, `COSMOS_DB_NAME`, `STORAGE_ACCOUNT_WORKER_QUEUE_URL`, `STORAGE_WORKER_QUEUE_NAME` and
    `BLOB_STORAGE_ACCOUNT_NAME`), Cosmos DB connectivity, the existence of the five Cosmos DB containers it uses,
-   and queue connectivity. It exits with code 1 if any check fails, and at least one worker type must have a
-   count greater than zero.
+   and queue connectivity. It exits with code 1 if any check fails or a setting is out of range (for example
+   `QUEUE_MAX_MESSAGES` outside 1–32), and at least one worker type must have a count greater than zero.
 2. **Health API.** When `API_ENABLED=true`, a FastAPI app runs in a background thread on `API_HOST:API_PORT` (`0.0.0.0:8099`).
 3. **Worker processes.** The `WorkerEngine` starts `NUM_PROCESSING_WORKERS` content processing processes and
    `NUM_SOURCE_WORKERS` source processes with `multiprocessing`. Each process creates its own Azure clients
    with the same credential chain (Azure CLI, then environment, then managed identity using `AZURE_CLIENT_ID`).
-4. **Supervision.** Every 30 seconds the engine restarts any worker process that has died.
-5. **Shutdown.** `SIGTERM` or `SIGINT` sets a shared stop event. Each process finishes its current step, and the
-   engine waits up to 30 seconds per process before it terminates it. The container's termination grace period is 120 seconds.
+4. **Supervision.** Every 30 seconds the engine restarts any worker process that has died. A processing process
+   also exits on purpose (exit code 70) when a timed-out pipeline ignores cancellation, so the engine replaces it
+   with a clean process.
+5. **Shutdown.** `SIGTERM` or `SIGINT` sets a shared stop event. Source processes stop at the next batch, and
+   processing processes give an in-flight batch `SHUTDOWN_GRACE_SECONDS` (20 s) to finish before they cancel it and
+   release its message back to the queue. The engine waits up to `SHUTDOWN_GRACE_SECONDS + 20` seconds (at least 30)
+   per process before it terminates it. The container's termination grace period is 120 seconds.
 
 | Setting | Code default | Deployed (Bicep / image) |
 |---|---|---|
-| `NUM_PROCESSING_WORKERS` | `0` | `4` |
+| `NUM_PROCESSING_WORKERS` | `4` | `4` |
 | `NUM_SOURCE_WORKERS` | `1` | `2` |
-
-> [!NOTE]
-> The code default for `NUM_PROCESSING_WORKERS` is `0`, which means no processing. The container image
-> (`ENV NUM_PROCESSING_WORKERS=4`) and the Bicep template set it to 4. Set it explicitly when you run the worker locally.
 
 ## Source workers: discovery, locks and checkpoints
 
@@ -108,20 +110,69 @@ scheduling loop every `SCHEDULER_SLEEP_INTERVAL_SECONDS` (5 s):
 1. **Refresh the schedule.** It queries `vaults` for enabled vaults
    (`SELECT DISTINCT c.id, c.pipeline_id FROM c WHERE c.enabled = true`). A newly seen pipeline is scheduled
    for immediate execution. Pipelines whose vaults were disabled or deleted are dropped.
-2. **Find the input executor.** It parses the pipeline's current `yaml` and takes the **first** executor whose
-   catalog category is `input`, for example `azure_blob_input_discovery` or `web_scraper`.
-3. **Polling interval.** The interval comes from the input executor's `polling_interval_seconds` setting. If that's
-   missing, `DEFAULT_POLLING_INTERVAL_SECONDS` is used: 300 in code, 60 in deployed environments.
-4. **Acquire the lock** (see below). If another process holds it, the pipeline is retried on the next loop iteration.
-5. **Crawl from the checkpoint.** It calls the input executor's `crawl(checkpoint_timestamp=…)`, which yields
-   batches of content (sized by the executor's `batch_size`, capped by `max_results`).
-6. **Queue each batch.** For each non-empty batch it creates a `pending` record in `vault_executions` (with the
-   discovered content) and sends **one** `ContentProcessingTask` message for the whole batch.
-7. **Record the outcome.** When the input executor signals the end of the crawl (an empty final batch), the worker
-   writes a `completed` record with `status_message: "No content discovered during execution"`.
-   `azure_blob_input_discovery` sends this signal at the end of **every** crawl, including crawls that queued content,
-   so treat these records as "crawl finished" markers. If the crawl raises an error, the worker writes a `failed` record.
-8. **Save the checkpoint** (the time the crawl started), release the lock, and schedule the next run at *crawl start + interval*.
+2. **Select the revision that may run.** For each pipeline that is due, it reads the pipeline document and takes
+   `approved_yaml` (when `PIPELINE_APPROVAL_REQUIRED=true`) or `yaml`. A disabled pipeline, a missing approved
+   revision, `${inputs.*}` placeholders or a definition without an input executor means the pipeline is
+   [skipped](#skipped-pipelines) and checked again after one polling interval.
+3. **Find the input executor.** It takes the **first** executor in that revision whose catalog category is `input`.
+   Vault discovery needs an input executor that implements `crawl()`, such as `azure_blob_input_discovery`. An
+   `input` executor that can't crawl (for example `web_scraper`) produces a failed discovery record.
+4. **Polling interval.** The interval comes from the input executor's `polling_interval_seconds` setting and is
+   re-read on every run, so a changed (and approved) interval applies from the next run. If the setting is missing,
+   `DEFAULT_POLLING_INTERVAL_SECONDS` is used: 300 in code, 60 in deployed environments.
+5. **Acquire the lock** (see below). If another process holds it, the pipeline is retried on the next loop iteration.
+6. **Check the shared schedule.** If the checkpoint document shows that any process started a crawl less than one
+   polling interval ago, the process skips the crawl and schedules itself for *last crawl start + interval*. So, once
+   a vault has a checkpoint, all source processes on all replicas together crawl it at most once per interval.
+7. **Crawl from the checkpoint.** It calls the input executor's `crawl(checkpoint_timestamp=…)`, which yields
+   batches of content (sized by the executor's `batch_size`, capped by `max_results`). In the input executor's
+   settings, `${execution.pipeline_id}` is filled in and `${execution.id}` becomes a per-crawl ID (`crawl_<id>`).
+8. **Queue each batch.** For each non-empty batch it creates a `pending` record in `vault_executions` (with the
+   discovered content and the `pipeline_revision`) and sends **one** `ContentProcessingTask` message for the whole
+   batch. Between batches it renews the lock and stops the crawl if the lock was lost.
+9. **Record the outcome.** The queued batch records are the record of the crawl; a crawl that finds nothing
+   writes no vault execution record. A summary of every crawl (status, batches and items queued, error) is stored on
+   the checkpoint document. If the crawl raises an error, the worker writes one `failed` record ("Content discovery
+   failed") per polling interval.
+10. **Save the checkpoint and release the lock.** The checkpoint advances to the time the crawl started **only** when
+   the crawl completed and every batch was queued. The next run is scheduled at *crawl start + interval*.
+
+| Crawl outcome (`last_crawl_status`) | Checkpoint | Vault execution records |
+|---|---|---|
+| `completed` | Advanced to the crawl start time | One `pending` record per queued batch; none if nothing was found |
+| `incomplete` (a batch couldn't be queued) | Unchanged | The batch's record is `failed` with the queue error |
+| `interrupted` (worker shutdown or lock lost) | Unchanged | Records of the batches queued before the interruption |
+| `failed` (the input executor raised) | Unchanged | Records of batches queued before the error, plus one `failed` discovery record |
+
+When the checkpoint isn't advanced, the next crawl starts from the old checkpoint and queues the earlier items
+again. Processing is at-least-once, so output executors should be idempotent (see [Failure handling](#failure-handling)).
+
+### Skipped pipelines
+
+When a vault's pipeline can't run, the worker doesn't crawl it and keeps a vault execution record with
+`status: skipped`, a `status_message` that starts with `Skipped:` and the reason in `error` and `skip_reason`.
+There's **one record per vault and distinct skip condition**. A condition is the reason plus the pipeline state it
+applies to (`skip_marker`: the revision considered and the pipeline's `updated_at`). The record's ID is derived from
+the vault, the reason, the pipeline ID and that marker:
+
+- The first check that finds the condition creates the record (`occurrences: 1`). Its `created_at` is when the
+  condition was first seen.
+- Every later check (each source process checks once per polling interval) updates the same record: it increments
+  `occurrences` and sets `last_checked_at` and `updated_at`. Updates are ETag-conditional and retried; under heavy
+  contention an increment can be lost, so treat `occurrences` as approximate.
+- A new condition, such as another reason or a changed pipeline (a new revision that's still unapproved, an
+  approval, or enabling and disabling the pipeline), starts a new record. The old record stays as history.
+
+The worker resumes processing as soon as the pipeline can run. Skip records expire with the `vault_executions`
+container TTL, counted from their last update, so a record that's still being updated doesn't expire.
+
+| Reason (`skip_reason`) | Cause | Fix |
+|---|---|---|
+| `no_approved_revision` | `PIPELINE_APPROVAL_REQUIRED=true` and the pipeline has never been approved | Approve a revision (`POST /api/pipelines/{id}/approve`) |
+| `pipeline_disabled` | The pipeline's `enabled` flag is `false` | Enable the pipeline, or disable the vault |
+| `declares_input_parameters` | The revision contains `${inputs.<name>}` placeholders | Remove the placeholders; vaults can't supply parameters |
+| `no_input_executor` | The revision has no executor of category `input` | Add an input executor such as `azure_blob_input_discovery` |
+| `invalid_definition` | The revision's YAML can't be parsed or has no executors | Fix and re-approve the pipeline |
 
 ### Locks
 
@@ -129,15 +180,17 @@ The lock prevents two source worker processes, on any replica, from crawling the
 
 | Property | Value |
 |---|---|
-| Container | `vault_exec_locks` (`COSMOS_DB_CONTAINER_VAULT_EXECUTION_LOCKS`) |
+| Container | `vault_exec_locks` (`COSMOS_DB_CONTAINER_VAULT_EXECUTION_LOCKS`), default TTL `-1` (per-item TTL enabled) |
 | Document ID | `pipeline_<pipeline_id>_lock` |
+| Owner | `owner_id`: worker name, host, process ID and a random suffix, unique per process instance. `worker_id` is the readable name. |
 | Acquire | `create_item`. It fails if the document exists. |
-| Stale lock | A lock older than `LOCK_TTL_SECONDS` (300 s) is deleted and re-acquired by the next worker. The document also carries a `ttl` field, but the container has no default TTL configured, so expiry depends on this age check. |
-| Release | Deleted by the owning process after the crawl, but only if its `worker_id` still matches |
+| Renew | During a crawl the owner rewrites the lock (ETag-conditional replace) at most every `LOCK_TTL_SECONDS / 3`, between batches. If the lock was taken over or removed, the crawl stops as `interrupted`. |
+| Stale lock | A lock that hasn't been written for more than `LOCK_TTL_SECONDS` (300 s), judged by the document's server timestamp `_ts`, is taken over with an ETag-conditional replace, so exactly one contender wins. |
+| Expiry | The lock carries `ttl` = `LOCK_TTL_SECONDS`, so Cosmos DB also deletes an abandoned lock. Correctness doesn't depend on TTL: the age check above applies even if TTL deletion is delayed. |
+| Release | Deleted by the owning process after the crawl, ETag-conditional and only if its `owner_id` still matches |
 
-A lock is held only during discovery and queueing, not while the content is processed. Keep
-`LOCK_TTL_SECONDS` longer than your longest crawl. Otherwise another process can treat a running crawl's lock as
-stale and crawl the same pipeline concurrently.
+A lock is held only during discovery and queueing, not while the content is processed. Because the lock is
+renewed between batches, `LOCK_TTL_SECONDS` only needs to exceed the time to list and queue **one** batch.
 
 ### Crawl checkpoints
 
@@ -145,14 +198,9 @@ stale and crawl the same pipeline concurrently.
 |---|---|
 | Container | `vault_crawl_checkpoints` (`COSMOS_DB_CONTAINER_CRAWL_CHECKPOINTS`) |
 | Document ID | `<pipeline_id>_<executor_id>` |
-| Fields | `pipeline_id`, `vault_id`, `executor_id`, `checkpoint_timestamp` (crawl start time, UTC), `worker_id` |
-| Semantics | The first crawl has no checkpoint and discovers everything the executor's filters allow. Later crawls pass the checkpoint, so `azure_blob_input_discovery` returns only blobs modified after it. |
-| API | `GET /api/vaults/crawl-checkpoints/{vault_id}` |
-
-Each source worker process keeps its own schedule in memory, and the lock only prevents *concurrent* crawls. With
-N source processes across all replicas, a vault can be crawled up to N times per polling interval. The second and
-later crawls run from the newer checkpoint, so they're incremental and usually find nothing new. Each of these
-crawls still adds a "No content discovered" record to the vault's execution list.
+| Fields | `pipeline_id`, `vault_id`, `executor_id`, `checkpoint_timestamp` (start time of the last **complete** crawl, UTC), `worker_id`, `pipeline_revision`, and the last crawl's summary: `last_crawl_started_at`, `last_crawl_finished_at`, `last_crawl_status`, `last_crawl_items_queued`, `last_crawl_batches_queued`, `last_crawl_batches_failed`, `last_crawl_error` |
+| Semantics | The first crawl has no checkpoint and discovers everything the executor's filters allow. Later crawls pass the checkpoint, so `azure_blob_input_discovery` returns only blobs modified after it. The document is first written after the first complete crawl. |
+| API | `GET /api/vaults/crawl-checkpoints/{vault_id}` (returns the core fields; the summary fields are in Cosmos DB) |
 
 To **re-crawl everything**, for example after changing the pipeline, delete the vault's checkpoint document from
 `vault_crawl_checkpoints`. This needs Cosmos DB data-plane write access. No API exists for it.
@@ -172,6 +220,7 @@ is a JSON envelope, defined in [`app/models.py`](../contentflow-worker/app/model
     "priority": "normal",
     "pipeline_id": "invoice-extraction_bcc7d2e6",
     "pipeline_name": "invoice-extraction",
+    "pipeline_revision": 3,
     "execution_id": "exec_3fa85f6457b1",
     "vault_id": "195ff154-e468-489f-b7e8-8e5912947fae",
     "content": [
@@ -198,8 +247,13 @@ is a JSON envelope, defined in [`app/models.py`](../contentflow-worker/app/model
 
 - `content` holds the whole batch yielded by the input executor, with all items' identifiers and data, so one message equals one vault execution.
 - `executed_input_executor` tells the processing worker to skip that executor, because it has already run.
+- `pipeline_revision` is the revision whose input executor discovered the batch. The processing worker runs the
+  revision that may run **when it processes** the message and records that revision on the vault execution.
 - `priority` is always `normal`. It's informational only, because Storage queues have no priorities.
-- An `InputSourceTask` type (`input_source_loading`) exists in the model but isn't produced or consumed by the current workers.
+- `retry_count` and `max_retries` are informational. Attempts are counted with the queue's own dequeue count (see
+  [Retries and poison messages](#retries-and-poison-messages)).
+- An `InputSourceTask` type (`input_source_loading`) exists in the model but isn't produced by the current workers.
+  The processing worker dead-letters messages of any other type, and messages it can't parse.
 - Messages are sent without an explicit time-to-live, so the Storage queue default of 7 days applies.
 - A Storage queue message is limited to 64 KiB. Very large discovery batches with rich `data` should use a smaller `batch_size`.
 
@@ -207,23 +261,62 @@ is a JSON envelope, defined in [`app/models.py`](../contentflow-worker/app/model
 
 Each processing worker process ([`app/worker/processing_worker.py`](../contentflow-worker/app/worker/processing_worker.py)) loops:
 
-1. It receives up to `QUEUE_MAX_MESSAGES` (32) messages with a visibility timeout of
+1. It receives up to `QUEUE_MAX_MESSAGES` messages (default **1**, at most 32) with a visibility timeout of
    `QUEUE_VISIBILITY_TIMEOUT_SECONDS` (300 s).
-2. It processes the messages **one at a time**:
-   - It parses the envelope. Messages of other task types are skipped and left on the queue.
-   - It sets the vault execution to `running` (with `started_at` and `processing_worker_id`).
-   - It reads the pipeline document and removes the already-executed input executor from `executors`,
-     `execution_sequence` and `edges`.
-   - It runs the rest of the pipeline on the batch with `PipelineExecutor.execute()`.
-   - On `completed`, it sets the status and saves the output: full content when the vault has
+2. While it holds messages, a **visibility heartbeat** extends every held message (the one in progress and any
+   still waiting) by `QUEUE_VISIBILITY_TIMEOUT_SECONDS` every third of that timeout. No other process receives a
+   message while a live worker holds it, however long the pipeline runs. If the worker stops, messages it hasn't
+   started are made visible again immediately.
+3. It processes the messages **one at a time**:
+   - It parses the envelope. A message that can't be parsed, has another task type or isn't a valid task is
+     [dead-lettered](#retries-and-poison-messages).
+   - It reads the vault execution record. If the record no longer exists (the vault was deleted), the message is
+     deleted. If the record is already `completed`, `failed` or `skipped`, the message is a duplicate and is
+     deleted without running the pipeline again.
+   - It computes the attempt number from the message's dequeue count and fails the execution without running it if
+     the attempts are exhausted.
+   - It reads the pipeline and selects the revision that may run (as the source worker does). If the pipeline is
+     disabled, unapproved or declares `${inputs.*}`, the batch's vault execution is set to `skipped`
+     (`Skipped: …`, with `skip_reason`) and the message is deleted.
+   - It removes the already-executed input executor from `executors`, `execution_sequence` and `edges`. If that
+     executor isn't part of the revision any more (the pipeline changed after discovery), the execution fails with a
+     clear error; the next crawl queues content for the new revision.
+   - It fills `${execution.id}` (the vault execution ID) and `${execution.pipeline_id}` everywhere in the pipeline
+     document, including sub-pipelines defined next to the main pipeline.
+   - It sets the vault execution to `running` (with `started_at`, `attempts`, `pipeline_revision` and
+     `processing_worker_id`).
+   - It runs the rest of the pipeline on the batch with `PipelineExecutor`, on a separate thread bounded by
+     `TASK_TIMEOUT_SECONDS` (600 s). When the time is up the run is cancelled and the execution fails with
+     `Pipeline did not finish within TASK_TIMEOUT_SECONDS`. If the pipeline ignores cancellation (blocking code), the
+     process restarts itself after recording the failure.
+   - On `completed`, it records the status together with the output in one write: full content when the vault has
      `save_execution_output: true`, otherwise only content identifiers. If Cosmos DB rejects the document as too
      large (`413`), each item's `data` is replaced with a note that points to the output executors.
-   - On `failed`, it sets the status and error.
-   - It **deletes the message** once the pipeline completes or fails. A workflow failure is final and isn't retried.
-3. It sleeps `QUEUE_POLL_INTERVAL_SECONDS` (5 s), then receives again.
+   - On a pipeline failure, it records `failed` with the error.
+   - It **deletes the message** once the execution is `completed`, `failed` or `skipped`. A pipeline failure or
+     timeout is final and isn't retried; unexpected errors are retried (below).
+4. When it received messages it polls again immediately; when the queue is empty it waits `QUEUE_POLL_INTERVAL_SECONDS` (5 s).
 
-Vault execution statuses are `pending`, `running`, `completed` and `failed`. Unlike API executions, they have no
-`cancelled` state and no cancel operation.
+Vault execution statuses are `pending`, `running`, `completed`, `failed` and `skipped`. Unlike API executions,
+they have no `cancelled` state and no cancel operation. Besides the API fields, the worker stores `pipeline_revision`,
+`attempts`, `last_error` and `shutdown_releases` on the record in Cosmos DB.
+
+### Retries and poison messages
+
+An **unexpected error** is anything other than a pipeline result, for example a transient Cosmos DB error or a
+pipeline that can't be built. The worker counts attempts with the Storage queue's `dequeue_count`, minus the number
+of times the message was released on worker shutdown.
+
+| Attempt | What happens |
+|---|---|
+| Below `1 + MAX_TASK_RETRIES` (default 4 attempts) | The vault execution goes back to `pending` with `last_error` and a status message such as `Attempt 1 of 4 failed; retrying in 30 s`. The message becomes visible again after a back-off of 30 s, 60 s, 120 s, … (capped at `QUEUE_VISIBILITY_TIMEOUT_SECONDS`). |
+| The last attempt fails | The vault execution is `failed` (`Failed after N attempt(s)`) and the message is dead-lettered. |
+| Received again after the last attempt (for example the process died during it) | The vault execution is `failed` (`Abandoned after N attempt(s)`) without running, and the message is dead-lettered. |
+
+**Dead-lettering** copies the message to a queue named `<STORAGE_WORKER_QUEUE_NAME>-poison` (for example
+`contentflow-execution-requests-poison`) **if that queue exists**, then deletes it from the work queue. The worker
+never creates the poison queue; without it the message is only deleted, and the vault execution record keeps the
+error and the content identifiers. Create the poison queue if you want to inspect or re-queue such messages.
 
 ## Data stores
 
@@ -231,17 +324,19 @@ Vault execution statuses are `pending`, `running`, `completed` and `failed`. Unl
 |---|---|---|---|
 | Cosmos DB | `vaults` | API | Vault definitions |
 | Cosmos DB | `pipelines` | API | Pipeline definitions (the worker reads them) |
-| Cosmos DB | `vault_executions` | Worker | One record per queued batch, plus "no content" and failed-crawl records |
+| Cosmos DB | `vault_executions` | Worker | One record per queued batch, one `skipped` record per vault and distinct skip condition, and at most one failed-discovery record per vault per polling interval |
 | Cosmos DB | `vault_exec_locks` | Worker | Per-pipeline discovery locks |
-| Cosmos DB | `vault_crawl_checkpoints` | Worker | Incremental crawl checkpoints |
+| Cosmos DB | `vault_crawl_checkpoints` | Worker | Incremental crawl checkpoints and last-crawl summaries |
 | Storage queue | `contentflow-execution-requests` | Worker | Discovery → processing hand-off |
+| Storage queue | `contentflow-execution-requests-poison` (optional) | Worker | Dead-lettered messages, only if you create the queue |
 | Blob Storage | `content` | Users, executors | Default source and output container |
 
-All containers are created by the Bicep template with partition key `/id`. Only `pipeline_executions` (the API
-path) has a default TTL (`EXECUTION_RETENTION_DAYS`). **Vault execution records aren't expired automatically.**
-They're deleted when the vault is deleted. Every crawl adds at least one record. With the deployed 60-second default
-interval, that's at least 1,440 records per vault per day. Set `polling_interval_seconds` to what the business
-needs, and plan a cleanup routine for long-running vaults. See [Operations](11-operations.md).
+All containers are created by the Bicep template with partition key `/id`. `pipeline_executions` and
+`vault_executions` have a default TTL of `EXECUTION_RETENTION_DAYS` (90 days by default; `0` disables it), so vault
+execution records expire automatically. They're also deleted when the vault is deleted. `vault_exec_locks` has a
+default TTL of `-1`, which enables the per-document `ttl` the worker sets on locks. Crawls that find nothing add no
+records, so the number of records follows the number of discovered batches rather than the polling interval. See
+[Operations](11-operations.md).
 
 The worker uses the user-assigned managed identity it shares with the API. That identity has a Cosmos DB
 data-plane contributor role (`Cosmos DB SQL Data Contributor`), Storage Blob Data Contributor, Storage Queue Data
@@ -289,6 +384,7 @@ browse. See the [Web UI guide](05-web-ui-guide.md).
 ```mermaid
 sequenceDiagram
     actor Author
+    actor Approver
     participant API
     participant Cosmos as Cosmos DB
     participant SW as Source worker
@@ -297,17 +393,19 @@ sequenceDiagram
     participant Blob as Blob Storage
 
     Author->>API: POST /api/pipelines/ (input discovery + processing + output)
+    Approver->>API: POST /api/pipelines/{id}/approve {revision}
     Author->>API: POST /api/vaults/ {pipeline_id}
     API->>Cosmos: vaults: enabled vault
-    Author->>Blob: upload documents to the watched container/prefix
+    Author->>API: POST /api/vaults/{vault_id}/content (or write to Blob directly)
+    API->>Blob: files into the watched container/prefix
     loop every polling interval
-        SW->>Cosmos: enabled vaults, lock, checkpoint
+        SW->>Cosmos: enabled vaults, approved revision, lock, checkpoint
         SW->>Blob: crawl (modified after checkpoint)
         SW->>Cosmos: vault_executions: pending (batch)
         SW->>Q: ContentProcessingTask (batch)
         SW->>Cosmos: save checkpoint, release lock
     end
-    PW->>Q: receive
+    PW->>Q: receive (visibility renewed while processing)
     PW->>Cosmos: running → completed / failed
     PW->>Blob: outputs (e.g. azure_blob_output)
     Author->>API: GET /api/vaults/executions/{vault_id}
@@ -347,8 +445,15 @@ pipeline:
 ```
 
 For every setting, see the [Executor reference](07-executor-reference.md) and [Pipeline authoring](06-pipeline-authoring.md).
-Don't use `${inputs.*}` or `${execution.*}` placeholders in vault pipelines, because the worker doesn't fill them in.
-Approving the pipeline is good practice, but as explained above, the worker runs the current definition.
+`${execution.id}` (the vault execution ID) and `${execution.pipeline_id}` are filled in, so you can scope output
+paths per batch, for example `path_template: "processed/${execution.id}/"`. Don't use `${inputs.*}` parameters:
+vaults can't supply them, so such a pipeline is skipped.
+
+With `PIPELINE_APPROVAL_REQUIRED=true` (the default), an approver must
+[approve a revision](09-api-reference.md#approve-a-revision) before the vault processes anything; until then the
+vault keeps a `skipped` record (`Skipped: … has no approved revision`) whose `occurrences` and `last_checked_at`
+grow with every check. Later edits create a new draft
+revision; the vault keeps running the approved one until the new revision is approved.
 
 ### 2. Create the vault
 
@@ -366,9 +471,14 @@ az storage blob upload-batch --auth-mode login --account-name <storage-account> 
   --destination content --destination-path invoices/2026-12 --source ./invoices
 ```
 
-The API has no upload endpoint. The web UI's vault view currently has no working upload path, so use Storage
-tools, Azure Data Factory, Event Grid-driven copies, or any producer that writes to the watched location. The
-uploading identity needs **Storage Blob Data Contributor**. In private mode it also needs network access to the storage account.
+To upload a few files through ContentFlow, use `POST /api/vaults/{vault_id}/content` (Author or Operator). It
+writes the files into the container and prefix of the first `azure_blob_input_discovery` executor of the revision
+the vault runs, provided that executor points at this deployment's storage account. The web UI's vault view uses the
+same endpoint. See [Upload content into a vault](09-api-reference.md#upload-content-into-a-vault).
+
+For bulk or automated loads, use Storage tools, Azure Data Factory, Event Grid-driven copies, or any producer that
+writes to the watched location. An identity that writes directly needs **Storage Blob Data Contributor**. In private
+mode it also needs network access to the storage account.
 
 ### 4. Discovery and processing
 
@@ -380,7 +490,10 @@ worker runs the rest of the pipeline on it.
 
 - `GET /api/vaults/executions/{vault_id}?start_date=…&end_date=…` lists status, `status_message`, `error`, the
   `source_worker_id` and `processing_worker_id`, timestamps, `number_of_items` and `content` (identifiers or full output).
-- `GET /api/vaults/crawl-checkpoints/{vault_id}` shows the last crawl time.
+- `GET /api/vaults/crawl-checkpoints/{vault_id}` shows the start time of the last complete crawl. The checkpoint
+  document in Cosmos DB also holds the last crawl's status and counts.
+- Records with status `skipped` mean the pipeline can't run; `last_checked_at` shows the condition still holds (see
+  [Skipped pipelines](#skipped-pipelines)).
 - The web UI's vault executions view presents the same data.
 - For logs and KQL, see [Operations](11-operations.md).
 
@@ -389,11 +502,12 @@ worker runs the rest of the pipeline on it.
 | Action | How | Effect |
 |---|---|---|
 | Pause | `PUT /api/vaults/{id}` `{"enabled": false}` | Dropped from every source worker's schedule at its next refresh. Messages already queued are still processed. |
-| Change processing | Save the pipeline | Applies to the next task processed, including tasks already queued |
-| Change source settings (for example `prefix`) | Save the pipeline | The input executor is re-read from the pipeline on every crawl |
-| Change the polling interval | Save the pipeline, then restart the worker (new revision) | Each source process reads `polling_interval_seconds` once, when it first schedules the pipeline |
+| Stop the pipeline everywhere | Disable the pipeline (`enabled: false`) | No new crawls, and queued tasks are set to `skipped` instead of processed. Each enabled vault keeps one `skipped` record that's updated on every check until you re-enable the pipeline or disable the vault. |
+| Change processing | Save the pipeline, then approve the new revision | Applies to the next task processed after approval, including tasks already queued. With `PIPELINE_APPROVAL_REQUIRED=false` it applies on save. |
+| Change source settings (for example `prefix`) | Save and approve | The input executor is re-read from the approved revision on every crawl |
+| Change the polling interval | Save and approve | Applies from the next scheduled run; no worker restart needed |
 | Re-process everything | Delete the checkpoint document | The next crawl is a full crawl |
-| Delete | `DELETE /api/vaults/{id}` (Admin) | Deletes the vault, its `vault_executions` and its checkpoints. Processed outputs and source content in storage remain. A pipeline can't be deleted while a vault references it (`409`). |
+| Delete | `DELETE /api/vaults/{id}` (Admin) | Deletes the vault, its `vault_executions` and its checkpoints. Messages already queued for it are dropped without processing because their records no longer exist. Processed outputs and source content in storage remain. A pipeline can't be deleted while a vault references it (`409`). |
 
 ## Scaling and tuning
 
@@ -401,31 +515,35 @@ worker runs the rest of the pipeline on it.
 
 | Property | Value |
 |---|---|
-| Replicas | Minimum 1, or `ZONE_REDUNDANT_MIN_REPLICAS` (default 3) with zone redundancy. Maximum is max(minimum, 3). |
-| Scale rule | The template's HTTP scaler (10 concurrent requests). The worker receives no user traffic, so in practice it runs at its **minimum** replica count. |
+| Replicas | Minimum 1, or `ZONE_REDUNDANT_MIN_REPLICAS` (default 3) with zone redundancy. Maximum `WORKER_MAX_REPLICAS` (default 5), never below the minimum. |
+| Scale rule | KEDA Azure Queue Storage scaler on `contentflow-execution-requests` (`vault-task-queue`), authenticated with the user-assigned managed identity: one replica per `WORKER_QUEUE_LENGTH_PER_REPLICA` (default 20) queued messages, between the minimum and maximum |
 | Resources | 2 vCPU and 4 GiB per replica, shared by all worker processes |
 | Parallelism | Replicas × `NUM_PROCESSING_WORKERS` concurrent batches. Each processing process handles one message at a time. |
 
-To scale on backlog, add an Azure Queue Storage (KEDA) scale rule on `contentflow-execution-requests` to the
-worker container app. This is a customization that isn't in the template. Make it in
-[`infra/bicep/main.bicep`](../infra/bicep/main.bicep) so `azd provision` doesn't revert it. Often the limiting
-factor is model throughput (`AI_MODEL_CAPACITY` and related settings) rather than worker CPU.
+Each source process takes part in discovery, but the shared schedule and the lock keep it to one crawl per vault per
+polling interval, so more replicas add processing capacity without adding crawls. When the backlog drains and
+replicas scale in, in-flight batches get `SHUTDOWN_GRACE_SECONDS` to finish and are otherwise released back to the
+queue without consuming an attempt. Set `WORKER_QUEUE_LENGTH_PER_REPLICA` near `NUM_PROCESSING_WORKERS` × the number
+of batches one process finishes in the time you're willing to wait. Often the limiting factor is model throughput
+(`AI_MODEL_CAPACITY` and related settings) rather than worker CPU.
 
 ### Settings
 
 | Setting | Code default | Deployed | Guidance |
 |---|---|---|---|
-| `NUM_PROCESSING_WORKERS` | 0 | 4 | Raise for throughput if CPU and memory allow. Each process loads the library and executors. |
-| `NUM_SOURCE_WORKERS` | 1 | 2 | 1–2 is enough. More processes don't speed up a single vault (it's locked), and they add redundant incremental crawls. |
-| `QUEUE_MAX_MESSAGES` | 32 | 32 | Messages in a batch are processed sequentially under one visibility timeout. For long AI pipelines, lower it (for example 1–4) so `QUEUE_MAX_MESSAGES × typical batch time < QUEUE_VISIBILITY_TIMEOUT_SECONDS`. Otherwise messages become visible again before they're processed and run twice. |
-| `QUEUE_VISIBILITY_TIMEOUT_SECONDS` | 300 | 300 | Must exceed the processing time of everything received in one batch. It's also the retry delay after an unexpected error. |
-| `QUEUE_POLL_INTERVAL_SECONDS` | 5 | 5 | Idle polling interval, and the pause between batches |
+| `PIPELINE_APPROVAL_REQUIRED` | `true` | `true` | Environment variable only (not read from App Configuration). `true` runs only approved revisions; `false` runs the current `yaml`. Keep it the same as the API's setting. |
+| `NUM_PROCESSING_WORKERS` | 4 | 4 | Raise for throughput if CPU and memory allow. Each process loads the library and executors. |
+| `NUM_SOURCE_WORKERS` | 1 | 2 | 1–2 per replica is enough. More processes don't add crawls (one per vault per interval) or speed up a single vault. |
+| `QUEUE_MAX_MESSAGES` | 1 | 1 | Messages received per poll per processing process (1–32). Held messages stay invisible until processed, so values above 1 only help with many very short batches and can leave other processes idle. |
+| `QUEUE_VISIBILITY_TIMEOUT_SECONDS` | 300 | 300 | Renewed every third of this value while a message is held, so it doesn't have to exceed the processing time. It's how long a message stays hidden after a process dies, and it caps the retry back-off. |
+| `QUEUE_POLL_INTERVAL_SECONDS` | 5 | 5 | Wait after an empty poll. A process that received work polls again immediately. |
 | `DEFAULT_POLLING_INTERVAL_SECONDS` | 300 | 60 | Used when the input executor has no `polling_interval_seconds` |
 | `SCHEDULER_SLEEP_INTERVAL_SECONDS` | 5 | 5 | How often source workers check schedules and refresh the vault list |
-| `LOCK_TTL_SECONDS` | 300 | 300 | Must exceed your longest crawl |
-| `MAX_TASK_RETRIES` | 3 | 3 | Written to each message as `max_retries`. See the note below. |
-| `TASK_TIMEOUT_SECONDS` | 600 | 600 | **Not enforced** by the current worker. Use executor `timeout_secs` settings to bound work. |
-| Input executor `batch_size` / `max_results` | executor-specific | – | Batch size determines items per message and per vault execution. Keep messages under 64 KiB. |
+| `LOCK_TTL_SECONDS` | 300 | 300 | Lock age after which it's treated as stale, and the lock document's `ttl`. Must exceed the time to list and queue one batch. |
+| `MAX_TASK_RETRIES` | 3 | 3 | Retries after an unexpected processing error; a message is attempted at most `1 + MAX_TASK_RETRIES` times |
+| `TASK_TIMEOUT_SECONDS` | 600 | 600 | Maximum pipeline run time for one batch. Applies to vault processing only; API executions use the pipeline's `timeout`. |
+| `SHUTDOWN_GRACE_SECONDS` | 20 | 20 | Time an in-flight batch may keep running after a shutdown signal before it's cancelled and released. Keep it well below the 120 s termination grace period. |
+| Input executor `batch_size` / `max_results` | executor-specific | – | Batch size determines items per message and per vault execution. Keep messages under 64 KiB, and size batches so one batch finishes within `TASK_TIMEOUT_SECONDS`. |
 
 See the [Configuration reference](12-configuration-reference.md#worker-settings) for all worker settings and how App Configuration overrides them.
 
@@ -437,21 +555,22 @@ deterministic path and file templates and `overwrite_existing: true`.
 | Failure | What happens | Operator action |
 |---|---|---|
 | Executor or workflow failure | Vault execution `failed` with the error. The message is deleted, with no automatic retry. | Fix the pipeline or data, then re-crawl (reset the checkpoint) or re-upload the content |
-| Unexpected exception during processing (for example a transient Cosmos DB error) | Vault execution set to `failed`. The message **isn't deleted** and is processed again after the visibility timeout. | Usually self-healing. See the retry note below. |
-| Processing takes longer than the visibility timeout | The message becomes visible again, and another process may run the same batch. The first process's later delete fails and is logged. | Lower `QUEUE_MAX_MESSAGES` or raise `QUEUE_VISIBILITY_TIMEOUT_SECONDS` |
-| Worker process crashes | The engine restarts it within about 30 seconds. Its in-flight messages reappear after the visibility timeout. | Check the logs for the cause, such as out-of-memory |
-| Replica shutdown, scale-in or new revision | Processes stop at the next safe point. Unfinished messages reappear after the visibility timeout. | None |
-| Crawl error | A `failed` vault execution with the error. The checkpoint isn't advanced, so the next interval retries from the same point. | Check the source permissions and settings |
-| Crawl interrupted by shutdown | The loop stops early, but the checkpoint **is** advanced to the crawl start time, so undiscovered items older than that can be skipped | After an interrupted crawl, reset the checkpoint if completeness matters |
-| Lock holder dies | The lock is treated as stale after `LOCK_TTL_SECONDS` | None |
-| Queue send fails | The vault execution is marked `failed` | Check the queue and RBAC |
+| Pipeline exceeds `TASK_TIMEOUT_SECONDS` | The run is cancelled, the vault execution is `failed` with a timeout error and the message is deleted. A run that ignores cancellation also restarts its worker process. | Use smaller batches, raise the timeout, or bound executors with their `timeout_secs` settings |
+| Pipeline can't run (disabled, unapproved, `${inputs.*}`) | No crawl; one `skipped` record per vault and condition, updated on every check; queued tasks are set to `skipped` and their messages deleted | Approve or enable the pipeline, or disable the vault |
+| Unexpected exception during processing (for example a transient Cosmos DB error) | Vault execution back to `pending` with `last_error`; retried after a back-off, up to `1 + MAX_TASK_RETRIES` attempts, then `failed` and dead-lettered | Usually self-healing. Inspect the poison queue (if created) for exhausted messages. |
+| Long-running batch | The visibility heartbeat keeps the message hidden, so no other process runs it | None |
+| Worker process crashes | The engine restarts it within about 30 seconds. Its messages reappear after the visibility timeout (300 s) and the attempt counts towards the retry limit. | Check the logs for the cause, such as out-of-memory |
+| Replica shutdown, scale-in or new revision | In-flight batches get `SHUTDOWN_GRACE_SECONDS`; unfinished ones are released immediately and set back to `pending` without consuming an attempt. Crawls stop as `interrupted`. | None |
+| Duplicate delivery of a finished batch | The message is deleted without running the pipeline again | None |
+| Crawl error | One `failed` discovery record per polling interval. The checkpoint isn't advanced, so the next crawl retries from the same point. | Check the source permissions and settings |
+| Crawl interrupted (shutdown or lock lost) | The crawl stops; the checkpoint isn't advanced, so the next crawl covers the remaining items (and re-queues the ones already queued) | None |
+| Lock holder dies | The lock is taken over once it's older than `LOCK_TTL_SECONDS`; Cosmos DB also deletes it through its `ttl` | None |
+| Queue send fails | The batch's vault execution is marked `failed` and the checkpoint isn't advanced, so the next crawl queues the batch again | Check the queue and RBAC |
 | Output too large for Cosmos DB | Item `data` is replaced with a note, and the record is saved | Use output executors for large results. Set `save_execution_output: false`. |
+| Vault deleted with messages still queued | The messages are dropped because their records no longer exist | None |
 
-> [!WARNING]
-> **Retry limit.** The worker checks `retry_count >= max_retries`, but it never increments `retry_count`. A message
-> that keeps raising an *unexpected* exception is therefore retried after every visibility timeout until it succeeds or
-> the message expires (7 days by default). Workflow failures aren't affected because they delete the message. Monitor
-> the queue length and message age, and remove poison messages manually if needed. See [Operations](11-operations.md).
+Monitor the queue length and the age of the oldest message; a growing backlog means the worker needs more
+replicas or processes, or that pipelines are slow. See [Operations](11-operations.md).
 
 ## Related documents
 

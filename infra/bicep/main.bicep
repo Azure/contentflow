@@ -652,12 +652,14 @@ var workerSettings = {
   API_PORT: '${workerContainerAppTargetPort}'
   QUEUE_POLL_INTERVAL_SECONDS: '5'
   QUEUE_VISIBILITY_TIMEOUT_SECONDS: '300'
-  QUEUE_MAX_MESSAGES: '32'
+  QUEUE_MAX_MESSAGES: '1'
   MAX_TASK_RETRIES: '3'
   TASK_TIMEOUT_SECONDS: '600'
   DEFAULT_POLLING_INTERVAL_SECONDS: '60'
   SCHEDULER_SLEEP_INTERVAL_SECONDS: '5'
   LOCK_TTL_SECONDS: '300'
+  // In-flight work may finish on scale-in before being released; keep below terminationGracePeriodSeconds (120)
+  SHUTDOWN_GRACE_SECONDS: '90'
 }
 
 // Governance settings are environment-only (never read from App Configuration)
