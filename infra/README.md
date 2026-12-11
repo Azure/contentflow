@@ -46,8 +46,7 @@ infra/
 └── scripts/
     ├── deployment_prereqs.py        # preprovision: validates mode inputs, generates the jumpbox password
     ├── entra_app_registrations.py   # pre/postprovision: Entra app registrations, roles, redirect URIs
-    ├── finalize_deployment.py       # postdeploy: first deployment re-provisions to apply replicas and probes
-    └── *.sh                         # legacy scripts (only post-deploy-api.sh is wired, and it only prints a message)
+    └── finalize_deployment.py       # postdeploy: first deployment re-provisions to apply replicas and probes
 ```
 
 Hooks are wired in [`azure.yaml`](../azure.yaml); see [What `azd up` does](../docs/03-deployment-guide.md#what-azd-up-does).

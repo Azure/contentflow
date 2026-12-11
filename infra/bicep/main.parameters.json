@@ -176,6 +176,12 @@
     "zoneRedundantMinReplicas": {
       "value": "${ZONE_REDUNDANT_MIN_REPLICAS=3}"
     },
+    "workerMaxReplicas": {
+      "value": "${WORKER_MAX_REPLICAS=5}"
+    },
+    "workerQueueLengthPerReplica": {
+      "value": "${WORKER_QUEUE_LENGTH_PER_REPLICA=20}"
+    },
     "enableContainerAppsAuth": {
       "value": "${ENABLE_CONTAINER_APPS_AUTH=true}"
     },

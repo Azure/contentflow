@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "4527367096468114360"
+      "templateHash": "7723751245954607854"
     }
   },
   "parameters": {
@@ -540,6 +540,22 @@
         "description": "Minimum replicas of the API and web apps (and worker) when zone redundancy is enabled (one per zone)"
       }
     },
+    "workerMaxReplicas": {
+      "type": "int",
+      "defaultValue": 5,
+      "minValue": 1,
+      "metadata": {
+        "description": "Maximum worker replicas; the worker scales out with the length of the vault task queue"
+      }
+    },
+    "workerQueueLengthPerReplica": {
+      "type": "int",
+      "defaultValue": 20,
+      "minValue": 1,
+      "metadata": {
+        "description": "Queued vault tasks per worker replica before the worker scales out"
+      }
+    },
     "enableContainerAppsAuth": {
       "type": "bool",
       "defaultValue": true,
@@ -644,6 +660,12 @@
       "SCHEDULER_SLEEP_INTERVAL_SECONDS": "5",
       "LOCK_TTL_SECONDS": "300"
     },
+    "workerGovernanceEnvironmentVariables": [
+      {
+        "name": "PIPELINE_APPROVAL_REQUIRED",
+        "value": "[string(parameters('pipelineApprovalRequired'))]"
+      }
+    ],
     "privateEndpointDefinitions": "[if(variables('isPrivate'), createArray(createObject('name', format('pe-{0}-blob', variables('storageAccountName')), 'resourceId', resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), 'groupId', 'blob', 'zone', 'blob'), createObject('name', format('pe-{0}-queue', variables('storageAccountName')), 'resourceId', resourceId('Microsoft.Storage/storageAccounts', variables('storageAccountName')), 'groupId', 'queue', 'zone', 'queue'), createObject('name', format('pe-{0}', variables('cosmosAccountName')), 'resourceId', resourceId('Microsoft.DocumentDB/databaseAccounts', variables('cosmosAccountName')), 'groupId', 'Sql', 'zone', 'cosmos'), createObject('name', format('pe-{0}', variables('appConfigStoreName')), 'resourceId', resourceId('Microsoft.AppConfiguration/configurationStores', variables('appConfigStoreName')), 'groupId', 'configurationStores', 'zone', 'appConfig'), createObject('name', format('pe-{0}', variables('keyVaultName')), 'resourceId', resourceId('Microsoft.KeyVault/vaults', variables('keyVaultName')), 'groupId', 'vault', 'zone', 'keyVault'), createObject('name', format('pe-{0}', variables('containerRegistryName')), 'resourceId', resourceId('Microsoft.ContainerRegistry/registries', variables('containerRegistryName')), 'groupId', 'registry', 'zone', 'containerRegistry')), createArray())]",
     "apiAllowedClientAppIds": "[join(map(filter(concat(createArray(parameters('entraWebClientId')), split(parameters('authAllowedClientAppIds'), ',')), lambda('id', not(empty(trim(lambdaVariables('id')))))), lambda('id', trim(lambdaVariables('id')))), ',')]",
     "entraApiScope": "[format('api://{0}/user_impersonation', parameters('entraApiClientId'))]",
@@ -5012,7 +5034,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "13201826575752228692"
+              "templateHash": "445927729141812956"
             }
           },
           "parameters": {
@@ -5078,6 +5100,15 @@
                   },
                   "disableLocalAuth": {
                     "value": false
+                  },
+                  "roleAssignments": {
+                    "copy": [
+                      {
+                        "name": "value",
+                        "count": "[length(parameters('roleAssignedManagedIdentityPrincipalIds'))]",
+                        "input": "[createObject('principalId', parameters('roleAssignedManagedIdentityPrincipalIds')[copyIndex('value')], 'principalType', 'ServicePrincipal', 'roleDefinitionIdOrName', 'Monitoring Metrics Publisher')]"
+                      }
+                    ]
                   }
                 },
                 "template": {
@@ -13904,7 +13935,7 @@
               {
                 "name": "value",
                 "count": "[length(parameters('cosmosDBContainerNames'))]",
-                "input": "[union(parameters('cosmosDBContainerNames')[copyIndex('value')], if(and(equals(parameters('cosmosDBContainerNames')[copyIndex('value')].name, 'pipeline_executions'), greater(parameters('executionRetentionDays'), 0)), createObject('defaultTtl', mul(parameters('executionRetentionDays'), 86400)), createObject()))]"
+                "input": "[union(parameters('cosmosDBContainerNames')[copyIndex('value')], if(and(contains(createArray('pipeline_executions', 'vault_executions'), parameters('cosmosDBContainerNames')[copyIndex('value')].name), greater(parameters('executionRetentionDays'), 0)), createObject('defaultTtl', mul(parameters('executionRetentionDays'), 86400)), createObject()), if(equals(parameters('cosmosDBContainerNames')[copyIndex('value')].name, 'vault_exec_locks'), createObject('defaultTtl', -1), createObject()))]"
               }
             ]
           },
@@ -45183,7 +45214,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "11914594621194856242"
+              "templateHash": "6431550597439877476"
             }
           },
           "parameters": {
@@ -45298,6 +45329,13 @@
               "minValue": 1,
               "metadata": {
                 "description": "Maximum number of replicas."
+              }
+            },
+            "scaleRules": {
+              "type": "array",
+              "defaultValue": [],
+              "metadata": {
+                "description": "Custom scale rules (for example an azureQueue rule). Empty uses an HTTP concurrency rule when maxReplicas > minReplicas."
               }
             },
             "authConfig": {
@@ -45454,7 +45492,7 @@
                     "value": {
                       "minReplicas": "[if(empty(parameters('image')), 0, parameters('minReplicas'))]",
                       "maxReplicas": "[parameters('maxReplicas')]",
-                      "rules": "[if(greater(parameters('maxReplicas'), parameters('minReplicas')), createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))), createArray())]"
+                      "rules": "[if(not(empty(parameters('scaleRules'))), parameters('scaleRules'), if(greater(parameters('maxReplicas'), parameters('minReplicas')), createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))), createArray()))]"
                     }
                   }
                 },
@@ -47056,10 +47094,23 @@
             "value": "[variables('minReplicas')]"
           },
           "maxReplicas": {
-            "value": "[max(variables('minReplicas'), 3)]"
+            "value": "[max(variables('minReplicas'), parameters('workerMaxReplicas'))]"
+          },
+          "scaleRules": {
+            "value": [
+              {
+                "name": "vault-task-queue",
+                "azureQueue": {
+                  "accountName": "[variables('storageAccountName')]",
+                  "queueName": "[parameters('workerQueueName')]",
+                  "queueLength": "[parameters('workerQueueLengthPerReplica')]",
+                  "identity": "[reference('userAssignedIdentity').outputs.resourceId.value]"
+                }
+              }
+            ]
           },
           "environmentVariables": {
-            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_KEY_VAULT_URL', 'value', reference('keyVault').outputs.vaultUri.value), createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)), map(items(union(createObject('COSMOS_DB_ENDPOINT', reference('cosmos').outputs.cosmosEndpoint.value, 'COSMOS_DB_NAME', parameters('cosmosDbName'), 'BLOB_STORAGE_ACCOUNT_NAME', variables('storageAccountName'), 'BLOB_STORAGE_CONTAINER_NAME', parameters('docsContainerName'), 'STORAGE_ACCOUNT_WORKER_QUEUE_URL', reference('storage').outputs.primaryQueueEndpoint.value, 'STORAGE_WORKER_QUEUE_NAME', parameters('workerQueueName')), variables('workerSettings'))), lambda('s', createObject('name', lambdaVariables('s').key, 'value', lambdaVariables('s').value))))]"
+            "value": "[concat(createArray(createObject('name', 'AZURE_APP_CONFIG_ENDPOINT', 'value', reference('appConfigStore').outputs.endpoint.value), createObject('name', 'APPLICATIONINSIGHTS_CONNECTION_STRING', 'value', if(not(empty(parameters('existingAppInsightsId'))), reference(parameters('existingAppInsightsId'), '2020-02-02').ConnectionString, if(variables('shouldCreateAppInsights'), reference('appInsights').outputs.connectionString.value, ''))), createObject('name', 'AZURE_CLIENT_ID', 'value', reference('userAssignedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AZURE_KEY_VAULT_URL', 'value', reference('keyVault').outputs.vaultUri.value), createObject('name', 'AZURE_OPENAI_ENDPOINT', 'value', reference('aiFoundry').outputs.openAIEndpoint.value), createObject('name', 'AZURE_OPENAI_DEPLOYMENT_NAME', 'value', reference('aiFoundry').outputs.chatModelDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_ENDPOINT', 'value', reference('aiFoundry').outputs.contentUnderstandingEndpoint.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_MODEL', 'value', reference('aiFoundry').outputs.cuCompletionModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_COMPLETION_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuCompletionDeploymentName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_MODEL', 'value', reference('aiFoundry').outputs.cuEmbeddingModelName.value), createObject('name', 'AZURE_CONTENT_UNDERSTANDING_EMBEDDING_DEPLOYMENT', 'value', reference('aiFoundry').outputs.cuEmbeddingDeploymentName.value)), map(items(union(createObject('COSMOS_DB_ENDPOINT', reference('cosmos').outputs.cosmosEndpoint.value, 'COSMOS_DB_NAME', parameters('cosmosDbName'), 'BLOB_STORAGE_ACCOUNT_NAME', variables('storageAccountName'), 'BLOB_STORAGE_CONTAINER_NAME', parameters('docsContainerName'), 'STORAGE_ACCOUNT_WORKER_QUEUE_URL', reference('storage').outputs.primaryQueueEndpoint.value, 'STORAGE_WORKER_QUEUE_NAME', parameters('workerQueueName')), variables('workerSettings'))), lambda('s', createObject('name', lambdaVariables('s').key, 'value', lambdaVariables('s').value))), variables('workerGovernanceEnvironmentVariables'))]"
           },
           "tags": {
             "value": "[union(variables('tags'), createObject('azd-service-name', 'worker'))]"
@@ -47073,7 +47124,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "11914594621194856242"
+              "templateHash": "6431550597439877476"
             }
           },
           "parameters": {
@@ -47188,6 +47239,13 @@
               "minValue": 1,
               "metadata": {
                 "description": "Maximum number of replicas."
+              }
+            },
+            "scaleRules": {
+              "type": "array",
+              "defaultValue": [],
+              "metadata": {
+                "description": "Custom scale rules (for example an azureQueue rule). Empty uses an HTTP concurrency rule when maxReplicas > minReplicas."
               }
             },
             "authConfig": {
@@ -47344,7 +47402,7 @@
                     "value": {
                       "minReplicas": "[if(empty(parameters('image')), 0, parameters('minReplicas'))]",
                       "maxReplicas": "[parameters('maxReplicas')]",
-                      "rules": "[if(greater(parameters('maxReplicas'), parameters('minReplicas')), createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))), createArray())]"
+                      "rules": "[if(not(empty(parameters('scaleRules'))), parameters('scaleRules'), if(greater(parameters('maxReplicas'), parameters('minReplicas')), createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))), createArray()))]"
                     }
                   }
                 },
@@ -48987,7 +49045,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.44.1.10279",
-              "templateHash": "11914594621194856242"
+              "templateHash": "6431550597439877476"
             }
           },
           "parameters": {
@@ -49102,6 +49160,13 @@
               "minValue": 1,
               "metadata": {
                 "description": "Maximum number of replicas."
+              }
+            },
+            "scaleRules": {
+              "type": "array",
+              "defaultValue": [],
+              "metadata": {
+                "description": "Custom scale rules (for example an azureQueue rule). Empty uses an HTTP concurrency rule when maxReplicas > minReplicas."
               }
             },
             "authConfig": {
@@ -49258,7 +49323,7 @@
                     "value": {
                       "minReplicas": "[if(empty(parameters('image')), 0, parameters('minReplicas'))]",
                       "maxReplicas": "[parameters('maxReplicas')]",
-                      "rules": "[if(greater(parameters('maxReplicas'), parameters('minReplicas')), createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))), createArray())]"
+                      "rules": "[if(not(empty(parameters('scaleRules'))), parameters('scaleRules'), if(greater(parameters('maxReplicas'), parameters('minReplicas')), createArray(createObject('name', 'http-scaler', 'http', createObject('metadata', createObject('concurrentRequests', '10')))), createArray()))]"
                     }
                   }
                 },

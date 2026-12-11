@@ -44,11 +44,12 @@ jobs:
         working-directory: contentflow-api
         run: pytest -q
 
-      - name: Worker import check
+      - name: Worker tests
         working-directory: contentflow-worker
         run: |
           pip install -r requirements.txt
           python -c "import app.engine, app.queue_client"
+          pytest -q
 
       - name: Dependency vulnerability audit
         run: |
@@ -88,8 +89,8 @@ jobs:
         run: |
           az bicep install
           az bicep build --file infra/bicep/main.bicep --stdout > /dev/null
-      - name: Entra hook syntax check
-        run: python3 -m py_compile infra/scripts/entra_app_registrations.py
+      - name: Deployment hook syntax check
+        run: python3 -m py_compile infra/scripts/*.py
 
   dependency-review:
     name: Dependency review

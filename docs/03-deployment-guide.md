@@ -121,11 +121,6 @@ flowchart TD
 | deploy | azd | Builds the three images with ACR Tasks and updates the container apps |
 | postdeploy | [`finalize_deployment.py`](../infra/scripts/finalize_deployment.py) | On the first deployment the apps were created with a placeholder image, zero replicas and no probes; this runs `azd provision` once to apply replicas and health probes |
 
-> [!NOTE]
-> The shell scripts `pre-provision.sh`, `post-provision.sh`, `pre-deploy.sh` and `post-deploy.sh` in
-> `infra/scripts/` are not wired into `azure.yaml` and don't run. `post-deploy-api.sh` runs after the API
-> deployment and only prints a message.
-
 ## Basic mode
 
 ### 1. Get the code and create an environment

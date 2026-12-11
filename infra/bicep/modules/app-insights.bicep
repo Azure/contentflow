@@ -21,6 +21,11 @@ module applicationInsights 'br/public:avm/res/insights/component:0.6.0' = {
     workspaceResourceId: logAnalyticsResourceId
     tags: tags
     disableLocalAuth: false
+    roleAssignments: [for principalId in roleAssignedManagedIdentityPrincipalIds: {
+      principalId: principalId
+      principalType: 'ServicePrincipal'
+      roleDefinitionIdOrName: 'Monitoring Metrics Publisher'
+    }]
   }
 }
 

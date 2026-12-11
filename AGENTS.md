@@ -356,9 +356,7 @@ infra/
 └── scripts/               # Deployment and management scripts
     ├── deployment_prereqs.py      # preprovision: deployment mode validation, jumpbox password
     ├── entra_app_registrations.py # pre/postprovision: Entra app registrations
-    ├── post-deploy-api.sh         # API post-deployment configuration
-    ├── post-deploy-worker.sh      # Worker post-deployment configuration
-    └── ...
+    └── finalize_deployment.py     # postdeploy: first deployment re-provisions to apply replicas and probes
 ```
 
 **Deployment Modes:**

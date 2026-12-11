@@ -22,11 +22,6 @@ services:
       path: ./Dockerfile
       context: ..
       remoteBuild: true
-    hooks:
-      postdeploy:
-        shell: sh
-        run: ../infra/scripts/post-deploy-api.sh
-        continueOnError: false
 
   # ContentFlow Worker - Container App
   worker:

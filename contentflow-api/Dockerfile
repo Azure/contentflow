@@ -20,6 +20,17 @@ COPY contentflow-lib /app/contentflow-lib
 WORKDIR /app/contentflow-lib
 RUN pip install --no-cache-dir -e .
 
+# Headless Chromium for the web_scraper executor (Playwright), in a shared path readable by the non-root user.
+# libatomic1 is required by Playwright's bundled Node driver on Debian 13.
+# Build with --build-arg INSTALL_BROWSER=false to skip it when web scraping isn't used.
+ARG INSTALL_BROWSER=true
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN if [ "$INSTALL_BROWSER" = "true" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+        && python -m playwright install --with-deps --only-shell chromium \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+
 # Switch to API directory
 WORKDIR /app/contentflow-api
 

@@ -246,6 +246,14 @@ param cosmosZoneRedundant string = ''
 @minValue(2)
 param zoneRedundantMinReplicas int = 3
 
+@description('Maximum worker replicas; the worker scales out with the length of the vault task queue')
+@minValue(1)
+param workerMaxReplicas int = 5
+
+@description('Queued vault tasks per worker replica before the worker scales out')
+@minValue(1)
+param workerQueueLengthPerReplica int = 20
+
 @description('Enable Container Apps built-in authentication (EasyAuth): Entra ID token validation for the API and sign-in for the web app')
 param enableContainerAppsAuth bool = true
 
@@ -573,8 +581,11 @@ module cosmos 'modules/cosmos.bicep' = {
     location: location
     cosmosAccountName: cosmosAccountName
     cosmosDbName: cosmosDbName
+    // pipeline_executions and vault_executions expire after the retention period; vault_exec_locks enables per-item
+    // TTL (defaultTtl -1) so stale locks expire by their own ttl field
     cosmosDBContainerNames: [for container in cosmosDBContainerNames: union(container,
-      container.name == 'pipeline_executions' && executionRetentionDays > 0 ? { defaultTtl: executionRetentionDays * 86400 } : {})]
+      contains(['pipeline_executions', 'vault_executions'], container.name) && executionRetentionDays > 0 ? { defaultTtl: executionRetentionDays * 86400 } : {},
+      container.name == 'vault_exec_locks' ? { defaultTtl: -1 } : {})]
     cosmosDBDataContributorPrincipalIds: !empty(principalId) ? [userAssignedIdentity.outputs.principalId, principalId] : [userAssignedIdentity.outputs.principalId]
     zoneRedundant: empty(cosmosZoneRedundant) ? enableZoneRedundancy : cosmosZoneRedundant == 'true'
     publicNetworkAccess: publicNetworkAccess
@@ -639,6 +650,11 @@ var workerSettings = {
   SCHEDULER_SLEEP_INTERVAL_SECONDS: '5'
   LOCK_TTL_SECONDS: '300'
 }
+
+// Governance settings are environment-only (never read from App Configuration)
+var workerGovernanceEnvironmentVariables = [
+  { name: 'PIPELINE_APPROVAL_REQUIRED', value: string(pipelineApprovalRequired) }
+]
 
 var apiSettingsEnvironmentVariables = map(items(union(commonSettings, apiSettings)), s => { name: s.key, value: s.value })
 var workerSettingsEnvironmentVariables = map(items(union(commonSettings, workerSettings)), s => { name: s.key, value: s.value })
@@ -1018,7 +1034,6 @@ module apiContainerApp 'modules/container-app.bicep' = {
     tags: union(tags, { 'azd-service-name': 'api' })
   }
   dependsOn: [
-    containerRegistry
     // Private mode: the registry and dependencies are only reachable through their private endpoints
     privateEndpoints
     containerAppsPrivateDns
@@ -1043,7 +1058,19 @@ module workerContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
     cpuCores: 2
     memoryInGB: '4Gi'
     minReplicas: minReplicas
-    maxReplicas: max(minReplicas, 3)
+    maxReplicas: max(minReplicas, workerMaxReplicas)
+    // Scale processing capacity with the backlog of vault tasks (KEDA azure-queue scaler, managed identity)
+    scaleRules: [
+      {
+        name: 'vault-task-queue'
+        azureQueue: {
+          accountName: storageAccountName
+          queueName: workerQueueName
+          queueLength: workerQueueLengthPerReplica
+          identity: userAssignedIdentity.outputs.resourceId
+        }
+      }
+    ]
     environmentVariables: concat([
       {
         name: 'AZURE_APP_CONFIG_ENDPOINT'
@@ -1057,11 +1084,10 @@ module workerContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
         name: 'AZURE_CLIENT_ID'
         value: userAssignedIdentity.outputs.clientId
       }
-    ], aiModelEnvironmentVariables, workerSettingsEnvironmentVariables)
+    ], aiModelEnvironmentVariables, workerSettingsEnvironmentVariables, workerGovernanceEnvironmentVariables)
     tags: union(tags, { 'azd-service-name': 'worker' })
   }
   dependsOn: [
-    containerRegistry
     // Private mode: the registry and dependencies are only reachable through their private endpoints
     privateEndpoints
     containerAppsPrivateDns
@@ -1098,7 +1124,6 @@ module webContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
     tags: union(tags, { 'azd-service-name': 'web' })
   }
   dependsOn: [
-    containerRegistry
     // Private mode: the registry and dependencies are only reachable through their private endpoints
     privateEndpoints
     containerAppsPrivateDns

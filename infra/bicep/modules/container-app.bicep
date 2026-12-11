@@ -53,6 +53,9 @@ param minReplicas int = 1
 @minValue(1)
 param maxReplicas int = 2
 
+@description('Custom scale rules (for example an azureQueue rule). Empty uses an HTTP concurrency rule when maxReplicas > minReplicas.')
+param scaleRules array = []
+
 @description('Optional Container Apps authentication (authConfig) settings. Empty disables platform authentication.')
 param authConfig object = {}
 
@@ -158,7 +161,7 @@ module containerApp 'br:mcr.microsoft.com/bicep/avm/res/app/container-app:0.19.0
       // No replicas until an application image is deployed: the placeholder cannot pass activation on the app's port
       minReplicas: empty(image) ? 0 : minReplicas
       maxReplicas: maxReplicas
-      rules: maxReplicas > minReplicas ? [
+      rules: !empty(scaleRules) ? scaleRules : (maxReplicas > minReplicas ? [
         {
           name: 'http-scaler'
           http: {
@@ -167,7 +170,7 @@ module containerApp 'br:mcr.microsoft.com/bicep/avm/res/app/container-app:0.19.0
             }
           }
         }
-      ] : []
+      ] : [])
     }
   }
 }
