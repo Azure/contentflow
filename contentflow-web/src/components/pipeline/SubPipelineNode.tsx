@@ -1,5 +1,4 @@
-import { memo } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useReactFlow, type NodeProps } from "@xyflow/react";
 import type { PipelineNode } from "@/types/components";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -7,12 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Workflow, ExternalLink, X } from "lucide-react";
 
 
-export const SubPipelineNode = ({ data }: NodeProps<PipelineNode>) => {
-  const { label, config, selectedPipelineId, availablePipelines, onDelete, selectedPipelineName } = data;
+export const SubPipelineNode = ({ id, data }: NodeProps<PipelineNode>) => {
+  const { label, config, selectedPipelineId, availablePipelines } = data;
+  const { deleteElements } = useReactFlow();
 
   // Find the selected pipeline
-  const selectedPipeline = availablePipelines.find((p: any) => p.id === selectedPipelineId);
-  const executorCount = selectedPipeline ? selectedPipeline.nodes.length : 0;
+  const selectedPipeline = (availablePipelines ?? []).find((p) => p.id === selectedPipelineId);
+  const selectedNodes = selectedPipeline?.nodes ?? [];
+  const executorCount = selectedNodes.length;
 
   return (
     <Card className="shadow-lg hover:shadow-xl transition-all duration-300 border-2 border-secondary/30 min-w-[260px] relative group">
@@ -33,10 +34,12 @@ export const SubPipelineNode = ({ data }: NodeProps<PipelineNode>) => {
       <Button
         variant="ghost"
         size="icon"
+        aria-label="Delete executor"
+        title="Delete executor"
         className="absolute -top-2 -right-2 h-6 w-6 rounded-full bg-destructive/90 hover:bg-destructive text-white opacity-0 group-hover:opacity-100 transition-opacity z-10"
         onClick={(e) => {
           e.stopPropagation();
-          onDelete?.();
+          deleteElements({ nodes: [{ id }] });
         }}
       >
         <X className="h-3 w-3" />
@@ -83,9 +86,9 @@ export const SubPipelineNode = ({ data }: NodeProps<PipelineNode>) => {
               )}
               {executorCount > 0 && (
                 <div className="flex flex-wrap gap-1 mt-2">
-                  {selectedPipeline.nodes.slice(0, 3).map((node: any) => (
+                  {selectedNodes.slice(0, 3).map((node) => (
                     <Badge key={node.id} variant="secondary" className="text-[10px] px-1.5 py-0.5">
-                      {node.data.label}
+                      {node.data?.label ?? node.id}
                     </Badge>
                   ))}
                   {executorCount > 3 && (

@@ -27,8 +27,12 @@ import type { ExecutorWithUI } from "@/lib/executorUiMapper";
 export interface StepDefinition {
   id: string;
   type: string;
-  settings?: Record<string, any>;
+  settings?: Record<string, unknown>;
 }
+
+/** Text shown in an input for a setting value. */
+const asText = (value: unknown): string =>
+  value === undefined || value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
 
 interface StepListEditorProps {
   steps: StepDefinition[];
@@ -59,8 +63,8 @@ function StepSettingField({
 }: {
   settingKey: string;
   setting: ExecutorSetting;
-  value: any;
-  onChange: (key: string, value: any) => void;
+  value: unknown;
+  onChange: (key: string, value: unknown) => void;
 }) {
   const fieldId = `step-field-${settingKey}`;
 
@@ -101,7 +105,7 @@ function StepSettingField({
         <div className="space-y-0.5">
           {labelEl}
           <Select
-            value={value?.toString() || ""}
+            value={asText(value)}
             onValueChange={(val) => onChange(settingKey, val)}
           >
             <SelectTrigger className="h-8 text-sm">
@@ -125,9 +129,9 @@ function StepSettingField({
           <Input
             id={fieldId}
             type="number"
-            value={value ?? ""}
+            value={asText(value)}
             onChange={(e) =>
-              onChange(settingKey, e.target.value ? Number(e.target.value) : "")
+              onChange(settingKey, e.target.value.trim() === "" ? undefined : Number(e.target.value))
             }
             min={setting.min}
             max={setting.max ?? undefined}
@@ -144,7 +148,7 @@ function StepSettingField({
           {labelEl}
           <Textarea
             id={fieldId}
-            value={value || ""}
+            value={asText(value)}
             onChange={(e) => onChange(settingKey, e.target.value)}
             placeholder={setting.placeholder || setting.description}
             rows={2}
@@ -160,7 +164,7 @@ function StepSettingField({
           {labelEl}
           <Input
             id={fieldId}
-            value={value || ""}
+            value={asText(value)}
             onChange={(e) => onChange(settingKey, e.target.value)}
             placeholder={setting.placeholder || setting.description}
             className="h-8 text-sm"
@@ -187,7 +191,7 @@ function StepCard({
   const settingsSchema = executorDef?.settings_schema;
   const hasSettings = settingsSchema && Object.keys(settingsSchema).length > 0;
 
-  const handleSettingChange = (key: string, value: any) => {
+  const handleSettingChange = (key: string, value: unknown) => {
     const newSettings = { ...step.settings, [key]: value };
     onUpdate(index, { ...step, settings: newSettings });
   };

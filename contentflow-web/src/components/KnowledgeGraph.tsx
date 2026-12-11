@@ -162,10 +162,22 @@ export const KnowledgeGraph = () => {
   return (
     <>
       <div className="container mx-auto px-6 py-12">
+        <div
+          role="note"
+          className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          data-testid="knowledge-graph-preview-banner"
+        >
+          <strong>Preview with sample data.</strong> This explorer shows built-in example graphs. It is not connected
+          to your pipelines, vaults or storage, and edits stay in this browser tab. Use the knowledge graph executors to
+          build graphs from your documents; their results appear in each execution's Result tab.
+        </div>
         <div className="mb-8">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h1 className="font-display text-4xl font-bold mb-2 text-foreground">Knowledge Graph</h1>
+              <h1 className="font-display text-4xl font-bold mb-2 text-foreground flex items-center gap-3">
+                Knowledge Graph
+                <Badge variant="outline" className="text-xs">Preview</Badge>
+              </h1>
               <p className="text-muted-foreground">{selectedTemplate.description}</p>
             </div>
             <div className="min-w-[280px]">

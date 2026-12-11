@@ -80,8 +80,8 @@
   --shadow-lg: 0 8px 32px hsl(225 60% 25% / 0.12);
   --shadow-glow: 0 0 24px hsl(190 70% 50% / 0.3);
 
-  --font-sans: Inter, system-ui, sans-serif;
-  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-sans: "Inter Variable", Inter, system-ui, sans-serif;
+  --font-display: "Space Grotesk Variable", "Space Grotesk", system-ui, sans-serif;
 
   --animate-accordion-down: accordion-down 0.2s ease-out;
   --animate-accordion-up: accordion-up 0.2s ease-out;

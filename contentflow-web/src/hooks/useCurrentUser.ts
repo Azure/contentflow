@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { apiClient } from "@/lib/api/apiClient";
+import type { Pipeline } from "@/types/components";
 
 export type ContentFlowRole =
   | "ContentFlow.Reader"
@@ -20,7 +21,19 @@ export interface CurrentUser {
     pipeline_approval_required: boolean;
     self_approval_allowed: boolean;
   };
+  /** Request limits of the deployment (absent on older APIs) */
+  limits?: {
+    upload_max_file_bytes: number;
+    upload_max_files: number;
+    execution_max_content_items: number;
+  };
 }
+
+/**
+ * The author of a pipeline's current revision, as the API determines it for separation of duties.
+ */
+export const revisionAuthor = (pipeline?: Pick<Pipeline, "updated_by" | "created_by"> | null): string | null =>
+  pipeline?.updated_by || pipeline?.created_by || null;
 
 /** The signed-in caller as seen by the API (identity, app roles, deployment features). */
 export function useCurrentUser() {
@@ -36,5 +49,12 @@ export function useCurrentUser() {
     return userRoles.includes("ContentFlow.Admin") || roles.some((role) => userRoles.includes(role));
   };
 
-  return { ...query, user: query.data, hasRole };
+  /** True when the API would reject this user's approval of the pipeline's current revision. */
+  const isBlockedBySeparationOfDuties = (pipeline?: Pick<Pipeline, "updated_by" | "created_by"> | null): boolean => {
+    if (!query.data || query.data.features.self_approval_allowed) return false;
+    const author = revisionAuthor(pipeline);
+    return !!author && author === query.data.object_id;
+  };
+
+  return { ...query, user: query.data, hasRole, isBlockedBySeparationOfDuties };
 }

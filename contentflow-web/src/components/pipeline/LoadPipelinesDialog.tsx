@@ -29,6 +29,8 @@ interface LoadPipelinesDialogProps {
   pipelines: Pipeline[];
   onLoad: (pipeline: Pipeline) => void;
   onDelete: (pipelineId: string) => void;
+  /** Deleting a pipeline requires ContentFlow.Admin. */
+  canDelete: boolean;
 }
 
 export const LoadPipelinesDialog = ({
@@ -37,6 +39,7 @@ export const LoadPipelinesDialog = ({
   pipelines,
   onLoad,
   onDelete,
+  canDelete,
 }: LoadPipelinesDialogProps) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -44,7 +47,7 @@ export const LoadPipelinesDialog = ({
   const filteredPipelines = pipelines.filter(
     (pipeline) =>
       pipeline.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      pipeline.description.toLowerCase().includes(searchQuery.toLowerCase())
+      (pipeline.description ?? "").toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const handleLoad = (pipeline: Pipeline) => {
@@ -145,30 +148,34 @@ export const LoadPipelinesDialog = ({
                                 {formatDate(pipeline.updated_at)}
                               </span>
                             )}
-                            {pipeline.nodes && (
-                              <span>
-                                {pipeline.nodes.length} node{pipeline.nodes.length !== 1 ? "s" : ""}
-                              </span>
-                            )}
-                            {pipeline.edges && (
-                              <span>
-                                {pipeline.edges.length} connection{pipeline.edges.length !== 1 ? "s" : ""}
-                              </span>
-                            )}
+                            {pipeline.revision && <span>Revision {pipeline.revision}</span>}
+                            {pipeline.version && <span>Version {pipeline.version}</span>}
+                            <span>
+                              {pipeline.approved_revision
+                                ? pipeline.approved_revision === pipeline.revision
+                                  ? "Approved"
+                                  : `Revision ${pipeline.approved_revision} approved`
+                                : "Not approved"}
+                            </span>
+                            {pipeline.enabled === false && <span>Disabled</span>}
                           </div>
                         </div>
 
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDeleteConfirmId(pipeline.id);
-                          }}
-                          className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
+                        {canDelete && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Delete ${pipeline.name}`}
+                            title="Delete pipeline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteConfirmId(pipeline.id);
+                            }}
+                            className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        )}
                       </div>
                     </Card>
                   ))}
@@ -185,7 +192,8 @@ export const LoadPipelinesDialog = ({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Pipeline</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete this pipeline? This action cannot be undone.
+              Are you sure you want to delete this pipeline? This action cannot be undone. Its execution
+              records and result artifacts are kept until the retention period ends.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

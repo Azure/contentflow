@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Footer } from "@/components/Footer";
+import { AppNavBar } from "@/components/AppNavBar";
 import { 
   FileText, 
   Brain, 
@@ -12,12 +13,9 @@ import {
   Search, 
   ArrowRight,
   Sparkles,
-  BookOpen,
-  Mail,
-  Image as ImageIcon,
 } from "lucide-react";
 import { TemplatePreviewDialog } from "@/components/templates/TemplatePreviewDialog";
-import { PipelineTemplate } from "@/types/pipeline";
+import type { PipelineTemplate } from "@/types/components";
 import { pipelineTemplates } from "@/data/pipelineTemplates";
 
 export default function Templates() {
@@ -41,15 +39,16 @@ export default function Templates() {
   });
 
   const handleUseTemplate = (template: PipelineTemplate) => {
-    // Store template in localStorage to load in pipeline builder
-    localStorage.setItem("selectedTemplate", JSON.stringify(template));
+    // The pipeline builder looks the template up by id
+    localStorage.setItem("selectedTemplateId", template.id);
     navigate("/?view=pipeline");
   };
 
   return (
     <div className="min-h-screen bg-background pb-12">
+      <AppNavBar />
       {/* Header */}
-      <div className="border-b border-border bg-card/50 backdrop-blur-lg">
+      <div className="border-b border-border bg-card/50 backdrop-blur-lg pt-20">
         <div className="container mx-auto px-6 py-8">
           <div className="flex items-start justify-between mb-6">
             <div>
@@ -57,7 +56,9 @@ export default function Templates() {
                 Pipeline Templates
               </h1>
               <p className="text-muted-foreground text-lg">
-                Pre-built pipelines ready to use in your projects
+                Pre-built pipelines. Most run on a default deployment: they read from{" "}
+                <code className="text-sm">inbox/&lt;template-id&gt;/</code> and write to{" "}
+                <code className="text-sm">output/&lt;template-id&gt;/</code> in the <code className="text-sm">content</code> container.
               </p>
             </div>
             <Button onClick={() => navigate("/?view=pipeline")}>
@@ -175,9 +176,21 @@ const TemplateCard = ({ template, onPreview, onUse }: TemplateCardProps) => {
         </div>
       </div>
 
-      <p className="text-sm text-muted-foreground mb-4 line-clamp-2">
+      <p className="text-sm text-muted-foreground mb-3 line-clamp-2">
         {template.description}
       </p>
+
+      <div className="mb-4">
+        {template.requires && template.requires.length > 0 ? (
+          <Badge variant="outline" className="text-xs border-amber-400 text-amber-800" title="Not provisioned by a default deployment">
+            Requires: {template.requires.join(", ")}
+          </Badge>
+        ) : (
+          <Badge variant="outline" className="text-xs border-green-500 text-green-700">
+            Runs on a default deployment
+          </Badge>
+        )}
+      </div>
 
       <div className="flex items-center justify-between pt-4 border-t border-border">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">

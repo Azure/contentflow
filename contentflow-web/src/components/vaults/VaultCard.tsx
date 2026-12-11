@@ -6,6 +6,7 @@ import {
   Settings,
   Trash2,
   Eye,
+  Upload,
 } from "lucide-react";
 
 import type { Vault } from "@/types/components";
@@ -15,6 +16,11 @@ interface VaultCardProps {
   onView: (vaultId: string) => void;
   onEdit: (vaultId: string) => void;
   onDelete: (vaultId: string) => void;
+  onUpload: (vaultId: string) => void;
+  /** Role-based permissions of the signed-in user */
+  canEdit: boolean;
+  canDelete: boolean;
+  canUpload: boolean;
 }
 
 export const VaultCard = ({
@@ -22,6 +28,10 @@ export const VaultCard = ({
   onView,
   onEdit,
   onDelete,
+  onUpload,
+  canEdit,
+  canDelete,
+  canUpload,
 }: VaultCardProps) => {
   const formatDate = (date: Date) => {
     return new Intl.DateTimeFormat("en-US", {
@@ -39,30 +49,36 @@ export const VaultCard = ({
             <Folder className="w-6 h-6 text-white" />
           </div>
           <div>
-            <h3 className="text-xl font-semibold mb-1">{vault.name?.length > 18 ? vault.name.slice(0, 18) + "..." : vault.name}</h3>
+            <h3 className="text-xl font-semibold mb-1" title={vault.name}>{vault.name?.length > 18 ? vault.name.slice(0, 18) + "..." : vault.name}</h3>
             <h6 className="text-[0.625rem] text-muted-foreground mb-1">ID: {vault.id}</h6>
             {/* <p className="text-sm text-muted-foreground line-clamp-2">
               {vault.description}
             </p> */}
           </div>
         </div>
-        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-          <Button
-            size="icon"
-            variant="ghost"
-            onClick={() => onEdit(vault.id)}
-            title="Edit vault"
-          >
-            <Settings className="w-4 h-4" />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            onClick={() => onDelete(vault.id)}
-            title="Delete vault"
-          >
-            <Trash2 className="w-4 h-4 text-destructive" />
-          </Button>
+        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+          {canEdit && (
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => onEdit(vault.id)}
+              title="Edit vault"
+              aria-label={`Edit ${vault.name}`}
+            >
+              <Settings className="w-4 h-4" />
+            </Button>
+          )}
+          {canDelete && (
+            <Button
+              size="icon"
+              variant="ghost"
+              onClick={() => onDelete(vault.id)}
+              title="Delete vault"
+              aria-label={`Delete ${vault.name}`}
+            >
+              <Trash2 className="w-4 h-4 text-destructive" />
+            </Button>
+          )}
         </div>
       </div>
 
@@ -102,6 +118,12 @@ export const VaultCard = ({
           <Eye className="w-4 h-4" />
           View Executions
         </Button>
+        {canUpload && (
+          <Button variant="outline" className="gap-2" onClick={() => onUpload(vault.id)} title="Upload documents to the vault's source">
+            <Upload className="w-4 h-4" />
+            Upload
+          </Button>
+        )}
       </div>
     </Card>
   );

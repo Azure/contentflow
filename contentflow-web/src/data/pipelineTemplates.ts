@@ -1,23 +1,28 @@
-import { PipelineTemplate } from "@/types/pipeline";
+import type { PipelineTemplate, TemplateEdge, TemplateNode } from "@/types/components";
 import { load } from "js-yaml";
 import type { PipelineYamlFormat } from "@/lib/pipelineYamlConverter";
 
-// Helper function to create pipeline from YAML
-function createPipelineFromYaml(yamlString: string): { nodes: any[]; edges: any[] } {
-  const data = load(yamlString) as PipelineYamlFormat;
-  const { pipeline } = data;
+/**
+ * Templates ship with the web app. They run on a default deployment unless `requires` lists extra
+ * services: inputs are read from `inbox/<template-id>/` and results written to
+ * `output/<template-id>/` in the deployment's `content` container (`${BLOB_STORAGE_ACCOUNT_NAME}`),
+ * and AI steps use the deployment's Azure OpenAI and Content Understanding endpoints.
+ */
 
-  // Convert executors to nodes (simplified for template purposes)
-  const nodes = (pipeline.executors || []).map((executor) => ({
+// Executors and connections for the template preview (the builder loads `yaml` itself)
+function createPipelineFromYaml(yamlString: string): { nodes: TemplateNode[]; edges: TemplateEdge[] } {
+  const { pipeline } = load(yamlString) as PipelineYamlFormat;
+
+  const nodes: TemplateNode[] = (pipeline.executors || []).map((executor) => ({
     id: executor.id,
     type: executor.type === "subpipeline" ? "subpipeline" : "executor",
     position: executor.position || { x: 0, y: 0 },
     data: {
-      label: executor.name,
+      label: executor.name || executor.id,
       executor: {
         id: executor.type,
         type: executor.type,
-        name: executor.name,
+        name: executor.name || executor.type,
       },
       config: {
         name: executor.name,
@@ -27,93 +32,118 @@ function createPipelineFromYaml(yamlString: string): { nodes: any[]; edges: any[
     },
   }));
 
-  // Convert edges
-  const edges: any[] = [];
-  const edgeMap = new Map<string, boolean>();
-
-  (pipeline.edges || []).forEach((edgeDef, index) => {
-    const from = edgeDef.from;
-    const to = edgeDef.to;
-
-    // Handle parallel edges: from -> [to1, to2, to3]
-    if (typeof from === "string" && Array.isArray(to)) {
-      to.forEach((target) => {
-        const edgeKey = `${from}->${target}`;
-        if (!edgeMap.has(edgeKey)) {
-          edges.push({
-            id: `${from}-${target}`,
-            source: from,
-            target: target,
-          });
-          edgeMap.set(edgeKey, true);
+  const edges: TemplateEdge[] = [];
+  const seen = new Set<string>();
+  (pipeline.edges || []).forEach((edgeDef) => {
+    const sources = Array.isArray(edgeDef.from) ? edgeDef.from : [edgeDef.from];
+    const targets = (Array.isArray(edgeDef.to) ? edgeDef.to : [edgeDef.to]).map((t) =>
+      typeof t === "string" ? t : t.target
+    );
+    sources.forEach((source) =>
+      targets.forEach((target) => {
+        const key = `${source}->${target}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          edges.push({ id: `${source}-${target}`, source, target });
         }
-      });
-    }
-    // Handle join edges: [from1, from2] -> to
-    else if (Array.isArray(from) && typeof to === "string") {
-      from.forEach((source) => {
-        const edgeKey = `${source}->${to}`;
-        if (!edgeMap.has(edgeKey)) {
-          edges.push({
-            id: `${source}-${to}`,
-            source: source,
-            target: to,
-          });
-          edgeMap.set(edgeKey, true);
-        }
-      });
-    }
-    // Handle sequential edge: from -> to
-    else if (typeof from === "string" && typeof to === "string") {
-      const edgeKey = `${from}->${to}`;
-      if (!edgeMap.has(edgeKey)) {
-        edges.push({
-          id: `${from}-${to}`,
-          source: from,
-          target: to,
-        });
-        edgeMap.set(edgeKey, true);
-      }
-    }
+      })
+    );
   });
 
   return { nodes, edges };
 }
 
-// Template 1: PDF Document Extraction with Azure Document Intelligence
+// Template: Extract Selected PDFs (documents chosen in the Execute dialog)
+const selectedDocumentsYaml = `
+pipeline:
+  name: "Extract Selected PDFs"
+  description: "Extract and chunk the PDF documents you choose or upload in the Execute dialog, and save the results"
+  executors:
+    - id: blob-content-retrieval-1
+      name: "Retrieve Content"
+      type: azure_blob_content_retriever
+      position: { x: 250, y: 50 }
+      description: "Download each document to a temporary file"
+      settings:
+        use_temp_file_for_content: true
+        temp_folder: "/tmp/contentflow"
+
+    - id: pdf-extractor-1
+      name: "PDF Extraction"
+      type: pdf_extractor
+      position: { x: 250, y: 200 }
+      description: "Extract text and pages with PyMuPDF (no Azure service needed)"
+      settings:
+        output_field: pdf_output
+
+    - id: chunker-1
+      name: "Smart Chunking"
+      type: recursive_text_chunker
+      position: { x: 250, y: 350 }
+      description: "Split text into semantic chunks"
+      settings:
+        chunk_size: 1000
+        chunk_overlap: 200
+        input_field: pdf_output.text
+        output_field: chunks
+
+    - id: blob-output-1
+      name: "Save Results"
+      type: azure_blob_output
+      position: { x: 250, y: 500 }
+      description: "Save results under output/selected-documents/ in the deployment's content container"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/selected-documents/{year}/{month}/{day}/"
+
+  edges:
+    - from: blob-content-retrieval-1
+      to: pdf-extractor-1
+      type: sequential
+    - from: pdf-extractor-1
+      to: chunker-1
+      type: sequential
+    - from: chunker-1
+      to: blob-output-1
+      type: sequential
+`;
+
+// Template: PDF Document Extraction (PyMuPDF)
 const pdfExtractionYaml = `
 pipeline:
   name: "PDF Document Extraction"
-  description: "Extract text, tables, and images from PDF documents using Azure Document Intelligence"
+  description: "Discover PDFs in Blob Storage, extract their text with the PDF extractor (PyMuPDF), chunk it and save the results"
   executors:
     - id: blob-discovery-1
-      name: "Azure Blob Input Discovery"
+      name: "Discover Documents"
       type: azure_blob_input_discovery
       position: { x: 250, y: 50 }
-      description: "Discover PDF files from Azure Blob Storage"
+      description: "Discover PDF files under inbox/pdf-extraction/ in the deployment's content container"
       settings:
-        file_extensions: ".pdf"
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
         blob_container_name: "content"
-        max_depth: 3
+        prefix: "inbox/pdf-extraction/"
+        file_extensions: ".pdf"
         max_results: 25
 
     - id: blob-content-retrieval-1
-      name: "Azure Blob Content Retrieval"
+      name: "Retrieve Content"
       type: azure_blob_content_retriever
       position: { x: 250, y: 200 }
-      description: "Retrieve files from Azure Blob Storage"
+      description: "Download each document to a temporary file"
       settings:
         use_temp_file_for_content: true
-        
-    - id: doc-intel-1
-      name: "Document Intelligence"
-      type: azure_document_intelligence_extractor
+        temp_folder: "/tmp/contentflow"
+
+    - id: pdf-extractor-1
+      name: "PDF Extraction"
+      type: pdf_extractor
       position: { x: 250, y: 350 }
-      description: "Extract content using Azure Document Intelligence"
+      description: "Extract text and pages with PyMuPDF (no Azure service needed)"
       settings:
-        model_id: "prebuilt-layout"
-        output_format: "markdown"
-        
+        output_field: pdf_output
+
     - id: chunker-1
       name: "Smart Chunking"
       type: recursive_text_chunker
@@ -122,23 +152,27 @@ pipeline:
       settings:
         chunk_size: 1000
         chunk_overlap: 200
-        input_field: doc_intell_output.text
+        input_field: pdf_output.text
         output_field: chunks
-        
+
     - id: blob-output-1
       name: "Save Results"
       type: azure_blob_output
       position: { x: 250, y: 650 }
-      description: "Save extracted content to blob storage"
-      
+      description: "Save results under output/pdf-extraction/ in the deployment's content container"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/pdf-extraction/{year}/{month}/{day}/"
+
   edges:
     - from: blob-discovery-1
       to: blob-content-retrieval-1
       type: sequential
     - from: blob-content-retrieval-1
-      to: doc-intel-1
+      to: pdf-extractor-1
       type: sequential
-    - from: doc-intel-1
+    - from: pdf-extractor-1
       to: chunker-1
       type: sequential
     - from: chunker-1
@@ -150,104 +184,89 @@ pipeline:
 const articleSummarizationYaml = `
 pipeline:
   name: "Article Summarization"
-  description: "Automatically summarize articles and extract key points using AI"
+  description: "Summarize articles and extract key entities with Azure Content Understanding and Azure OpenAI"
   executors:
     - id: blob-discovery-1
       name: "Discover Articles"
       type: azure_blob_input_discovery
       position: { x: 250, y: 50 }
-      description: "Discover article documents from Azure Blob Storage"
+      description: "Discover documents under inbox/article-summarization/ in the deployment's content container"
       settings:
-        file_extensions: ".pdf,.docx,.txt"
-        max_depth: 1
-        max_results: 5
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
         blob_container_name: "content"
-    
+        prefix: "inbox/article-summarization/"
+        file_extensions: ".pdf,.docx,.txt"
+        max_results: 25
+
     - id: blob-content-retrieval-1
       name: "Retrieve Articles"
       type: azure_blob_content_retriever
       position: { x: 250, y: 200 }
-      description: "Retrieve articles from Azure Blob Storage"
+      description: "Download each document to a temporary file"
       settings:
         use_temp_file_for_content: true
-        
+        temp_folder: "/tmp/contentflow"
+
     - id: content-understanding-1
       name: "Content Extraction"
       type: azure_content_understanding_extractor
       position: { x: 250, y: 350 }
-      description: "Extract content with Azure Content Understanding"
+      description: "Extract content with Azure Content Understanding (the deployment's AI Foundry resource)"
       settings:
         analyzer_id: "prebuilt-documentSearch"
-        output_content_format: "markdown"
         output_field: content_understanding_result
         content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
-    
+
     - id: field_mapper-1
-      name: Content Understanding Output Mapper
+      name: "Content Understanding Output Mapper"
       type: field_mapper
       position: { x: 250, y: 500 }
-      description: Rename, move, and remap fields within Content items for standardization and compatibility
+      description: "Copy the extracted markdown to the 'text' field"
       settings:
-        enabled: true
-        fail_pipeline_on_error: true
-        debug_mode: false
         mappings: |-
           {
-          "content_understanding_result.result.contents.markdown": "markdown"
+            "content_understanding_result.result.contents.markdown": "text"
           }
-        object_mappings: ''
         copy_mode: copy
-        create_nested: false
-        overwrite_existing: true
-        template_fields: true
-        nested_delimiter: .
         list_handling: concatenate
-        join_separator: '---'
-        merge_filter_empty: true
 
     - id: summarizer-1
       name: "AI Summarization"
       type: text_summarizer
-      position: { x: 110, y: 650 }
-      description: "Generate concise summary"
+      position: { x: 100, y: 650 }
+      description: "Generate a concise summary with the deployment's default model"
       settings:
         summary_length: "medium"
         summary_style: "bullet_points"
-        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
-        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
-        input_field: "markdown"
+        input_field: "text"
         output_field: "summary"
-        
+
     - id: entity-1
       name: "Key Points Extraction"
       type: entity_extractor
       position: { x: 400, y: 650 }
       description: "Extract main entities and concepts"
       settings:
-        entity_types: "person, organization, location, concept, event"
-        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
-        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
-        input_field: "markdown"
+        entity_types: "person,organization,location,concept,event"
+        input_field: "text"
         output_field: "entities"
 
-    - id: "fan_in_aggregator-1"
+    - id: fan_in_aggregator-1
       name: "Results Aggregator"
-      type: "fan_in_aggregator"
-      position: { x: 250, y: 850 }
-      description: |
-        "Aggregate results from multiple parallel branches by merging content items based on canonical 
-        IDs. Must always be used as the joining executor after parallel (fan-out) execution branches."
-      settings:
-        enabled: true
-        fail_pipeline_on_error: true
-        debug_mode: false
-        
+      type: fan_in_aggregator
+      position: { x: 250, y: 800 }
+      description: "Merge the results of the parallel branches by content ID"
+
     - id: blob-output-1
       name: "Save Results"
       type: azure_blob_output
-      position: { x: 250, y: 1000 }
-      description: "Save summaries and entities"
-      
+      position: { x: 250, y: 950 }
+      description: "Save summaries and entities under output/article-summarization/"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/article-summarization/{year}/{month}/{day}/"
+
   edges:
     - from: blob-discovery-1
       to: blob-content-retrieval-1
@@ -259,7 +278,7 @@ pipeline:
       to: field_mapper-1
       type: sequential
     - from: field_mapper-1
-      to: [entity-1, summarizer-1]
+      to: [summarizer-1, entity-1]
       type: parallel
     - from: [summarizer-1, entity-1]
       to: fan_in_aggregator-1
@@ -274,80 +293,73 @@ pipeline:
 const entityMappingYaml = `
 pipeline:
   name: "Entity & Knowledge Mapping"
-  description: "Extract entities and build knowledge graphs with relationship detection"
+  description: "Extract entities and their context from documents with Azure Content Understanding and Azure OpenAI"
   executors:
     - id: blob-discovery-1
-      name: "Discover Content"
+      name: "Discover Documents"
       type: azure_blob_input_discovery
       position: { x: 250, y: 50 }
-      description: "Discover documents from Azure Blob Storage"
+      description: "Discover documents under inbox/entity-mapping/ in the deployment's content container"
       settings:
-        file_extensions: ".pdf,.docx"
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
         blob_container_name: "content"
-        max_depth: 1
-        max_results: 5
-    
+        prefix: "inbox/entity-mapping/"
+        file_extensions: ".pdf,.docx"
+        max_results: 25
+
     - id: blob-content-retrieval-1
       name: "Retrieve Content"
       type: azure_blob_content_retriever
       position: { x: 250, y: 200 }
-      description: "Retrieve content from Azure Blob Storage"
+      description: "Download each document to a temporary file"
       settings:
         use_temp_file_for_content: true
+        temp_folder: "/tmp/contentflow"
 
     - id: content-understanding-1
       name: "Content Extraction"
       type: azure_content_understanding_extractor
       position: { x: 250, y: 350 }
-      description: "Extract content with Azure Content Understanding"
+      description: "Extract content with Azure Content Understanding (the deployment's AI Foundry resource)"
       settings:
         analyzer_id: "prebuilt-documentSearch"
-        output_content_format: "markdown"
         output_field: content_understanding_result
         content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
-    
+
     - id: field_mapper-1
-      name: Content Understanding Output Mapper
+      name: "Content Understanding Output Mapper"
       type: field_mapper
       position: { x: 250, y: 500 }
-      description: Rename, move, and remap fields within Content items for standardization and compatibility
+      description: "Copy the extracted markdown to the 'text' field"
       settings:
-        enabled: true
-        fail_pipeline_on_error: true
-        debug_mode: false
         mappings: |-
           {
-          "content_understanding_result.result.contents.markdown": "markdown"
+            "content_understanding_result.result.contents.markdown": "text"
           }
-        object_mappings: ''
         copy_mode: copy
-        create_nested: false
-        overwrite_existing: true
-        template_fields: true
-        nested_delimiter: .
         list_handling: concatenate
-        join_separator: '---'
-        merge_filter_empty: true
-        
+
     - id: entity-1
       name: "Entity Extraction"
       type: entity_extractor
       position: { x: 250, y: 650 }
-      description: "Identify entities and relationships"
+      description: "Identify entities and their context"
       settings:
-        entity_types: "person, organization, location, concept, event"
+        entity_types: "person,organization,location,concept,event"
         include_context: true
-        endpoint: "\${AZURE_OPENAI_ENDPOINT}"
-        deployment_name: "\${AZURE_OPENAI_DEPLOYMENT_NAME}"
-        input_field: "markdown"
+        input_field: "text"
         output_field: "entities"
-        
+
     - id: blob-output-1
-      name: "Write to Blob Storage"
+      name: "Save Results"
       type: azure_blob_output
       position: { x: 250, y: 800 }
-      description: "Save entities and knowledge graph data"
-      
+      description: "Save entities under output/entity-mapping/"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/entity-mapping/{year}/{month}/{day}/"
+
   edges:
     - from: blob-discovery-1
       to: blob-content-retrieval-1
@@ -438,65 +450,64 @@ pipeline:
 const imageAnalysisYaml = `
 pipeline:
   name: "Image & Visual Content Analysis"
-  description: "Demonstrates text extraction from images and analyzing of visual content using Azure Document Intelligence and Azure Content Understanding"
+  description: "Extract text from images with Azure Document Intelligence and analyze them with Azure Content Understanding. Requires an Azure AI Document Intelligence endpoint."
   executors:
     - id: blob-discovery-1
       name: "Discover Images"
       type: azure_blob_input_discovery
       position: { x: 250, y: 50 }
-      description: "Discover images from Azure Blob Storage"
+      description: "Discover documents under inbox/image-content-extraction/ in the deployment's content container"
       settings:
-        file_extensions: ".jpg,.jpeg,.png,.tiff"
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
         blob_container_name: "content"
-        max_depth: 1
-        max_results: 5
-    
+        prefix: "inbox/image-content-extraction/"
+        file_extensions: ".jpg,.jpeg,.png,.tiff"
+        max_results: 25
+
     - id: blob-content-retrieval-1
       name: "Retrieve Content"
       type: azure_blob_content_retriever
       position: { x: 250, y: 200 }
-      description: "Retrieve content from Azure Blob Storage"
+      description: "Download each document to a temporary file"
       settings:
         use_temp_file_for_content: true
-        
+        temp_folder: "/tmp/contentflow"
+
     - id: doc-intel-1
-      name: "OCR Processing using Azure Document Intelligence"
+      name: "OCR with Azure Document Intelligence"
       type: azure_document_intelligence_extractor
       position: { x: 100, y: 350 }
-      description: "Extract text from images"
+      description: "Extract text from images. Set the endpoint of your Document Intelligence (or AI services) resource."
       settings:
         model_id: "prebuilt-read"
-        doc_intelligence_endpoint: "https://<foundry-resource>.cognitiveservices.azure.com/"
-        
+        doc_intelligence_endpoint: "https://<document-intelligence-resource>.cognitiveservices.azure.com/"
+
     - id: content-understanding-1
-      name: "Visual Analysis using Azure Content Understanding"
+      name: "Content Extraction"
       type: azure_content_understanding_extractor
       position: { x: 400, y: 350 }
-      description: "Analyze visual content"
+      description: "Extract content with Azure Content Understanding (the deployment's AI Foundry resource)"
       settings:
         analyzer_id: "prebuilt-layout"
-        output_content_format: "markdown"
         output_field: content_understanding_result
         content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
-        
-    - id: "fan_in_aggregator-1"
+
+    - id: fan_in_aggregator-1
       name: "Results Aggregator"
-      type: "fan_in_aggregator"
+      type: fan_in_aggregator
       position: { x: 250, y: 500 }
-      description: |
-        "Aggregate results from multiple parallel branches by merging content items based on canonical 
-        IDs. Must always be used as the joining executor after parallel (fan-out) execution branches."
-      settings:
-        enabled: true
-        fail_pipeline_on_error: true
-        debug_mode: false
-      
+      description: "Merge the results of the parallel branches by content ID"
+
     - id: blob-output-1
       name: "Save Results"
       type: azure_blob_output
       position: { x: 250, y: 650 }
-      description: "Save extracted content and metadata"
-      
+      description: "Save results under output/image-content-extraction/ in the deployment's content container"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/image-content-extraction/{year}/{month}/{day}/"
+
   edges:
     - from: blob-discovery-1
       to: blob-content-retrieval-1
@@ -517,7 +528,7 @@ pipeline:
 const ragIngestionYaml = `
 pipeline:
   name: "GPT-RAG Document Ingestion"
-  description: "Enterprise RAG pipeline with intelligent chunking and embedding generation"
+  description: "Enterprise RAG pipeline with intelligent chunking and Azure AI Search indexing. Requires an Azure AI Search service and a GPT-RAG index."
   executors:
     - id: blob-discovery-1
       name: Discover Documents
@@ -525,7 +536,9 @@ pipeline:
       position: { x: 0, y: 50 }
       description: Scan for various document from blob storage
       settings:
-        blob_container_name: content
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        blob_container_name: "content"
+        prefix: "inbox/gpt-rag-ingestion/"
         file_extensions: ".pdf,.docx,.pptx,.xlsx,.jpg,.png"
         max_results: 0
         batch_size: 2
@@ -538,6 +551,7 @@ pipeline:
       description: "Retrieve content from Azure Blob Storage"
       settings:
         use_temp_file_for_content: true
+        temp_folder: "/tmp/contentflow"
         
     - id: content-understanding-1
       name: "Azure Content Understanding Analysis"
@@ -546,7 +560,6 @@ pipeline:
       description: "Analyze visual content"
       settings:
         analyzer_id: "prebuilt-layout"
-        output_content_format: "markdown"
         output_field: content_understanding_result
         content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
           
@@ -623,10 +636,7 @@ pipeline:
       name: Result Aggregator
       type: fan_in_aggregator
       position: { x: 550, y: 500 }
-      description: |
-        "Aggregate results from multiple parallel branches by merging content items based on canonical 
-        IDs. Must always be used as the joining executor after parallel (fan-out) execution branches."
-      settings:
+      description: "Merge the results of the parallel branches by content ID"
 
     - id: field_mapper-3
       name: ID Fields Mapper
@@ -737,6 +747,10 @@ pipeline:
       type: azure_blob_output
       position: { x: 800, y: 950 }
       description: "Save processed content"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/gpt-rag-ingestion/{year}/{month}/{day}/"
       
   edges:
     - from: blob-discovery-1
@@ -785,8 +799,10 @@ pipeline:
       position: { x: 250, y: 50 }
       description: "Scan for various document types"
       settings:
-        file_extensions: ".pdf,.docx,.pptx,.xlsx"
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
         blob_container_name: "content"
+        prefix: "inbox/multi-format-processing-python-libs/"
+        file_extensions: ".pdf,.docx,.pptx,.xlsx"
         max_depth: 1
         max_results: 5
     
@@ -797,6 +813,7 @@ pipeline:
       description: "Retrieve content from Azure Blob Storage"
       settings:
         use_temp_file_for_content: true
+        temp_folder: "/tmp/contentflow"
         
     - id: pdf-extractor-1
       name: "PDF Extraction"
@@ -805,7 +822,6 @@ pipeline:
       description: "Extract from PDF documents using pymupdf"
       settings:
         extract_images: false
-        extract_tables: true
         
     - id: word-extractor-1
       name: "Word Extraction"
@@ -863,7 +879,6 @@ pipeline:
            "pptx_output.text": "text",
            "excel_output.text": "text"
           }
-        object_mappings: ''
         copy_mode: copy
         create_nested: false
         overwrite_existing: true
@@ -873,7 +888,6 @@ pipeline:
         join_separator: '---'
         merge_filter_empty: true
         merge_deduplicate: false
-        case_transform: ''
         fail_on_missing_source: false
         remove_empty_objects: true
       
@@ -893,6 +907,10 @@ pipeline:
       type: azure_blob_output
       position: { x: 250, y: 950 }
       description: "Save processed content"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/multi-format-processing-python-libs/{year}/{month}/{day}/"
       
   edges:
     - from: blob-discovery-1
@@ -920,73 +938,60 @@ pipeline:
 const multiFormatDocIntelligenceYaml  = `
 pipeline:
   name: "Multi-Format Document Processing using Azure Document Intelligence"
-  description: "Process multiple document formats using Azure Document Intelligence extractor."
+  description: "Process multiple document formats with Azure Document Intelligence. Requires an Azure AI Document Intelligence endpoint."
   executors:
     - id: blob-discovery-1
       name: "Discover Documents"
       type: azure_blob_input_discovery
       position: { x: 250, y: 50 }
-      description: "Scan for various document types"
+      description: "Discover documents under inbox/multi-format-processing-doc-intell/ in the deployment's content container"
       settings:
-        file_extensions: ".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.tiff"
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
         blob_container_name: "content"
-        max_depth: 1
-        batch_size: 3
-        max_results: 5
-    
+        prefix: "inbox/multi-format-processing-doc-intell/"
+        file_extensions: ".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.tiff"
+        max_results: 25
+
     - id: blob-content-retrieval-1
       name: "Retrieve Content"
       type: azure_blob_content_retriever
       position: { x: 250, y: 200 }
-      description: "Retrieve content from Azure Blob Storage"
+      description: "Download each document to a temporary file"
       settings:
         use_temp_file_for_content: true
-        
+        temp_folder: "/tmp/contentflow"
+
     - id: doc-intel-1
-      name: "Processing using Azure Document Intelligence"
+      name: "Azure Document Intelligence"
       type: azure_document_intelligence_extractor
       position: { x: 250, y: 350 }
-      description: "Extract text from documents of various formats"
+      description: "Extract text from documents of various formats. Set the endpoint of your Document Intelligence (or AI services) resource."
       settings:
         model_id: "prebuilt-layout"
-        doc_intelligence_endpoint: "https://<foundry-resource>.cognitiveservices.azure.com/"
+        doc_intelligence_endpoint: "https://<document-intelligence-resource>.cognitiveservices.azure.com/"
 
     - id: field_mapper-1
-      name: Field Mapper
+      name: "Field Mapper"
       type: field_mapper
       position: { x: 250, y: 500 }
-      description: "Map extracted fields to unified structure"
+      description: "Copy the extracted text to the 'text' field"
       settings:
-        enabled: true
-        fail_pipeline_on_error: true
-        debug_mode: false
         mappings: |-
           {
-           "pdf_output.text": "text",
-           "word_output.text": "text",
-           "pptx_output.text": "text",
-           "excel_output.text": "text"
+            "doc_intell_output.text": "text"
           }
-        object_mappings: ''
         copy_mode: copy
-        create_nested: false
-        overwrite_existing: true
-        template_fields: true
-        nested_delimiter: .
-        list_handling: concatenate
-        join_separator: '---'
-        merge_filter_empty: true
-        merge_deduplicate: false
-        case_transform: ''
-        fail_on_missing_source: false
-        remove_empty_objects: true
-        
+
     - id: blob-output-1
-      name: "Save Results to Blob"
+      name: "Save Results"
       type: azure_blob_output
       position: { x: 250, y: 650 }
-      description: "Save processed content"
-      
+      description: "Save results under output/multi-format-processing-doc-intell/ in the deployment's content container"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/multi-format-processing-doc-intell/{year}/{month}/{day}/"
+
   edges:
     - from: blob-discovery-1
       to: blob-content-retrieval-1
@@ -1007,75 +1012,62 @@ pipeline:
 const multiFormatContentUnderstandingYaml  = `
 pipeline:
   name: "Multi-Format Document Processing using Azure Content Understanding"
-  description: "Process multiple document formats using Azure Content Understanding extractor."
+  description: "Process multiple document formats with Azure Content Understanding (the deployment's AI Foundry resource)."
   executors:
     - id: blob-discovery-1
       name: "Discover Documents"
       type: azure_blob_input_discovery
       position: { x: 250, y: 50 }
-      description: "Scan for various document types"
+      description: "Discover documents under inbox/multi-format-processing-cu/ in the deployment's content container"
       settings:
-        file_extensions: ".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.tiff"
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
         blob_container_name: "content"
-        max_depth: 1
-        batch_size: 3
-        max_results: 5
-    
+        prefix: "inbox/multi-format-processing-cu/"
+        file_extensions: ".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg,.tiff"
+        max_results: 25
+
     - id: blob-content-retrieval-1
       name: "Retrieve Content"
       type: azure_blob_content_retriever
       position: { x: 250, y: 200 }
-      description: "Retrieve content from Azure Blob Storage"
+      description: "Download each document to a temporary file"
       settings:
         use_temp_file_for_content: true
-        
+        temp_folder: "/tmp/contentflow"
+
     - id: content-understanding-1
       name: "Content Extraction"
       type: azure_content_understanding_extractor
       position: { x: 250, y: 350 }
-      description: "Extract content with Azure Content Understanding"
+      description: "Extract content with Azure Content Understanding (the deployment's AI Foundry resource)"
       settings:
         analyzer_id: "prebuilt-documentSearch"
-        output_content_format: "markdown"
         output_field: content_understanding_result
         content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
 
     - id: field_mapper-1
-      name: Field Mapper
+      name: "Content Understanding Output Mapper"
       type: field_mapper
       position: { x: 250, y: 500 }
-      description: "Map extracted fields to unified structure"
+      description: "Copy the extracted markdown to the 'text' field"
       settings:
-        enabled: true
-        fail_pipeline_on_error: true
-        debug_mode: false
         mappings: |-
           {
-           "pdf_output.text": "text",
-           "word_output.text": "text",
-           "pptx_output.text": "text",
-           "excel_output.text": "text"
+            "content_understanding_result.result.contents.markdown": "text"
           }
-        object_mappings: ''
         copy_mode: copy
-        create_nested: false
-        overwrite_existing: true
-        template_fields: true
-        nested_delimiter: .
         list_handling: concatenate
-        join_separator: '---'
-        merge_filter_empty: true
-        merge_deduplicate: false
-        case_transform: ''
-        fail_on_missing_source: false
-        remove_empty_objects: true
-        
+
     - id: blob-output-1
-      name: "Save Results to Blob"
+      name: "Save Results"
       type: azure_blob_output
       position: { x: 250, y: 650 }
-      description: "Save processed content"
-      
+      description: "Save results under output/multi-format-processing-cu/ in the deployment's content container"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/multi-format-processing-cu/{year}/{month}/{day}/"
+
   edges:
     - from: blob-discovery-1
       to: blob-content-retrieval-1
@@ -1095,68 +1087,116 @@ pipeline:
 const contentClassificationYaml = `
 pipeline:
   name: "Content Understanding & Classification"
-  description: "Analyze documents with AI for comprehensive content understanding"
+  description: "Classify documents and analyze their sentiment, entities and keywords with Azure Content Understanding and Azure OpenAI"
   executors:
-    - id: blob-input-1
-      name: "Content Source"
-      type: azure_blob_input
+    - id: blob-discovery-1
+      name: "Discover Documents"
+      type: azure_blob_input_discovery
       position: { x: 250, y: 50 }
-      description: "Load documents for analysis"
-      
+      description: "Discover documents under inbox/content-classification/ in the deployment's content container"
+      settings:
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        blob_container_name: "content"
+        prefix: "inbox/content-classification/"
+        file_extensions: ".pdf,.docx,.txt"
+        max_results: 25
+
+    - id: blob-content-retrieval-1
+      name: "Retrieve Content"
+      type: azure_blob_content_retriever
+      position: { x: 250, y: 200 }
+      description: "Download each document to a temporary file"
+      settings:
+        use_temp_file_for_content: true
+        temp_folder: "/tmp/contentflow"
+
     - id: content-understanding-1
       name: "Content Extraction"
       type: azure_content_understanding_extractor
-      position: { x: 250, y: 150 }
-      description: "Extract content with Azure Content Understanding"
+      position: { x: 250, y: 350 }
+      description: "Extract content with Azure Content Understanding (the deployment's AI Foundry resource)"
       settings:
         analyzer_id: "prebuilt-documentSearch"
-        output_content_format: "markdown"
-        
+        output_field: content_understanding_result
+        content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
+
+    - id: field_mapper-1
+      name: "Content Understanding Output Mapper"
+      type: field_mapper
+      position: { x: 250, y: 500 }
+      description: "Copy the extracted markdown to the 'text' field"
+      settings:
+        mappings: |-
+          {
+            "content_understanding_result.result.contents.markdown": "text"
+          }
+        copy_mode: copy
+        list_handling: concatenate
+
     - id: classifier-1
       name: "Content Classification"
       type: content_classifier
-      position: { x: 150, y: 250 }
+      position: { x: -50, y: 650 }
       description: "Classify document types"
       settings:
         categories: ["contract", "invoice", "report", "correspondence"]
-        
+
     - id: sentiment-1
       name: "Sentiment Analysis"
       type: sentiment_analyser
-      position: { x: 250, y: 250 }
+      position: { x: 250, y: 650 }
       description: "Analyze document sentiment"
-      
+
     - id: entity-1
       name: "Entity Extraction"
       type: entity_extractor
-      position: { x: 350, y: 250 }
+      position: { x: 550, y: 650 }
       description: "Extract key entities"
-      
+
+    - id: fan_in_aggregator-1
+      name: "Results Aggregator"
+      type: fan_in_aggregator
+      position: { x: 250, y: 800 }
+      description: "Merge the results of the parallel branches by content ID"
+
     - id: keyword-1
       name: "Keyword Extraction"
       type: keyword_extractor
-      position: { x: 250, y: 350 }
+      position: { x: 250, y: 950 }
       description: "Extract important keywords"
       settings:
         max_keywords: 20
-        
+
     - id: blob-output-1
       name: "Save Analysis"
       type: azure_blob_output
-      position: { x: 250, y: 450 }
-      description: "Save comprehensive analysis"
-      
+      position: { x: 250, y: 1100 }
+      description: "Save results under output/content-classification/ in the deployment's content container"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/content-classification/{year}/{month}/{day}/"
+
   edges:
-    - from: blob-input-1
+    - from: blob-discovery-1
+      to: blob-content-retrieval-1
+      type: sequential
+    - from: blob-content-retrieval-1
       to: content-understanding-1
       type: sequential
     - from: content-understanding-1
+      to: field_mapper-1
+      type: sequential
+    - from: field_mapper-1
       to: [classifier-1, sentiment-1, entity-1]
       type: parallel
     - from: [classifier-1, sentiment-1, entity-1]
-      to: keyword-1
+      to: fan_in_aggregator-1
       type: join
       wait_strategy: all
+    - from: fan_in_aggregator-1
+      to: keyword-1
+      type: sequential
     - from: keyword-1
       to: blob-output-1
       type: sequential
@@ -1166,54 +1206,85 @@ pipeline:
 const piiDetectionYaml = `
 pipeline:
   name: "PII Detection & Redaction"
-  description: "Detect and optionally redact sensitive information from documents"
+  description: "Detect and redact sensitive information in documents with Azure Content Understanding and Azure OpenAI"
   executors:
-    - id: blob-input-1
-      name: "Document Source"
-      type: azure_blob_input
+    - id: blob-discovery-1
+      name: "Discover Documents"
+      type: azure_blob_input_discovery
       position: { x: 250, y: 50 }
-      description: "Load documents for PII scanning"
-      
+      description: "Discover documents under inbox/pii-detection/ in the deployment's content container"
+      settings:
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        blob_container_name: "content"
+        prefix: "inbox/pii-detection/"
+        file_extensions: ".pdf,.docx,.txt"
+        max_results: 25
+
+    - id: blob-content-retrieval-1
+      name: "Retrieve Content"
+      type: azure_blob_content_retriever
+      position: { x: 250, y: 200 }
+      description: "Download each document to a temporary file"
+      settings:
+        use_temp_file_for_content: true
+        temp_folder: "/tmp/contentflow"
+
     - id: content-understanding-1
       name: "Content Extraction"
       type: azure_content_understanding_extractor
-      position: { x: 250, y: 150 }
-      description: "Extract text content"
+      position: { x: 250, y: 350 }
+      description: "Extract content with Azure Content Understanding (the deployment's AI Foundry resource)"
       settings:
         analyzer_id: "prebuilt-layout"
-        
+        output_field: content_understanding_result
+        content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
+
+    - id: field_mapper-1
+      name: "Content Understanding Output Mapper"
+      type: field_mapper
+      position: { x: 250, y: 500 }
+      description: "Copy the extracted markdown to the 'text' field"
+      settings:
+        mappings: |-
+          {
+            "content_understanding_result.result.contents.markdown": "text"
+          }
+        copy_mode: copy
+        list_handling: concatenate
+
     - id: pii-detector-1
       name: "PII Detection"
       type: pii_detector
-      position: { x: 250, y: 250 }
-      description: "Detect sensitive information"
+      position: { x: 250, y: 650 }
+      description: "Detect and redact sensitive information (redacted text in 'text_redacted')"
       settings:
-        pii_types: ["SSN", "EMAIL", "PHONE", "CREDIT_CARD", "ADDRESS"]
-        redaction_mode: "mask"
-        
-    - id: field-mapper-1
-      name: "Format Results"
-      type: field_mapper
-      position: { x: 250, y: 350 }
-      description: "Structure PII detection results"
-      
+        pii_types: "name,email,phone,ssn,credit_card,address"
+        action: "redact"
+
     - id: blob-output-1
       name: "Save Results"
       type: azure_blob_output
-      position: { x: 250, y: 450 }
-      description: "Save redacted documents and reports"
-      
+      position: { x: 250, y: 800 }
+      description: "Save redacted text and PII findings under output/pii-detection/"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/pii-detection/{year}/{month}/{day}/"
+
   edges:
-    - from: blob-input-1
+    - from: blob-discovery-1
+      to: blob-content-retrieval-1
+      type: sequential
+    - from: blob-content-retrieval-1
       to: content-understanding-1
       type: sequential
     - from: content-understanding-1
+      to: field_mapper-1
+      type: sequential
+    - from: field_mapper-1
       to: pii-detector-1
       type: sequential
     - from: pii-detector-1
-      to: field-mapper-1
-      type: sequential
-    - from: field-mapper-1
       to: blob-output-1
       type: sequential
 `;
@@ -1222,50 +1293,90 @@ pipeline:
 const translationYaml = `
 pipeline:
   name: "Language Detection & Translation"
-  description: "Detect document languages and translate to target languages"
+  description: "Detect document languages and translate them to English with Azure Content Understanding and Azure OpenAI"
   executors:
-    - id: blob-input-1
-      name: "Document Source"
-      type: azure_blob_input
+    - id: blob-discovery-1
+      name: "Discover Documents"
+      type: azure_blob_input_discovery
       position: { x: 250, y: 50 }
-      description: "Load multilingual documents"
-      
+      description: "Discover documents under inbox/language-translation/ in the deployment's content container"
+      settings:
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        blob_container_name: "content"
+        prefix: "inbox/language-translation/"
+        file_extensions: ".pdf,.docx,.txt"
+        max_results: 25
+
+    - id: blob-content-retrieval-1
+      name: "Retrieve Content"
+      type: azure_blob_content_retriever
+      position: { x: 250, y: 200 }
+      description: "Download each document to a temporary file"
+      settings:
+        use_temp_file_for_content: true
+        temp_folder: "/tmp/contentflow"
+
     - id: content-understanding-1
       name: "Content Extraction"
       type: azure_content_understanding_extractor
-      position: { x: 250, y: 150 }
-      description: "Extract text content"
+      position: { x: 250, y: 350 }
+      description: "Extract content with Azure Content Understanding (the deployment's AI Foundry resource)"
       settings:
         analyzer_id: "prebuilt-layout"
-        
+        output_field: content_understanding_result
+        content_understanding_endpoint: "\${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}"
+
+    - id: field_mapper-1
+      name: "Content Understanding Output Mapper"
+      type: field_mapper
+      position: { x: 250, y: 500 }
+      description: "Copy the extracted markdown to the 'text' field"
+      settings:
+        mappings: |-
+          {
+            "content_understanding_result.result.contents.markdown": "text"
+          }
+        copy_mode: copy
+        list_handling: concatenate
+
     - id: language-detector-1
       name: "Language Detection"
       type: language_detector
-      position: { x: 250, y: 250 }
+      position: { x: 250, y: 650 }
       description: "Detect document language"
       settings:
         detect_multiple: true
-        
+
     - id: translator-1
       name: "Translation"
       type: content_translator
-      position: { x: 250, y: 350 }
-      description: "Translate to target language"
+      position: { x: 250, y: 800 }
+      description: "Translate to the target language"
       settings:
         target_language: "en"
         preserve_formatting: true
-        
+
     - id: blob-output-1
       name: "Save Translations"
       type: azure_blob_output
-      position: { x: 250, y: 450 }
-      description: "Save translated documents"
-      
+      position: { x: 250, y: 950 }
+      description: "Save results under output/language-translation/ in the deployment's content container"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/language-translation/{year}/{month}/{day}/"
+
   edges:
-    - from: blob-input-1
+    - from: blob-discovery-1
+      to: blob-content-retrieval-1
+      type: sequential
+    - from: blob-content-retrieval-1
       to: content-understanding-1
       type: sequential
     - from: content-understanding-1
+      to: field_mapper-1
+      type: sequential
+    - from: field_mapper-1
       to: language-detector-1
       type: sequential
     - from: language-detector-1
@@ -1288,8 +1399,10 @@ pipeline:
       position: { x: 250, y: 50 }
       description: "Discover annual/quarterly report PDFs"
       settings:
+        blob_storage_account: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        blob_container_name: "content"
+        prefix: "inbox/financial-annual-report-extraction/"
         file_extensions: ".pdf"
-        blob_container_name: "annual-reports"
         max_results: 10
 
     - id: blob-content-retrieval-1
@@ -1299,6 +1412,7 @@ pipeline:
       description: "Retrieve report content"
       settings:
         use_temp_file_for_content: true
+        temp_folder: "/tmp/contentflow"
 
     - id: pdf_extractor-1
       name: PDF Extractor
@@ -1307,10 +1421,8 @@ pipeline:
       description: Extracts text, pages, and images from PDF documents using PyMuPDF
       settings:
         enabled: true
-        condition: ''
         fail_pipeline_on_error: true
         debug_mode: false
-        content_field: ''
         temp_file_path_field: temp_file_path
         output_field: pdf_output
         max_concurrent: 3
@@ -2691,6 +2803,10 @@ pipeline:
       type: azure_blob_output
       position: { x: 250, y: 1220 }
       description: "Save extracted KPIs and brief"
+      settings:
+        storage_account_name: "\${BLOB_STORAGE_ACCOUNT_NAME}"
+        container_name: "content"
+        path_template: "output/financial-annual-report-extraction/{year}/{month}/{day}/"
 
   edges:
     - from: blob-discovery-1
@@ -2745,14 +2861,37 @@ pipeline:
 
 
 // Export templates with YAML
-export const pipelineTemplates: PipelineTemplate[] = [
+const templateDefinitions: PipelineTemplate[] = [
+  {
+    id: "selected-documents",
+    name: "Extract Selected PDFs",
+    description: "Extract and chunk the PDFs you choose or upload when you execute the pipeline.",
+    category: "extraction",
+    steps: 4,
+    estimatedTime: "1 min",
+    requires: [],
+    useCases: [
+      "Demos: upload a PDF in the Execute dialog and inspect the extracted text and chunks in the Result tab",
+      "On-demand processing of specific documents chosen by an operator",
+      "Testing extraction settings on a few files before setting up a vault",
+    ],
+    features: [
+      "Processes the documents chosen in the Execute dialog",
+      "PyMuPDF text and page extraction (no extra Azure service)",
+      "Semantic chunking",
+      "Results in the execution result and in Blob Storage",
+    ],
+    yaml: selectedDocumentsYaml,
+    ...createPipelineFromYaml(selectedDocumentsYaml),
+  },
   {
     id: "pdf-extraction",
     name: "PDF Document Extraction",
-    description: "Extract text, tables, and images from PDF documents with Azure Document Intelligence",
+    description: "Discover PDFs in Blob Storage, extract their text and pages with PyMuPDF and chunk them.",
     category: "extraction",
-    steps: 4,
-    estimatedTime: "2-3 min",
+    steps: 5,
+    estimatedTime: "1-3 min",
+    requires: [],
     useCases: [
       "Healthcare: Extract patient records, clinical trial data, and medical research papers for EHR systems",
       "Finance: Parse invoices, receipts, and financial reports for automated processing",
@@ -2760,8 +2899,8 @@ export const pipelineTemplates: PipelineTemplate[] = [
       "Education: Process academic papers and course materials for digital libraries",
     ],
     features: [
-      "Azure Document Intelligence integration",
-      "Intelligent table detection",
+      "Discovers new PDFs (works as a vault pipeline)",
+      "PyMuPDF text and page extraction (no extra Azure service)",
       "Semantic chunking",
       "Blob storage integration",
     ],
@@ -2775,6 +2914,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "analysis",
     steps: 5,
     estimatedTime: "1-2 min",
+    requires: [],
     useCases: [
       "Media: Generate article summaries for newsletters and content aggregation",
       "Corporate: Create executive summaries from reports and meeting minutes",
@@ -2797,6 +2937,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "knowledge",
     steps: 5,
     estimatedTime: "3-5 min",
+    requires: [],
     useCases: [
       "Life Sciences: Build knowledge graphs from research papers for drug discovery",
       "Financial Services: Map company relationships and transactions",
@@ -2841,6 +2982,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "extraction",
     steps: 6,
     estimatedTime: "2-4 min",
+    requires: ["Azure AI Document Intelligence endpoint"],
     useCases: [
       "Healthcare: Digitize handwritten clinical notes and medical imaging reports",
       "Education: Convert handwritten assignments and whiteboard notes",
@@ -2863,6 +3005,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "extraction",
     steps: 6,
     estimatedTime: "3-5 min",
+    requires: ["Azure AI Search service and GPT-RAG index"],
     useCases: [
       "Enterprise IT: Build knowledge bases from technical documentation",
       "Financial Services: Process regulatory documents for compliance assistants",
@@ -2885,6 +3028,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "extraction",
     steps: 7,
     estimatedTime: "3-5 min",
+    requires: [],
     useCases: [
       "Document Management: Process diverse document types in batch operations",
       "Compliance: Extract data from various format types for regulatory reporting",
@@ -2907,6 +3051,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "extraction",
     steps: 7,
     estimatedTime: "3-5 min",
+    requires: ["Azure AI Document Intelligence endpoint"],
     useCases: [
       "Document Management: Process diverse document types in batch operations",
       "Compliance: Extract data from various format types for regulatory reporting",
@@ -2929,6 +3074,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "extraction",
     steps: 7,
     estimatedTime: "3-5 min",
+    requires: [],
     useCases: [
       "Document Management: Process diverse document types in batch operations",
       "Compliance: Extract data from various format types for regulatory reporting",
@@ -2951,6 +3097,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "analysis",
     steps: 7,
     estimatedTime: "2-3 min",
+    requires: [],
     useCases: [
       "Document Management: Automatically classify and route documents",
       "Compliance: Identify document types for regulatory compliance",
@@ -2973,6 +3120,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "analysis",
     steps: 5,
     estimatedTime: "1-2 min",
+    requires: [],
     useCases: [
       "Healthcare: Redact PHI from medical documents for HIPAA compliance",
       "Finance: Remove sensitive financial data from documents",
@@ -2995,6 +3143,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "analysis",
     steps: 5,
     estimatedTime: "2-3 min",
+    requires: [],
     useCases: [
       "Global Business: Translate business documents for international operations",
       "Customer Service: Translate customer communications across languages",
@@ -3017,6 +3166,7 @@ export const pipelineTemplates: PipelineTemplate[] = [
     category: "analysis",
     steps: 18,
     estimatedTime: "5-6 min",
+    requires: [],
     useCases: [
       "Equity research KPI extraction and summarization",
       "Compliance monitoring of risk disclosures",
@@ -3033,3 +3183,9 @@ export const pipelineTemplates: PipelineTemplate[] = [
     ...createPipelineFromYaml(financialAnnualReportYaml),
   },
 ];
+
+// The step count always matches the template definition
+export const pipelineTemplates: PipelineTemplate[] = templateDefinitions.map((template) => ({
+  ...template,
+  steps: template.nodes.length,
+}));

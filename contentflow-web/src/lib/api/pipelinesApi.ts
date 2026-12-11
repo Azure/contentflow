@@ -1,65 +1,43 @@
-import { apiClient, buildQueryParams } from './apiClient';
-import {
-  PaginatedResponse,
-} from './apiTypes';
-import type {   
+import { apiClient } from "./apiClient";
+import type {
   Pipeline,
   SavePipelineRequest,
-  PipelineExecutionRequest,
-  PipelineExecutionResponse,
   PipelineExecution,
-  PipelineExecutionEvent } from '@/types/components';
+  PipelineExecutionEvent,
+  ExecutionInputs,
+  ExecutionResult,
+} from "@/types/components";
 
 /**
- * Pipelines API
- * Functions to interact with pipeline endpoints
+ * Pipelines API. Collection routes use the canonical trailing-slash form.
  */
 
 /**
- * Get all pipelines with optional filters and pagination
+ * Get all pipelines
  */
 export const getPipelines = async (): Promise<Pipeline[]> => {
-  const response = await apiClient.get<Pipeline[]>(
-    `/pipelines`
-  );
-  return response;
+  return apiClient.get<Pipeline[]>("/pipelines/");
 };
 
 /**
  * Get a specific pipeline by ID
  */
 export const getPipelineById = async (pipelineId: string): Promise<Pipeline> => {
-  const response = await apiClient.get<Pipeline>(`/pipelines/${pipelineId}`);
-  return response;
+  return apiClient.get<Pipeline>(`/pipelines/${encodeURIComponent(pipelineId)}`);
 };
 
 /**
  * Save a pipeline, either creating a new one or updating an existing one
  */
 export const savePipeline = async (pipeline: SavePipelineRequest): Promise<Pipeline> => {
-  const response = await apiClient.post<Pipeline>('/pipelines', pipeline);
-  return response;
+  return apiClient.post<Pipeline>("/pipelines/", pipeline);
 };
 
 /**
- * Delete a pipeline
+ * Delete a pipeline (ContentFlow.Admin)
  */
 export const deletePipeline = async (pipelineId: string): Promise<void> => {
-  await apiClient.delete(`/pipelines/${pipelineId}`);
-};
-
-/**
- * Validate pipeline yaml configuration
- */
-export const validatePipeline = async (yaml: string): Promise<{
-  valid: boolean;
-  errors?: string[];
-  warnings?: string[];
-}> => {
-  const response = await apiClient.post<
-    { valid: boolean; errors?: string[]; warnings?: string[] }
-  >('/pipelines/validate', { yaml });
-  return response;
+  await apiClient.delete(`/pipelines/${encodeURIComponent(pipelineId)}`);
 };
 
 /**
@@ -80,17 +58,18 @@ export interface ExecutePipelineResponse {
  * Execute a pipeline.
  *
  * inputs.content lists the content items to process and inputs.parameters fills
- * ${inputs.<name>} placeholders declared by the pipeline.
+ * ${inputs.<name>} placeholders declared by the pipeline. The idempotency key makes a retried
+ * submission return the original execution instead of starting a second one.
  */
 export const executePipeline = async (
   pipelineId: string,
-  inputs?: { content?: Record<string, any>[]; parameters?: Record<string, string | number | boolean> },
+  inputs?: ExecutionInputs,
   idempotencyKey?: string
 ): Promise<ExecutePipelineResponse> => {
   return apiClient.post<ExecutePipelineResponse>(
-    `/pipelines/${pipelineId}/execute`,
+    `/pipelines/${encodeURIComponent(pipelineId)}/execute`,
     { inputs: inputs ?? {} },
-    idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : undefined
+    idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : undefined
   );
 };
 
@@ -98,17 +77,23 @@ export const executePipeline = async (
  * Approve the current revision of a pipeline for execution
  */
 export const approvePipeline = async (pipelineId: string, revision: number): Promise<Pipeline> => {
-  return apiClient.post<Pipeline>(`/pipelines/${pipelineId}/approve`, { revision });
+  return apiClient.post<Pipeline>(`/pipelines/${encodeURIComponent(pipelineId)}/approve`, { revision });
 };
 
 /**
  * Get pipeline execution status
  */
 export const getExecutionStatus = async (executionId: string): Promise<PipelineExecution> => {
-  const response = await apiClient.get<PipelineExecution>(
-    `/pipelines/executions/${executionId}`
-  );
-  return response;
+  return apiClient.get<PipelineExecution>(`/pipelines/executions/${encodeURIComponent(executionId)}`);
+};
+
+/**
+ * Get the stored result artifact (`executions/<id>/result.json`) of an execution.
+ */
+export const getExecutionResult = async (executionId: string): Promise<ExecutionResult> => {
+  return apiClient.get<ExecutionResult>(`/pipelines/executions/${encodeURIComponent(executionId)}/result`, {
+    timeout: 120000,
+  });
 };
 
 /**
@@ -131,32 +116,35 @@ export const streamExecutionEvents = (
   const controller = new AbortController();
 
   const run = async () => {
-    const response = await apiClient.stream(`/pipelines/executions/${executionId}/stream`, controller.signal);
+    const response = await apiClient.stream(
+      `/pipelines/executions/${encodeURIComponent(executionId)}/stream`,
+      controller.signal
+    );
     if (!response.body) return;
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = '';
+    let buffer = "";
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      let boundary = buffer.indexOf('\n\n');
+      let boundary = buffer.indexOf("\n\n");
       while (boundary >= 0) {
         const chunk = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + 2);
         const data = chunk
-          .split('\n')
-          .filter((line) => line.startsWith('data:'))
+          .split("\n")
+          .filter((line) => line.startsWith("data:"))
           .map((line) => line.slice(5).trimStart())
-          .join('\n');
+          .join("\n");
         if (data) {
           try {
             onEvent(JSON.parse(data) as PipelineExecutionEvent);
           } catch {
-            onError?.(new Error('Failed to parse event data'));
+            onError?.(new Error("Failed to parse event data"));
           }
         }
-        boundary = buffer.indexOf('\n\n');
+        boundary = buffer.indexOf("\n\n");
       }
     }
   };
@@ -167,7 +155,7 @@ export const streamExecutionEvents = (
     })
     .catch((error: unknown) => {
       if (!controller.signal.aborted) {
-        onError?.(error instanceof Error ? error : new Error((error as { message?: string })?.message || 'Stream error'));
+        onError?.(error instanceof Error ? error : new Error((error as { message?: string })?.message || "Stream error"));
       }
     });
 
@@ -175,84 +163,17 @@ export const streamExecutionEvents = (
 };
 
 /**
- * Cancel a running pipeline execution
+ * Request cancellation of a pending or running execution
  */
 export const cancelExecution = async (executionId: string): Promise<void> => {
-  await apiClient.post(`/pipelines/executions/${executionId}/cancel`);
+  await apiClient.post(`/pipelines/executions/${encodeURIComponent(executionId)}/cancel`);
 };
 
 /**
- * Get pipeline execution history
+ * Get pipeline execution history (most recent first)
  */
-export const getExecutionHistory = async (
-  pipelineId: string,
-  limit?: number
-): Promise<PipelineExecution[]> => {
-  const response = await apiClient.get<PipelineExecution[]>(
-    `/pipelines/${pipelineId}/executions`,
-    { params: { limit } }
-  );
-  return response;
-};
-
-/**
- * Duplicate/clone a pipeline
- */
-export const duplicatePipeline = async (
-  pipelineId: string,
-  newName?: string
-): Promise<Pipeline> => {
-  const response = await apiClient.post<Pipeline>(`/pipelines/${pipelineId}/duplicate`, {
-    name: newName,
+export const getExecutionHistory = async (pipelineId: string, limit?: number): Promise<PipelineExecution[]> => {
+  return apiClient.get<PipelineExecution[]>(`/pipelines/${encodeURIComponent(pipelineId)}/executions`, {
+    params: { limit },
   });
-  return response;
-};
-
-/**
- * Export pipeline as YAML file
- */
-export const exportPipelineYaml = async (pipelineId: string): Promise<Blob> => {
-  return await apiClient.get<Blob>(`/pipelines/${pipelineId}/export`, {
-    responseType: 'blob',
-  });
-};
-
-/**
- * Import pipeline from YAML file
- */
-export const importPipelineYaml = async (
-  file: File,
-  name?: string,
-  description?: string
-): Promise<Pipeline> => {
-  const formData = new FormData();
-  formData.append('file', file);
-  if (name) formData.append('name', name);
-  if (description) formData.append('description', description);
-
-  const response = await apiClient.post<Pipeline>('/pipelines/import', formData);
-  return response;
-};
-
-/**
- * Get pipeline tags
- */
-export const getPipelineTags = async (): Promise<string[]> => {
-  const response = await apiClient.get<string[]>('/pipelines/tags');
-  return response;
-};
-
-/**
- * Search pipelines
- */
-export const searchPipelines = async (
-  query: string,
-  page?: number,
-  pageSize?: number
-): Promise<PaginatedResponse<Pipeline>> => {
-  const response = await apiClient.get<PaginatedResponse<Pipeline>>(
-    `/pipelines/search`,
-    { params: { q: query, page, pageSize } }
-  );
-  return response;
 };

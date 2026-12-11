@@ -1,81 +1,73 @@
-import { apiClient } from './apiClient';
+import { apiClient, type UploadProgressHandler } from "./apiClient";
 
-import type {   
+import type {
   Vault,
   CreateVaultRequest,
   UpdateVaultRequest,
   VaultExecution,
-  VaultCrawlCheckpoint
-} from '@/types/components';
+  VaultCrawlCheckpoint,
+  VaultContentUploadResponse,
+} from "@/types/components";
 
 /**
- * Vaults API
- * Functions to interact with vault/secrets management endpoints
+ * Vaults API. Collection routes use the canonical trailing-slash form.
  */
 
-/**
- * Get all vaults
- */
 export const getVaults = async (): Promise<Vault[]> => {
-  const response = await apiClient.get<Vault[]>('/vaults');
-  return response;
+  return apiClient.get<Vault[]>("/vaults/");
 };
 
-/**
- * Get a specific vault by ID
- */
 export const getVaultById = async (vaultId: string): Promise<Vault> => {
-  const response = await apiClient.get<Vault>(`/vaults/${vaultId}`);
-  return response;
+  return apiClient.get<Vault>(`/vaults/${encodeURIComponent(vaultId)}`);
 };
 
-/**
- * Create a new vault
- */
 export const createVault = async (vault: CreateVaultRequest): Promise<Vault> => {
-  const response = await apiClient.post<Vault>('/vaults', vault);
-  return response;
+  return apiClient.post<Vault>("/vaults/", vault);
 };
 
-/**
- * Update an existing vault
- */
 export const updateVault = async (vaultId: string, updates: UpdateVaultRequest): Promise<Vault> => {
-  const response = await apiClient.put<Vault>(`/vaults/${vaultId}`, updates);
-  return response;
+  return apiClient.put<Vault>(`/vaults/${encodeURIComponent(vaultId)}`, updates);
+};
+
+export const deleteVault = async (vaultId: string): Promise<void> => {
+  await apiClient.delete(`/vaults/${encodeURIComponent(vaultId)}`);
 };
 
 /**
- * Delete a vault
+ * Upload documents into the source location of the vault's input executor
+ * (ContentFlow.Author or ContentFlow.Operator). Per-file conflicts are reported in `failed`.
  */
-export const deleteVault = async (vaultId: string): Promise<void> => {
-  await apiClient.delete(`/vaults/${vaultId}`);
+export const uploadVaultContent = async (
+  vaultId: string,
+  files: File[],
+  onProgress?: UploadProgressHandler,
+  signal?: AbortSignal
+): Promise<VaultContentUploadResponse> => {
+  const formData = new FormData();
+  files.forEach((file) => formData.append("files", file, file.name));
+  return apiClient.upload<VaultContentUploadResponse>(
+    `/vaults/${encodeURIComponent(vaultId)}/content`,
+    formData,
+    onProgress,
+    signal
+  );
 };
 
 /**
  * Get vault executions for a specific vault
  */
-export const getVaultExecutions = async (vaultId: string, dateRange?: { start_date?: string; end_date?: string }): Promise<VaultExecution[]> => {
-  const params = new URLSearchParams();
-  if (dateRange?.start_date) {
-    params.append('start_date', dateRange.start_date);
-  }
-  if (dateRange?.end_date) {
-    params.append('end_date', dateRange.end_date);
-  }
-  
-  const queryString = params.toString();
-  const url = `/vaults/executions/${vaultId}${queryString ? `?${queryString}` : ''}`;
-  const response = await apiClient.get<VaultExecution[]>(url);
-  return response;
+export const getVaultExecutions = async (
+  vaultId: string,
+  dateRange?: { start_date?: string; end_date?: string }
+): Promise<VaultExecution[]> => {
+  return apiClient.get<VaultExecution[]>(`/vaults/executions/${encodeURIComponent(vaultId)}`, {
+    params: { start_date: dateRange?.start_date, end_date: dateRange?.end_date },
+  });
 };
 
 /**
  * Get vault crawl checkpoints for a specific vault
  */
 export const getVaultCrawlCheckpoints = async (vaultId: string): Promise<VaultCrawlCheckpoint[]> => {
-  const response = await apiClient.get<VaultCrawlCheckpoint[]>(`/vaults/crawl-checkpoints/${vaultId}`);
-  return response;
+  return apiClient.get<VaultCrawlCheckpoint[]>(`/vaults/crawl-checkpoints/${encodeURIComponent(vaultId)}`);
 };
-
-

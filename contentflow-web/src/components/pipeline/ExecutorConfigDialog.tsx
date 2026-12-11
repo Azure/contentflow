@@ -18,7 +18,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { AlertCircle, Info } from "lucide-react";
 import type { ExecutorWithUI } from "@/lib/executorUiMapper";
 import { enrichExecutorsWithUI } from "@/lib/executorUiMapper";
-import type { ExecutorSetting } from "@/types/components";
+import type { ExecutorNodeConfig, ExecutorSetting, Pipeline } from "@/types/components";
 import { getExecutors } from "@/lib/api/executorsApi";
 import { StepListEditor, StepDefinition } from "@/components/pipeline/StepListEditor";
 
@@ -26,10 +26,51 @@ interface ExecutorConfigDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   executor: ExecutorWithUI | null;
-  initialConfig?: any;
-  onSave: (config: any) => void;
-  availablePipelines?: any[];
+  initialConfig?: ExecutorNodeConfig;
+  onSave: (config: ExecutorNodeConfig) => void;
+  availablePipelines?: Pipeline[];
 }
+
+type FormValues = Record<string, unknown>;
+
+const isNumericSetting = (setting: ExecutorSetting) => setting.type === "integer" || setting.type === "number";
+
+/** Text shown in an input for a setting value (lists of plain values as comma-separated text). */
+const toInputText = (value: unknown): string => {
+  if (value === undefined || value === null) return "";
+  if (Array.isArray(value)) {
+    return value.every((v) => typeof v !== "object" || v === null) ? value.join(", ") : JSON.stringify(value);
+  }
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+};
+
+/**
+ * Convert text typed for array/object settings into the structured value the executor expects.
+ * JSON is accepted; arrays also accept comma- or newline-separated values.
+ */
+const fromInputText = (text: string, setting: ExecutorSetting): unknown => {
+  const trimmed = text.trim();
+  if (setting.type === "array" && trimmed) {
+    if (trimmed.startsWith("[")) {
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        return text;
+      }
+    }
+    if (trimmed.startsWith("${")) return text;
+    return trimmed.split(/[\n,]/).map((item) => item.trim()).filter(Boolean);
+  }
+  if (setting.type === "object" && trimmed.startsWith("{")) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return text;
+    }
+  }
+  return text;
+};
 
 export const ExecutorConfigDialog = ({
   open,
@@ -40,7 +81,7 @@ export const ExecutorConfigDialog = ({
   availablePipelines = [],
 }: ExecutorConfigDialogProps) => {
   
-  const [config, setConfig] = useState<Record<string, any>>({
+  const [config, setConfig] = useState<FormValues>({
     name: "",
     description: "",
   });
@@ -51,7 +92,7 @@ export const ExecutorConfigDialog = ({
 
   useEffect(() => {
     if (executor) {
-      const initialValues: Record<string, any> = {
+      const initialValues: FormValues = {
         name: initialConfig?.name || executor.name,
         description: initialConfig?.description || executor?.description || "",
       };
@@ -65,8 +106,8 @@ export const ExecutorConfigDialog = ({
       // Initialize steps for for_each_content executors
       const isForEachContent = executor.category === "control_flow" || executor.id === "for_each_content";
       if (isForEachContent) {
-        const initialSteps = initialConfig?.settings?.steps || [];
-        setSteps(initialSteps);
+        const initialSteps = initialConfig?.settings?.steps;
+        setSteps(Array.isArray(initialSteps) ? (initialSteps as StepDefinition[]) : []);
       } else {
         setSteps([]);
       }
@@ -81,22 +122,11 @@ export const ExecutorConfigDialog = ({
             initialValues[key] = initialConfig.settings[key];
           } else if (setting.default !== undefined && setting.default !== null) {
             initialValues[key] = setting.default;
+          } else if (setting.type === "boolean") {
+            initialValues[key] = false;
           } else {
-            // Set appropriate default based on type
-            switch (setting.type) {
-              case "boolean":
-                initialValues[key] = false;
-                break;
-              case "integer":
-              case "number":
-                initialValues[key] = setting.min || 0;
-                break;
-              case "string":
-                initialValues[key] = "";
-                break;
-              default:
-                initialValues[key] = "";
-            }
+            // Leave unset: the executor applies its own default (numbers are never pre-filled)
+            initialValues[key] = undefined;
           }
         });
       }
@@ -116,12 +146,18 @@ export const ExecutorConfigDialog = ({
     }
   }, [executor, open]);
 
-  const validateField = (key: string, value: any, setting: ExecutorSetting): string | null => {
-    if (setting.required && (value === null || value === undefined || value === "")) {
-      return `${setting.title} is required`;
+  const validateField = (value: unknown, setting: ExecutorSetting): string | null => {
+    const isEmpty = value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+    if (isEmpty) {
+      return setting.required ? `${setting.title} is required` : null;
     }
 
-    if (setting.type === "integer" || setting.type === "number") {
+    // ${ENV_VAR} and ${keyvault:...} references are resolved at run time
+    if (typeof value === "string" && value.trim().startsWith("${")) {
+      return null;
+    }
+
+    if (isNumericSetting(setting)) {
       const numValue = Number(value);
       if (isNaN(numValue)) {
         return `${setting.title} must be a valid number`;
@@ -132,6 +168,9 @@ export const ExecutorConfigDialog = ({
       if (setting.max !== null && setting.max !== undefined && numValue > setting.max) {
         return `${setting.title} must be at most ${setting.max}`;
       }
+      if (setting.type === "integer" && !Number.isInteger(numValue)) {
+        return `${setting.title} must be a whole number`;
+      }
     }
 
     return null;
@@ -140,7 +179,7 @@ export const ExecutorConfigDialog = ({
   const validateAll = (): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (!config.name || config.name.trim() === "") {
+    if (typeof config.name !== "string" || config.name.trim() === "") {
       newErrors.name = "Name is required";
     }
 
@@ -153,7 +192,7 @@ export const ExecutorConfigDialog = ({
         // Skip 'steps' — validated separately
         if (key === "steps") return;
         const setting = schema as ExecutorSetting;
-        const error = validateField(key, config[key], setting);
+        const error = validateField(config[key], setting);
         if (error) {
           newErrors[key] = error;
         }
@@ -172,24 +211,45 @@ export const ExecutorConfigDialog = ({
     // Separate base config from settings
     const { name, description, selectedPipelineId, selectedPipelineName, ...settings } = config;
     
+    // Text typed for list and object settings becomes structured values
+    Object.entries(executor?.settings_schema ?? {}).forEach(([key, setting]) => {
+      if (typeof settings[key] === "string") {
+        settings[key] = fromInputText(settings[key] as string, setting);
+      }
+    });
+
+    // Don't pin catalog defaults into the YAML (values already in the YAML are kept as written)
+    const explicitSettings = new Set(Object.keys(initialConfig?.settings ?? {}));
+    Object.entries(executor?.settings_schema ?? {}).forEach(([key, setting]) => {
+      if (
+        !explicitSettings.has(key) &&
+        setting.default !== undefined &&
+        setting.default !== null &&
+        JSON.stringify(settings[key]) === JSON.stringify(setting.default)
+      ) {
+        delete settings[key];
+      }
+    });
+
     // Merge steps back into settings for for_each_content executors
     const isForEachContent = executor?.category === "control_flow" || executor?.id === "for_each_content";
     if (isForEachContent) {
       settings.steps = steps;
     }
 
-    const savedConfig = {
-      name,
-      description,
-      ...(selectedPipelineId && { selectedPipelineId }),
-      ...(selectedPipelineName && { selectedPipelineName }),
+    const savedConfig: ExecutorNodeConfig = {
+      name: String(name ?? ""),
+      description: String(description ?? ""),
+      ...(selectedPipelineId ? { selectedPipelineId: String(selectedPipelineId) } : {}),
+      ...(selectedPipelineName ? { selectedPipelineName: String(selectedPipelineName) } : {}),
       settings,
+      ...(initialConfig?.extra ? { extra: initialConfig.extra } : {}),
     };
 
     onSave(savedConfig);
   };
 
-  const handleFieldChange = (key: string, value: any) => {
+  const handleFieldChange = (key: string, value: unknown) => {
     setConfig((prev) => ({ ...prev, [key]: value }));
     
     // Clear error for this field when changed
@@ -265,7 +325,7 @@ export const ExecutorConfigDialog = ({
               )}
             </Label>
             <Select
-              value={value?.toString() || ""}
+              value={toInputText(value)}
               onValueChange={(val) => handleFieldChange(key, val)}
             >
               <SelectTrigger id={fieldId} className={error ? "border-red-500 h-8 text-sm" : "h-8 text-sm"}>
@@ -305,8 +365,8 @@ export const ExecutorConfigDialog = ({
             <Input
               id={fieldId}
               type="number"
-              value={value || ""}
-              onChange={(e) => handleFieldChange(key, e.target.value ? Number(e.target.value.trim()) : "")}
+              value={value === undefined || value === null ? "" : toInputText(value)}
+              onChange={(e) => handleFieldChange(key, e.target.value.trim() === "" ? undefined : Number(e.target.value))}
               min={setting.min}
               max={setting.max ? setting.max : undefined}
               step={setting.increment ? setting.increment : undefined}
@@ -338,7 +398,7 @@ export const ExecutorConfigDialog = ({
             </Label>
             <Textarea
               id={fieldId}
-              value={value || ""}
+              value={toInputText(value)}
               onChange={(e) => handleFieldChange(key, e.target.value)}
               placeholder={setting.placeholder || setting.description}
               rows={2}
@@ -370,7 +430,7 @@ export const ExecutorConfigDialog = ({
             </Label>
             <Input
               id={fieldId}
-              value={value || ""}
+              value={toInputText(value)}
               onChange={(e) => handleFieldChange(key, e.target.value)}
               placeholder={setting.placeholder || setting.description}
               className={error ? "border-red-500 h-8 text-sm" : "h-8 text-sm"}
@@ -416,7 +476,7 @@ export const ExecutorConfigDialog = ({
             </Label>
             <Input
               id="name"
-              value={config.name || ""}
+              value={toInputText(config.name)}
               onChange={(e) => handleFieldChange("name", e.target.value)}
               placeholder="Enter executor name"
               className={errors.name ? "border-red-500" : ""}
@@ -428,7 +488,7 @@ export const ExecutorConfigDialog = ({
             <Label htmlFor="description">Description</Label>
             <Textarea
               id="description"
-              value={config.description || ""}
+              value={toInputText(config.description)}
               onChange={(e) => handleFieldChange("description", e.target.value)}
               placeholder="Describe what this executor does..."
               rows={3}
@@ -441,7 +501,7 @@ export const ExecutorConfigDialog = ({
                 Select Pipeline<span className="text-red-500 ml-1">*</span>
               </Label>
               <Select
-                value={config.selectedPipelineId || ""}
+                value={toInputText(config.selectedPipelineId)}
                 onValueChange={(value) => {
                   handleFieldChange("selectedPipelineId", value);
                   const selected = availablePipelines.find((p) => p.id === value);

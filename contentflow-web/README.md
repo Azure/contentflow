@@ -1,11 +1,14 @@
 # ContentFlow web
 
 React single-page app for building pipelines (React Flow canvas and YAML editor), using templates, approving and
-executing pipelines, following executions and managing vaults. Users sign in with Microsoft Entra ID (MSAL); in Azure,
+executing pipelines (with documents and parameters chosen in the Execute dialog), reading execution results, and
+managing vaults (including document upload). Users sign in with Microsoft Entra ID (MSAL); in Azure,
 Container Apps authentication requires sign-in before the app is served.
 
 Stack: React 19, TypeScript 6, Vite 8, Tailwind CSS 4, shadcn/ui + Radix, `@xyflow/react`, TanStack Query, Monaco
-editor, MSAL React. Served by nginx with runtime configuration in `/config.js`.
+editor (bundled from `monaco-editor`, no CDN), self-hosted fonts (`@fontsource-variable`), MSAL React. Served by the
+unprivileged nginx image (`nginxinc/nginx-unprivileged`, port 8080) with runtime configuration in `/config.js` and a
+Content-Security-Policy that allows only the app, the API and Microsoft Entra ID.
 
 > **Full documentation:** [Web UI guide](../docs/05-web-ui-guide.md) ·
 > [Local development](../docs/13-local-development.md#run-the-web-app) ·
@@ -27,6 +30,7 @@ set `VITE_ENTRA_TENANT_ID`, `VITE_ENTRA_CLIENT_ID` and `VITE_ENTRA_API_SCOPE` (s
 
 ```bash
 npx tsc -b --noEmit
+npm run lint
 npm run build
 npm audit
 ```

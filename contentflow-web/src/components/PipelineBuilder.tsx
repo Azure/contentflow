@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, lazy, Suspense } from "react";
 import {
   ReactFlow,
   type Edge,
@@ -11,6 +11,7 @@ import {
   MarkerType,
   BackgroundVariant,
   type ReactFlowInstance,
+  type NodeChangeset,
 } from "@xyflow/react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -47,15 +48,29 @@ import { ForEachContentNode } from "@/components/pipeline/ForEachContentNode";
 import { ExecutorConfigDialog } from "@/components/pipeline/ExecutorConfigDialog";
 import { PipelineSaveDialog, PipelineSaveDialogDataProps } from "@/components/pipeline/PipelineSaveDialog";
 import { LoadPipelinesDialog } from "@/components/pipeline/LoadPipelinesDialog";
-import { PipelineYamlEditor } from "@/components/pipeline/PipelineYamlEditor";
 import { PipelineExecutionStatus } from "@/components/pipeline/PipelineExecutionStatus";
 import { PipelineExecutionsListDialog } from "@/components/pipeline/PipelineExecutionsListDialog";
+import { ExecutePipelineDialog } from "@/components/pipeline/ExecutePipelineDialog";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { PipelineTemplate, Pipeline, PipelineNode, SavePipelineRequest } from "@/types/components";
-import { nodesToYaml, yamlToNodes } from "@/lib/pipelineYamlConverter";
-import { getPipelines, savePipeline as savePipelineApi, deletePipeline as deletePipelineApi, executePipeline, getExecutionHistory, approvePipeline } from "@/lib/api/pipelinesApi";
+import type {
+  ExecutorNodeConfig,
+  PipelineTemplate,
+  Pipeline,
+  PipelineNode,
+  SavePipelineRequest,
+  StoredPipelineNode,
+} from "@/types/components";
+import { getNodeType, makeCanvasEdge, nodesToYaml, yamlToNodes, type PipelineYamlBase } from "@/lib/pipelineYamlConverter";
+import { getPipelines, savePipeline as savePipelineApi, deletePipeline as deletePipelineApi, getExecutionHistory, approvePipeline } from "@/lib/api/pipelinesApi";
 import { getExecutors } from "@/lib/api/executorsApi";
+import { getErrorMessage } from "@/lib/api/apiClient";
 import { ExecutorWithUI, enrichExecutorsWithUI } from "@/lib/executorUiMapper";
+import { pipelineTemplates } from "@/data/pipelineTemplates";
+
+// Monaco is large: load the YAML editor only when the YAML view is opened
+const PipelineYamlEditor = lazy(() =>
+  import("@/components/pipeline/PipelineYamlEditor").then((module) => ({ default: module.PipelineYamlEditor }))
+);
 
 
 const nodeTypes = {
@@ -76,7 +91,10 @@ export const PipelineBuilder = () => {
   const [showAllInCategory, setShowAllInCategory] = useState<Record<string, boolean>>({});
   const [executorTypes, setExecutorTypes] = useState<ExecutorWithUI[]>([]);
   const [isLoadingExecutors, setIsLoadingExecutors] = useState(true);
-  const [loadedTemplate, setLoadedTemplate] = useState<PipelineTemplate | null>(null);
+  // Name and description of a pipeline that isn't saved yet (template or applied YAML)
+  const [draft, setDraft] = useState<{ name: string; description: string } | null>(null);
+  // The YAML document the canvas was built from (keeps everything the canvas cannot model)
+  const [yamlBase, setYamlBase] = useState<PipelineYamlBase | null>(null);
 
   // Pipeline management state
   const [currentPipeline, setCurrentPipeline] = useState<Pipeline | null>(null);
@@ -93,16 +111,19 @@ export const PipelineBuilder = () => {
   
   // Execution state
   const [executionId, setExecutionId] = useState<string | null>(null);
-  const [isExecuting, setIsExecuting] = useState(false);
+  const [executeDialogOpen, setExecuteDialogOpen] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
-  const { user, hasRole } = useCurrentUser();
-  const canAuthor = hasRole("ContentFlow.Author") && (user?.features.pipeline_authoring ?? true);
+  const { user, hasRole, isBlockedBySeparationOfDuties } = useCurrentUser();
+  const authoringEnabled = user?.features.pipeline_authoring ?? true;
+  const canAuthor = hasRole("ContentFlow.Author") && authoringEnabled;
   const canExecute = hasRole("ContentFlow.Operator");
-  const canApprove = hasRole("ContentFlow.Approver") && (user?.features.pipeline_authoring ?? true);
+  const canApprove = hasRole("ContentFlow.Approver") && authoringEnabled;
+  const canDelete = hasRole("ContentFlow.Admin") && authoringEnabled;
   const approvalRequired = user?.features.pipeline_approval_required ?? true;
   const isCurrentRevisionApproved =
     !!currentPipeline?.approved_revision && currentPipeline.approved_revision === currentPipeline.revision;
   const hasApprovedRevision = !!currentPipeline?.approved_revision;
+  const approvalBlockedBySoD = isBlockedBySeparationOfDuties(currentPipeline);
   const [executionsDialogOpen, setExecutionsDialogOpen] = useState(false);
   const [hasExecutions, setHasExecutions] = useState(false);
   
@@ -156,17 +177,20 @@ export const PipelineBuilder = () => {
       // First load all saved pipelines
       const pipelines = loadedPipelines.length > 0 ? loadedPipelines : await loadSavedPipelines();
       
-      // Check for template in localStorage first
-      const templateData = localStorage.getItem("selectedTemplate");
-      if (templateData) {
-        try {
-          const template: PipelineTemplate = JSON.parse(templateData);
-          loadTemplate(template);
-          localStorage.removeItem("selectedTemplate");
-          toast.success(`Loaded template: ${template.name}`);
-          return;
-        } catch (error) {
-          console.error("Failed to load template:", error);
+      // A template chosen on the Templates page (stored by id; templates ship with the web app)
+      const templateId = localStorage.getItem("selectedTemplateId");
+      if (templateId) {
+        localStorage.removeItem("selectedTemplateId");
+        const template = pipelineTemplates.find((t) => t.id === templateId);
+        if (template) {
+          try {
+            loadTemplate(template);
+            toast.success(`Loaded template: ${template.name}`);
+            return;
+          } catch (error) {
+            console.error("Failed to load template:", error);
+            toast.error(`Failed to load template. ${getErrorMessage(error, "")}`);
+          }
         }
       }
       
@@ -225,44 +249,51 @@ export const PipelineBuilder = () => {
   // Sync canvas to YAML when switching to YAML view
   useEffect(() => {
     if (viewMode === "yaml") {
-      const yaml = nodesToYaml(nodes, edges, currentPipeline?.name || "", currentPipeline?.description || "");
+      const yaml = nodesToYaml(
+        nodes,
+        edges,
+        currentPipeline?.name || draft?.name || "",
+        currentPipeline?.description ?? draft?.description ?? "",
+        yamlBase
+      );
       setYamlContent(yaml);
       setYamlHasChanges(false);
     }
-  }, [viewMode, nodes, edges, currentPipeline]);
+  }, [viewMode, nodes, edges, currentPipeline, draft, yamlBase]);
+
+  /** Show a YAML definition on the canvas. */
+  const applyDefinition = (
+    yaml: string,
+    preferredName?: string,
+    fallbackPositions?: Record<string, { x: number; y: number }>
+  ) => {
+    const result = yamlToNodes(yaml, executorTypes, preferredName, fallbackPositions);
+    setNodes(
+      result.nodes.map((node) =>
+        node.type === "subpipeline"
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                selectedPipelineId: node.data.selectedPipelineId || "",
+                selectedPipelineName: node.data.selectedPipelineName || "",
+                availablePipelines: loadedPipelines,
+              },
+            }
+          : node
+      )
+    );
+    setEdges(result.edges);
+    setSelectedEdges([]);
+    setYamlBase(result.base);
+    return result;
+  };
 
   const loadTemplate = (template: PipelineTemplate) => {
-    
-    setLoadedTemplate(template);
-
-    setNodes(template.nodes.map(node => {
-      // Re-hydrate executor with full details from catalog
-      const fullExecutor = executorTypes.find(et => et.id === node.data.executor?.id);
-      
-      return {
-        ...node,
-        data: {
-          ...node.data,
-          executor: (fullExecutor || node.data.executor) as ExecutorWithUI,
-          onDelete: () => handleDeleteNode(node.id),
-          ...(node.type === "subpipeline" && {
-            selectedPipelineId: node.data.selectedPipelineId || "",
-            selectedPipelineName: node.data.selectedPipelineName || "",
-            availablePipelines: loadedPipelines,
-          }),
-        },
-      };
-    }));
-    
-    setEdges(template.edges.map(edge => ({
-      ...edge,
-      type: "default",
-      animated: true,
-      markerEnd: { type: MarkerType.ArrowClosed },
-      style: { stroke: "hsl(var(--secondary))", strokeWidth: 2 },
-    })));
-    setSelectedEdges([]);
-    setLoadedTemplate(template);
+    applyDefinition(template.yaml);
+    setCurrentPipeline(null);
+    setDraft({ name: template.name, description: template.description });
+    setHasUnsavedChanges(true);
   };
 
   const onConnect = useCallback(
@@ -286,13 +317,7 @@ export const PipelineBuilder = () => {
     [setEdges]
   );
 
-  const getNodeType = (executor: ExecutorWithUI): string => {
-    if (executor.category === "pipeline") return "subpipeline";
-    if (executor.category === "control_flow" || executor.id === "for_each_content") return "foreachcontent";
-    return "executor";
-  };
-
-  const addExecutorNode = (executor: ExecutorWithUI, config?: any) => {
+  const addExecutorNode = (executor: ExecutorWithUI, config?: ExecutorNodeConfig) => {
     const nodeId = `${executor.id}-${Date.now()}`;
     const newNode: PipelineNode = {
       id: nodeId,
@@ -305,7 +330,6 @@ export const PipelineBuilder = () => {
           description: config?.description || executor.description,
         },
         config: config || {},
-        onDelete: () => handleDeleteNode(nodeId),
         ...(executor.category === "pipeline" && {
           selectedPipelineId: config?.selectedPipelineId || "",
           selectedPipelineName: config?.selectedPipelineName || "",
@@ -314,6 +338,7 @@ export const PipelineBuilder = () => {
       },
     };
     setNodes((nds) => [...nds, newNode]);
+    setHasUnsavedChanges(true);
     toast.success(`Added ${executor.name}`);
   };
 
@@ -344,7 +369,7 @@ export const PipelineBuilder = () => {
     }
   };
 
-  const handleConfigSave = (config: any) => {
+  const handleConfigSave = (config: ExecutorNodeConfig) => {
     if (selectedExecutor) {
       if (selectedNode) {
         // Update existing node
@@ -361,7 +386,6 @@ export const PipelineBuilder = () => {
                       description: config.description || node.data.executor.description,
                     },
                     config,
-                    onDelete: node.data.onDelete,
                     ...(selectedExecutor.category === "pipeline" && {
                       selectedPipelineId: config.selectedPipelineId || "",
                       selectedPipelineName: config.selectedPipelineName || "",
@@ -390,12 +414,27 @@ export const PipelineBuilder = () => {
     setConfigDialogOpen(true);
   }, []);
 
-  const handleDeleteNode = useCallback((nodeId: string) => {
-    setNodes((nds) => nds.filter((node) => node.id !== nodeId));
-    setEdges((eds) => eds.filter((edge) => edge.source !== nodeId && edge.target !== nodeId));
+  // Node deletion (the node's × button or the Delete key) goes through React Flow
+  const handleNodesDelete = useCallback((deleted: PipelineNode[]) => {
+    if (deleted.length === 0) return;
     setHasUnsavedChanges(true);
-    toast.success("Executor removed");
-  }, [setNodes, setEdges]);
+    toast.success(deleted.length === 1 ? "Executor removed" : `${deleted.length} executors removed`);
+  }, []);
+
+  const handleEdgesDelete = useCallback(() => {
+    setHasUnsavedChanges(true);
+  }, []);
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChangeset<PipelineNode>) => {
+      const dragEnded = [...changes].some((change) => change.type === "position" && change.dragging === false);
+      onNodesChange(changes);
+      if (dragEnded) {
+        setHasUnsavedChanges(true);
+      }
+    },
+    [onNodesChange]
+  );
 
   const handleEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge) => {
     setSelectedEdges([edge.id]);
@@ -500,6 +539,8 @@ export const PipelineBuilder = () => {
       setNodes([]);
       setEdges([]);
       setCurrentPipeline(null);
+      setDraft(null);
+      setYamlBase(null);
       setHasUnsavedChanges(false);
       
       // Clear pipeline ID from URL
@@ -525,13 +566,15 @@ export const PipelineBuilder = () => {
   const savePipeline = async (data: PipelineSaveDialogDataProps) => {
     setIsSaving(true);
     try {
-      const yaml = nodesToYaml(nodes, edges, data.name, data.description);
+      const yaml = nodesToYaml(nodes, edges, data.name, data.description, yamlBase);
       
-      // Serialize nodes and edges for storage (remove non-serializable data like React components)
-      const serializableNodes = nodes.map(node => ({
-        ...node,
+      // Persist the canvas layout (React Flow runtime fields and React elements are dropped)
+      const serializableNodes: StoredPipelineNode[] = nodes.map((node) => ({
+        id: node.id,
+        type: node.type,
+        position: node.position,
         data: {
-          ...node.data,
+          label: node.data.label,
           executor: node.data.executor ? {
             id: node.data.executor.id,
             type: node.data.executor.type,
@@ -540,9 +583,7 @@ export const PipelineBuilder = () => {
             category: node.data.executor.category,
             description: node.data.executor.description,
           } : undefined,
-          // Explicitly preserve config
           config: node.data.config,
-          // Explicitly preserve selectedPipelineId for sub-pipelines
           selectedPipelineId: node.data.selectedPipelineId,
           selectedPipelineName: node.data.selectedPipelineName,
         },
@@ -551,16 +592,16 @@ export const PipelineBuilder = () => {
       const pipelineData: SavePipelineRequest = {
         id: currentPipeline?.id || undefined,
         name: data.name,
-        description: data.description || loadedTemplate?.description || "",
+        description: data.description || "",
         yaml,
         nodes: serializableNodes,
-        edges: edges,
+        edges: edges.map(({ id, source, target, sourceHandle, targetHandle }) => ({
+          id, source, target, sourceHandle, targetHandle,
+        })),
         tags: data.tags,
         version: data.version,
         enabled: data.enabled,
-        retry_delay: data.retry_delay,
         timeout: data.timeout,
-        retries: data.retries,
       };
 
       const savedPipeline = await savePipelineApi(pipelineData);
@@ -569,6 +610,7 @@ export const PipelineBuilder = () => {
       await loadSavedPipelines();
       
       setCurrentPipeline(savedPipeline);
+      setYamlBase(yamlToNodes(savedPipeline.yaml || yaml, executorTypes, savedPipeline.name).base);
       setHasUnsavedChanges(false);
       
       // Update URL with pipeline ID if it's a new save
@@ -578,12 +620,12 @@ export const PipelineBuilder = () => {
         window.history.pushState({}, '', newUrl.toString());
       }
 
-      setLoadedTemplate(null);
+      setDraft(null);
       
       toast.success(currentPipeline?.id ? "Pipeline updated" : "Pipeline saved");
     } catch (error) {
       console.error("Failed to save pipeline:", error);
-      toast.error("Failed to save pipeline. " + (error?.message || ""));
+      toast.error("Failed to save pipeline. " + getErrorMessage(error, ""));
     } finally {
       setIsSaving(false);
     }
@@ -597,37 +639,12 @@ export const PipelineBuilder = () => {
     setSaveDialogOpen(true);
   };
 
-  const handleExecutePipeline = async () => {
+  const handleExecutePipeline = () => {
     if (!currentPipeline?.id) {
       toast.error("Please save the pipeline before executing");
       return;
     }
-
-    const executePipelineAction = async () => {
-      try {
-        setIsExecuting(true);
-        const result = await executePipeline(currentPipeline.id, {});
-        setExecutionId(result.execution_id);
-        setHasExecutions(true);
-        toast.success("Pipeline execution started");
-      } catch (error) {
-        console.error("Failed to execute pipeline:", error);
-        toast.error(`Failed to execute pipeline. ${(error as { message?: string })?.message ?? ""}`);
-        setIsExecuting(false);
-      }
-    };
-
-    if (hasUnsavedChanges) {
-      setConfirmDialogConfig({
-        title: "Unsaved Changes",
-        description: "You have unsaved changes. Execute the pipeline anyway?",
-        onConfirm: executePipelineAction,
-      });
-      setConfirmDialogOpen(true);
-      return;
-    }
-
-    await executePipelineAction();
+    setExecuteDialogOpen(true);
   };
 
   const handleApprovePipeline = async () => {
@@ -639,7 +656,7 @@ export const PipelineBuilder = () => {
       await loadSavedPipelines();
       toast.success(`Revision ${approved.approved_revision} approved for execution`);
     } catch (error) {
-      toast.error(`Failed to approve pipeline. ${(error as { message?: string })?.message ?? ""}`);
+      toast.error(`Failed to approve pipeline. ${getErrorMessage(error, "")}`);
     } finally {
       setIsApproving(false);
     }
@@ -661,30 +678,24 @@ export const PipelineBuilder = () => {
   };
 
   const loadPipeline = (pipeline: Pipeline) => {
-    setNodes(pipeline.nodes.map(storedNode => {
-      // Pipelines saved with React Flow 11 persisted measured width/height, which React Flow 12+
-      // would treat as fixed node dimensions; let the canvas measure the nodes instead.
-      const { width: _width, height: _height, positionAbsolute: _positionAbsolute, ...node } = storedNode;
-      // Re-hydrate executor with full details from catalog
-      const fullExecutor = executorTypes.find(et => et.id === node.data.executor?.id);
-      
-      return {
-        ...node,
-        data: {
-          ...node.data,
-          executor: (fullExecutor || node.data.executor) as ExecutorWithUI,
-          onDelete: () => handleDeleteNode(node.id),
-          ...(node.type === "subpipeline" && {
-            selectedPipelineId: node.data.selectedPipelineId || "",
-            selectedPipelineName: node.data.selectedPipelineName || "",
-            availablePipelines: loadedPipelines,
-          }),
-        },
-      };
-    }));
-    setEdges(pipeline.edges);
-    setSelectedEdges([]);
-    setCurrentPipeline(pipeline);
+    // The YAML is the source of truth; stored UI nodes only provide positions it lacks
+    const storedPositions: Record<string, { x: number; y: number }> = {};
+    (pipeline.nodes ?? []).forEach((node) => {
+      if (node?.id && node.position) storedPositions[node.id] = node.position;
+    });
+    let yamlDescription = "";
+    try {
+      yamlDescription = applyDefinition(pipeline.yaml, pipeline.name, storedPositions).pipelineDescription;
+    } catch (error) {
+      console.error("Failed to render pipeline YAML:", error);
+      toast.error(`Pipeline '${pipeline.name}' has YAML the canvas cannot show. ${getErrorMessage(error, "")}`);
+      setNodes([]);
+      setEdges([]);
+      setYamlBase(null);
+    }
+    // Pipelines created through the API may carry their description only in the YAML
+    setCurrentPipeline(pipeline.description ? pipeline : { ...pipeline, description: yamlDescription });
+    setDraft(null);
     setHasUnsavedChanges(false);
     
     // Update URL with pipeline ID
@@ -708,7 +719,8 @@ export const PipelineBuilder = () => {
       setEdges([]);
       setCurrentPipeline(null);
       setHasUnsavedChanges(false);
-      setLoadedTemplate(null);
+      setDraft(null);
+      setYamlBase(null);
       
       // Clear pipeline ID from URL
       const newUrl = new URL(window.location.href);
@@ -731,7 +743,7 @@ export const PipelineBuilder = () => {
     } catch (error) {
       console.error("Failed to delete pipeline:", error);
       
-      toast.error("Failed to delete pipeline. " + (error?.message || ""));
+      toast.error("Failed to delete pipeline. " + getErrorMessage(error, ""));
     }
   };
 
@@ -745,23 +757,11 @@ export const PipelineBuilder = () => {
   // Apply YAML changes to canvas
   const handleApplyYaml = () => {
     try {
-      const { nodes: newNodes, edges: newEdges, pipelineName, pipelineDescription } = 
-        yamlToNodes(yamlContent, executorTypes);
-      
-      setNodes(newNodes);
-      setEdges(newEdges);
-      setCurrentPipeline(prev => ({
-        ...(prev || { id: '', 
-                      yaml: '', 
-                      updated_at: '', 
-                      created_at: '', 
-                      nodes: [], 
-                      edges: [], 
-                      name: '', 
-                      description: '' }),
-        name: pipelineName,
-        description: pipelineDescription,
-      }));
+      const { pipelineName, pipelineDescription } = applyDefinition(yamlContent, currentPipeline?.name);
+      setCurrentPipeline((prev) => (prev ? { ...prev, name: pipelineName, description: pipelineDescription } : prev));
+      if (!currentPipeline) {
+        setDraft({ name: pipelineName, description: pipelineDescription });
+      }
       setYamlHasChanges(false);
       setHasUnsavedChanges(true);
       
@@ -782,10 +782,10 @@ export const PipelineBuilder = () => {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="font-display text-4xl font-bold mb-2 text-foreground">
-                {currentPipeline?.name || loadedTemplate?.name || "Pipeline Builder"}
+                {currentPipeline?.name || draft?.name || "Pipeline Builder"}
               </h1>
               <p className="text-muted-foreground">
-                {currentPipeline?.description || loadedTemplate?.description || "Design complex processing pipelines with sub-pipelines."}
+                {currentPipeline?.description || draft?.description || "Design complex processing pipelines with sub-pipelines."}
               </p>
               {currentPipeline?.id && (
                 <div className="flex items-center gap-2 mt-2">
@@ -838,8 +838,14 @@ export const PipelineBuilder = () => {
                   <Button
                     variant="outline"
                     onClick={handleApprovePipeline}
-                    disabled={isApproving || hasUnsavedChanges}
-                    title={hasUnsavedChanges ? "Save the pipeline before approving" : "Approve this revision for execution"}
+                    disabled={isApproving || hasUnsavedChanges || approvalBlockedBySoD}
+                    title={
+                      approvalBlockedBySoD
+                        ? `Separation of duties: you authored revision ${currentPipeline.revision ?? 1}, so another approver must approve it`
+                        : hasUnsavedChanges
+                          ? "Save the pipeline before approving"
+                          : "Approve this revision for execution"
+                    }
                     className="gap-2"
                   >
                     {isApproving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
@@ -848,19 +854,17 @@ export const PipelineBuilder = () => {
                 )}
                 <Button
                   onClick={handleExecutePipeline}
-                  disabled={!currentPipeline?.id || isExecuting || !canExecute || (approvalRequired && !hasApprovedRevision)}
+                  disabled={!currentPipeline?.id || !canExecute || currentPipeline?.enabled === false || (approvalRequired && !hasApprovedRevision)}
                   title={
                     !canExecute ? "Requires the ContentFlow.Operator role"
+                      : !currentPipeline?.id ? "Save the pipeline first"
+                      : currentPipeline.enabled === false ? "The pipeline is disabled"
                       : approvalRequired && !hasApprovedRevision ? "An approved revision is required"
                       : undefined
                   }
                   className="gap-2"
                 >
-                  {isExecuting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Play className="w-4 h-4" />
-                  )}
+                  <Play className="w-4 h-4" />
                   Execute
                 </Button>
                 <Button
@@ -1054,8 +1058,10 @@ export const PipelineBuilder = () => {
                         strokeWidth: selectedEdges.includes(edge.id) ? 3 : edge.style?.strokeWidth || 2,
                       },
                     }))}
-                    onNodesChange={onNodesChange}
+                    onNodesChange={handleNodesChange}
                     onEdgesChange={onEdgesChange}
+                    onNodesDelete={handleNodesDelete}
+                    onEdgesDelete={handleEdgesDelete}
                     onConnect={onConnect}
                     onNodeDoubleClick={handleNodeDoubleClick}
                     onEdgeClick={handleEdgeClick}
@@ -1084,12 +1090,20 @@ export const PipelineBuilder = () => {
               </>
             ) : (
               <div className="p-6 h-full">
-                <PipelineYamlEditor
-                  value={yamlContent}
-                  onChange={handleYamlChange}
-                  onApply={handleApplyYaml}
-                  hasChanges={yamlHasChanges}
-                />
+                <Suspense
+                  fallback={
+                    <div className="flex h-full items-center justify-center">
+                      <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+                    </div>
+                  }
+                >
+                  <PipelineYamlEditor
+                    value={yamlContent}
+                    onChange={handleYamlChange}
+                    onApply={handleApplyYaml}
+                    hasChanges={yamlHasChanges}
+                  />
+                </Suspense>
               </div>
             )}
           </Card>
@@ -1110,6 +1124,8 @@ export const PipelineBuilder = () => {
         onOpenChange={setSaveDialogOpen}
         onSave={savePipeline}
         pipeline={currentPipeline || undefined}
+        defaultName={draft?.name}
+        defaultDescription={draft?.description}
       />
 
       <LoadPipelinesDialog
@@ -1118,15 +1134,27 @@ export const PipelineBuilder = () => {
         pipelines={loadedPipelines}
         onLoad={loadPipeline}
         onDelete={deletePipeline}
+        canDelete={canDelete}
       />
+
+      {currentPipeline?.id && (
+        <ExecutePipelineDialog
+          open={executeDialogOpen}
+          onOpenChange={setExecuteDialogOpen}
+          pipeline={currentPipeline}
+          approvalRequired={approvalRequired}
+          hasUnsavedChanges={hasUnsavedChanges}
+          onExecuted={(id) => {
+            setExecutionId(id);
+            setHasExecutions(true);
+          }}
+        />
+      )}
 
       {executionId && (
         <PipelineExecutionStatus
           executionId={executionId}
-          onClose={() => {
-            setExecutionId(null);
-            setIsExecuting(false);
-          }}
+          onClose={() => setExecutionId(null)}
         />
       )}
 

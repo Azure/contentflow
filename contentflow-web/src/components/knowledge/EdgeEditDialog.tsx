@@ -106,7 +106,7 @@ export const EdgeEditDialog = ({
             <Label htmlFor="type">Relationship Type</Label>
             <Select
               value={editedEdge.data?.type || "relates-to"}
-              onValueChange={(value: any) => updateEdgeData({ type: value })}
+              onValueChange={(value: string) => updateEdgeData({ type: value })}
             >
               <SelectTrigger id="type">
                 <SelectValue />

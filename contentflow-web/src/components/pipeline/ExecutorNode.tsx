@@ -1,13 +1,14 @@
 import { memo } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useReactFlow, type NodeProps } from "@xyflow/react";
 import type { PipelineNode } from "@/types/components";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { X, BanIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export const ExecutorNode = memo(({ data }: NodeProps<PipelineNode>) => {
-  const { label, executor, config, onDelete } = data;
+export const ExecutorNode = memo(({ id, data }: NodeProps<PipelineNode>) => {
+  const { label, executor, config } = data;
+  const { deleteElements } = useReactFlow();
   const description = config?.description || executor.description;
   const disabled = config?.settings?.enabled === false;
 
@@ -30,10 +31,12 @@ export const ExecutorNode = memo(({ data }: NodeProps<PipelineNode>) => {
       <Button
         variant="ghost"
         size="icon"
+        aria-label="Delete executor"
+        title="Delete executor"
         className="absolute -top-2 -right-2 h-6 w-6 rounded-full bg-destructive/90 hover:bg-destructive text-white opacity-0 group-hover:opacity-100 transition-opacity z-10"
         onClick={(e) => {
           e.stopPropagation();
-          onDelete?.();
+          deleteElements({ nodes: [{ id }] });
         }}
       >
         <X className="h-3 w-3" />

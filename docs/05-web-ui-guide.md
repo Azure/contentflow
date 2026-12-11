@@ -1,9 +1,9 @@
 # Web UI guide
 
 This guide shows how to use the ContentFlow web app. It covers signing in, building a pipeline from a template or
-from scratch, configuring executors, the YAML view, saving revisions, approving and executing pipelines, following
-executions, and running vaults. It also explains what each role sees, the error messages you'll meet, and the
-current limitations to plan around when you demo or roll out ContentFlow.
+from scratch, configuring executors, the YAML view, saving revisions, approving pipelines, executing them with your
+own documents and parameters, reading the results, and running vaults. It also explains what each role sees, the
+error messages you'll meet, and the remaining limitations to plan around when you demo or roll out ContentFlow.
 
 All screenshots come from a real basic-mode deployment, captured with a local web app and API in development mode
 (see [Run the UI locally](#run-the-ui-locally)). Lists are filtered to the demo objects, and storage account names
@@ -19,7 +19,7 @@ are replaced with `<storage-account>`. Numbered callouts are explained under eac
 - [Save a pipeline (revisions)](#save-a-pipeline-revisions)
 - [Approve a revision](#approve-a-revision)
 - [Execute and follow an execution](#execute-and-follow-an-execution)
-- [Review execution history, outputs and events](#review-execution-history-outputs-and-events)
+- [Review results, history, outputs and events](#review-results-history-outputs-and-events)
 - [Load or delete a pipeline](#load-or-delete-a-pipeline)
 - [Vaults: continuous processing](#vaults-continuous-processing)
 - [Knowledge graph (preview)](#knowledge-graph-preview)
@@ -40,10 +40,10 @@ and governance rules apply to the UI exactly as they apply to any other client.
 | Screen | Route | What you do there | API calls |
 |---|---|---|---|
 | Home | `/` or `/?view=home` | See pipelines and vaults, open one | `GET /api/pipelines/`, `GET /api/vaults/` |
-| Pipeline builder | `/?view=pipeline[&pipeline=<id>]` | Build on a canvas or in YAML, save, approve, execute, view executions | pipelines, executors, executions |
+| Pipeline builder | `/?view=pipeline[&pipeline=<id>]` | Build on a canvas or in YAML, save, approve, execute, view executions and results | pipelines, executors, executions, content |
 | Templates | `/templates` | Browse built-in templates and open one in the builder | none (templates ship in the web bundle) |
-| Vaults | `/?view=vaults[&vaultId=<id>]` | Create vaults, monitor crawls and processing | vaults, vault executions, crawl checkpoints |
-| Knowledge graph | `/?view=graph` | Preview only, sample data (not in the navigation bar) | none |
+| Vaults | `/?view=vaults[&vaultId=<id>]` | Create vaults, upload documents, monitor crawls and processing | vaults, vault content, vault executions, crawl checkpoints |
+| Knowledge graph (preview) | `/?view=graph` | Explore built-in sample graphs (labelled preview) | none |
 
 The routes are deep-linkable. For example, `/?view=pipeline&pipeline=<pipeline-id>` opens a saved pipeline in the
 builder, which is handy for demo scripts and runbooks.
@@ -52,10 +52,25 @@ builder, which is handy for demo scripts and runbooks.
 
 ### Runtime configuration (`/config.js`)
 
-One web image serves every environment. When the container starts,
-[`docker/15-contentflow-config.envsh`](../contentflow-web/docker/15-contentflow-config.envsh) writes `/config.js`
-(`window.__CONTENTFLOW_CONFIG__`) from the container's environment variables, and renders the nginx
-Content-Security-Policy with the API origin and the Entra authority. `/config.js` is never cached.
+One web image serves every environment. It runs the unprivileged nginx image (`nginxinc/nginx-unprivileged`, user
+101, port 8080). When the container starts,
+[`docker/15-contentflow-config.envsh`](../contentflow-web/docker/15-contentflow-config.envsh) writes the runtime
+configuration (`window.__CONTENTFLOW_CONFIG__`) from the container's environment variables to a directory owned by
+the nginx user (`/usr/share/nginx/runtime`, served as `/config.js`, never cached), and renders the nginx
+Content-Security-Policy with the API origin and the Entra authority. The web root itself stays read-only.
+
+Everything the browser loads (scripts, styles, the Monaco YAML editor and its web worker, and the Inter and Space
+Grotesk fonts) is bundled into the image. The Content-Security-Policy therefore allows only the app's own origin, the
+API origin and the Entra authority host:
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:;
+connect-src 'self' <api-origin> <authority-host>; frame-src <authority-host>; worker-src 'self'; object-src 'none';
+base-uri 'self'; form-action 'self' <authority-host>; frame-ancestors 'none'
+```
+
+The UI works without internet egress (for example from a private-mode jumpbox), as long as the browser can reach the
+web app, the API and Microsoft Entra ID.
 
 | `config.js` key | Container variable | Local (Vite) variable | Purpose |
 |---|---|---|---|
@@ -111,9 +126,10 @@ environment variables.
 
 When signed in, the navigation bar shows the user's display name and roles (for example
 `(Author, Operator)`, or `(no role)` when none is assigned) and a sign-out button. The roles come from
-`GET /api/auth/me`, which also returns the deployment's governance flags. The UI uses them to enable or disable
-actions (see [What each role can do](#what-each-role-can-do)). With sign-in disabled for local development,
-the user menu isn't shown.
+`GET /api/auth/me`, which also returns the deployment's governance flags (`features`) and request limits (`limits`:
+upload size and count, maximum documents per execution). The UI uses them to show, enable or disable actions and to
+check uploads before sending them (see [What each role can do](#what-each-role-can-do)). With sign-in disabled for
+local development, the user menu isn't shown.
 
 > [!NOTE]
 > A user who signs in successfully but has **no ContentFlow app role** can open the app, but every list fails with
@@ -124,8 +140,9 @@ the user menu isn't shown.
 
 ![Home page with the workspace tables](images/ui/home.png)
 
-1. **Navigation bar.** **Home**, **Pipeline Builder**, **Vaults** and **Templates**. The user menu appears at the
-   right end when sign-in is enabled.
+1. **Navigation bar.** **Home**, **Pipeline Builder**, **Vaults**, **Templates** and **Knowledge Graph** (marked
+   *Preview*). It's shown on every page, including Templates. **Vaults** is hidden when the deployment disables vaults
+   (`FEATURE_VAULTS_ENABLED=false`). The user menu appears at the right end when sign-in is enabled.
 2. **Available Pipelines.** Every pipeline you can read, with its last update time. Long names are truncated (hover
    for the full name).
 3. **Available Vaults.** Every vault with its bound pipeline.
@@ -152,32 +169,45 @@ deployment has the same gallery and nothing is created until you save.
 
 1. **Search** by name or description.
 2. **Categories**: All, Extraction, Analysis and Knowledge.
-3. **Template card.** Click it to preview.
+3. **Template card.** Click it to preview. A badge says whether the template **Runs on a default deployment** or
+   lists what it **Requires**.
 4. **Use Template** opens the template in the builder.
-5. **Create from Scratch** opens an empty builder.
-
-The Templates page has no navigation bar. Use **Create from Scratch** or the browser's back button to return.
+5. **Create from Scratch** opens an empty builder. The navigation bar at the top returns to the other pages.
 
 ![Template preview](images/ui/template-preview.png)
 
 1. Number of steps, estimated duration and category.
-2. Key features.
-3. Typical use cases, useful for customer conversations.
+2. **Requirements**: either *Runs on a default deployment* with where to put the input documents, or the services you
+   must add.
+3. Key features and typical use cases, useful for customer conversations.
 4. **View YAML** shows the template's pipeline definition.
-5. **Use This Template** opens it in the builder. Below the use cases, *Pipeline Overview* lists each executor.
+5. **Use This Template** opens it in the builder. *Pipeline Overview* lists each executor.
 
-Templates are starting points, not ready-to-run pipelines. Most leave environment-specific settings empty, and some
-need services your deployment may not have (for example Azure AI Search or a Document Intelligence endpoint). For
-this guide the **PDF Document Extraction** template was adapted as follows to run in a default basic-mode
-deployment:
+Templates are ready to run. They use the deployment's own resources through `${ENV_VAR}` references that resolve in
+the API and worker containers, so the same template works in every environment:
 
-| Executor | Template value | Changed to | Why |
-|---|---|---|---|
-| Azure Blob Input Discovery | `blob_storage_account` empty | `${BLOB_STORAGE_ACCOUNT_NAME}` and `prefix: docs-demo/uploads/` | The account is required. The `${ENV_VAR}` reference resolves in the API and worker containers. |
-| Azure Blob Content Retriever | `temp_folder` default `./tmp/contentflow` | `/tmp/contentflow` | A writable path. The containers run as a non-root user. |
-| Document Intelligence | `doc_intelligence_endpoint` placeholder | Replaced with **PDF Extractor** | The deployment doesn't configure a Document Intelligence endpoint. The PDF Extractor (PyMuPDF) needs no service. |
-| Smart Chunking | `input_field: doc_intell_output.text` | `pdf_output.text` | Reads the PDF Extractor's output field |
-| Save Results | no settings | `storage_account_name: ${BLOB_STORAGE_ACCOUNT_NAME}`, `container_name: content`, `path_template: docs-demo/output/pdf/` | The account and container are required |
+| What | Template setting | Value |
+|---|---|---|
+| Input documents (templates that start with **Azure Blob Input Discovery**) | `blob_storage_account`, `blob_container_name`, `prefix` | `${BLOB_STORAGE_ACCOUNT_NAME}`, `content`, `inbox/<template-id>/` |
+| Temporary files (**Azure Blob Content Retriever**) | `temp_folder` | `/tmp/contentflow` (writable by the non-root containers) |
+| Results (**Azure Blob Output**) | `storage_account_name`, `container_name`, `path_template` | `${BLOB_STORAGE_ACCOUNT_NAME}`, `content`, `output/<template-id>/{year}/{month}/{day}/` |
+| AI steps | `endpoint`, `deployment_name` (left empty) or `content_understanding_endpoint` | The deployment's Azure OpenAI model and `${AZURE_CONTENT_UNDERSTANDING_ENDPOINT}` |
+
+| Template | Starts with | Needs beyond a default deployment |
+|---|---|---|
+| Extract Selected PDFs | Azure Blob Content Retriever (documents chosen in the [Execute dialog](#execute-and-follow-an-execution)) | – |
+| PDF Document Extraction | Azure Blob Input Discovery (`inbox/pdf-extraction/`) | – (uses the PDF Extractor, PyMuPDF) |
+| Article Summarization, Entity & Knowledge Mapping, Content Understanding & Classification, PII Detection & Redaction, Language Detection & Translation | Azure Blob Input Discovery | – (Content Understanding and Azure OpenAI from the deployment's AI Foundry resource) |
+| Multi-Format Document Processing (Python libraries / Content Understanding) | Azure Blob Input Discovery | – |
+| Financial Annual Report KPI + Risk Extraction | Azure Blob Input Discovery (`inbox/financial-annual-report-extraction/`) | – (17 steps, many model calls per report) |
+| Image & Visual Content Analysis, Multi-Format Document Processing (Document Intelligence) | Azure Blob Input Discovery | An Azure AI Document Intelligence endpoint: replace the `<document-intelligence-resource>` placeholder |
+| GPT-RAG Document Ingestion | Azure Blob Input Discovery | An Azure AI Search service and GPT-RAG index: replace the `<enterprise-search-service-name>` and `<gpt-rag-index-name>` placeholders |
+
+Templates that start with **Azure Blob Input Discovery** find their own documents, so they suit vaults and
+"process everything in this folder" runs: upload documents to `inbox/<template-id>/` in the `content` container (with
+Azure tools, or through a vault's **Upload** button once a vault uses the pipeline) and execute without selecting
+documents. To process documents you pick at run time, use **Extract Selected PDFs** or start your pipeline with
+**Azure Blob Content Retriever**.
 
 ## Build and edit a pipeline
 
@@ -187,7 +217,7 @@ deployment:
 
 1. **Title and description.** The template name until you save, then the pipeline's name, revision and approval status.
 2. **Toolbar.** **New Pipeline**, **Load Pipeline**, **Save Pipeline**, **Approve** (Approvers only), **Execute** and
-   **View Executions**.
+   **View Executions**. Buttons the signed-in user can't use are disabled with a tooltip that says why.
 3. **Executor palette.** The executor catalog from `GET /api/executors/`, grouped by category with counts.
 4. **A node.** It shows the executor's display name, category and description.
 5. **Canvas / YAML** toggle.
@@ -224,7 +254,14 @@ executor's `settings_schema` in the catalog. Each field's tooltip (ⓘ) shows th
 4. Required settings are marked `*`. Use `${ENV_VAR}` or `${keyvault:<secret-name>}` references for
    environment-specific values and secrets. Literal credentials are rejected when you save.
 5. Select fields list the allowed values (here the credential type, `default_azure_credential` by default).
-6. **Save Configuration** validates required fields and number ranges, then updates the node.
+6. **Save Configuration** validates required fields and number ranges (references such as `${ENV_VAR}` are accepted
+   in any field), then updates the node.
+
+The dialog starts from the catalog defaults but writes only what you set. A setting left empty, or left at its catalog
+default, isn't written to the YAML, so the executor's own default applies. Numeric settings without a default (such
+as `max_tokens` and `temperature` of the AI executors) start empty. List settings (catalog type `array`) accept
+comma- or newline-separated values or a JSON array, and object settings accept JSON. Settings already in the YAML
+keep the value written there.
 
 AI executors read their endpoint and model from the deployment when you leave them empty, so the same pipeline runs
 in every environment:
@@ -237,11 +274,7 @@ in every environment:
 3. **Credential Type.** `default_azure_credential` uses the container's managed identity. No key needed.
 4. **Input Field.** The field to read. Here it's `pdf_output.text`, the PDF Extractor's output.
 
-> [!WARNING]
-> The dialog pre-fills numeric settings that have no default with their minimum value. For the AI executors that
-> means `temperature: 0` and `max_tokens: 16`, and a 16-token limit truncates or empties the model's answer. After
-> adding AI executors, open the **YAML** view and delete the `temperature` and `max_tokens` lines unless you want them,
-> then **Apply Changes**. See [Known issues](#known-issues-and-limitations).
+Leave **Temperature** and **Max Tokens** empty unless you need them: the model's defaults then apply.
 
 ### Connect, move and delete nodes
 
@@ -250,15 +283,16 @@ in every environment:
 1. **Input handles** at the top and left of each node.
 2. **Output handles** at the bottom and right. Drag from an output handle to another node's input handle to connect.
 3. **Double-click** a node to configure it. Drag it to move it.
-4. **×** (on hover) deletes the node and its connections.
+4. **×** (on hover) deletes the node and its connections. Selecting a node and pressing **Delete** does the same.
 5. **Connection.** Click it to select it (it turns red), then press **Delete** or **Backspace** to remove it.
 6. **Save Pipeline.** A leading `*` means unsaved changes.
 7. **Execute** stays disabled until the pipeline is saved (and, by default, approved).
 
 How connections become YAML: one source connected to several targets becomes a `parallel` edge, several sources
 into one target become a `join` edge with `wait_strategy: all`, and everything else is `sequential`. Conditional
-routing, `execution_sequence` and other advanced constructs are YAML-only. See
-[Pipeline authoring](06-pipeline-authoring.md#authoring-in-the-web-ui-or-in-yaml) and the [Tips](#tips).
+routing, `wait_strategy: any`, `execution_sequence` and variables are authored in YAML; the canvas shows conditional
+connections as dashed, labelled edges and keeps all of these when you edit (see
+[Canvas and YAML round-tripping](#tips)). See [Pipeline authoring](06-pipeline-authoring.md#authoring-in-the-web-ui-or-in-yaml).
 
 ### Use the YAML view
 
@@ -267,13 +301,17 @@ routing, `execution_sequence` and other advanced constructs are YAML-only. See
 1. **Canvas / YAML.** Switching to YAML generates the document from the canvas.
 2. **Status banner.** Green when the YAML is valid and in sync, yellow when it's modified but not applied, red with
    the parser message when the YAML is invalid.
-3. **Monaco editor** with YAML highlighting. Here the pipeline name and description were edited.
+3. **Monaco editor** with YAML highlighting, bundled with the web app (no CDN). It loads the first time you open the
+   YAML view. Here the pipeline name and description were edited.
 4. **Apply Changes** rebuilds the canvas from the YAML. It's disabled while the YAML is invalid.
 
 The YAML view is the quickest way to paste a definition (for example from [Solution scenarios](15-solution-scenarios.md)),
-review every setting before saving, or clean up values the dialogs filled in. The generated YAML lists every
-setting of every executor (empty values as `''`), plus UI-only fields such as `position`. Applying YAML doesn't save:
+review every setting before saving, or author constructs the canvas doesn't draw. The generated YAML contains the
+settings you set, plus `position` for each executor (a UI-only field the engine ignores). Applying YAML doesn't save:
 use **Save Pipeline**.
+
+Pipelines created through the API without UI layout (YAML only) open on the canvas too: executors without a
+`position` are laid out top to bottom from their connections.
 
 ## Save a pipeline (revisions)
 
@@ -283,14 +321,16 @@ saves update it.
 ![Save Pipeline dialog](images/ui/save-dialog.png)
 
 1. **Pipeline Name** (required, unique). The API derives the pipeline ID from it, for example
-   `docs-demo-pdf-extraction_7aacfbea`.
+   `docs-demo-pdf-extraction_7aacfbea`. For a template or pasted YAML, the name is pre-filled.
 2. **Tags**, comma-separated.
-3. **Enabled.** A disabled pipeline can't be executed (`409 Pipeline is disabled`).
-4. **Retries** and **Retry Delay (s)** are stored with the pipeline. The API's execution runner doesn't use them. Its
-   attempts are governed by `EXECUTION_MAX_ATTEMPTS`.
-5. **Timeout (s)** is enforced: an execution that runs longer fails with *Execution timed out after N seconds*.
+3. **Version label.** Free text (for example `1.2.0`) stored with the pipeline and shown in the **Load Pipeline**
+   list. It's for your release notes; the API assigns the revision number.
+4. **Timeout (s)** is enforced: an execution that runs longer fails with *Execution timed out after N seconds*
+   (1 to 86400, default 600).
+5. **Enabled.** A disabled pipeline can't be executed (`409 Pipeline is disabled`), and vaults skip it.
 
-The **Version** field is shown but not stored by the current API (the pipeline keeps version `1.0`).
+Retries are a deployment setting, not a pipeline setting: the API's execution runner retries an execution that was
+interrupted (for example by a scale-in) up to `EXECUTION_MAX_ATTEMPTS` times.
 
 When the save succeeds, the pipeline gets **Revision 1** in **Draft** state, the URL gains `&pipeline=<id>`, and
 a *Pipeline saved* notification appears:
@@ -330,43 +370,70 @@ After a later save, the header shows the new draft and which revision remains ap
 Approval is enforced by the API, not the UI:
 
 - **Separation of duties.** With `PIPELINE_ALLOW_SELF_APPROVAL=false` (the default), the person who saved the revision
-  can't approve it. The API returns `403` and the UI shows *Failed to approve pipeline. Separation of duties: the
-  author of a revision cannot approve it*. The button is still shown to authors who hold the Approver role.
+  can't approve it. For an Approver who saved the current revision, **Approve** is disabled with the tooltip
+  *Separation of duties: you authored revision N, so another approver must approve it* (the UI compares the
+  revision's author, `updated_by`, with the signed-in user's object ID from `GET /api/auth/me`). The API enforces the
+  same rule and returns `403` if called directly.
 - **Approval optional.** With `PIPELINE_APPROVAL_REQUIRED=false`, **Execute** is enabled for any saved pipeline and runs
   the current definition.
 
-The governance model and its gaps (for example, vaults run the current definition) are described in
-[Security](04-security.md#pipeline-governance) and [Worker and vaults](10-worker-and-vaults.md#two-ways-to-run-a-pipeline).
+Vaults follow the same rule: with approval required, the worker runs the approved revision and skips pipelines that
+have none. The governance model is described in [Security](04-security.md#pipeline-governance) and
+[Worker and vaults](10-worker-and-vaults.md#two-ways-to-run-a-pipeline).
 
 ## Execute and follow an execution
 
-**Execute** (requires `ContentFlow.Operator`) calls `POST /api/pipelines/{id}/execute` with **empty inputs**. The UI
-has no form for `inputs.content` or `inputs.parameters`, so pipelines you run from the UI must discover their own
-content (for example with **Azure Blob Input Discovery**) and must not declare `${inputs.<name>}` parameters. Use the
-[API](09-api-reference.md#execution-contract) to pass specific documents or parameters.
+**Execute** (requires `ContentFlow.Operator`) opens the **Execute** dialog. It runs the revision that executions use:
+the **approved** revision when approval is required (the default), otherwise the saved definition. Your unsaved canvas
+is never executed; the dialog warns you when you have unsaved changes.
+
+<!-- Screenshot to capture: images/ui/execute-dialog.png (Execute dialog with a browsed and an uploaded document and a parameter) -->
+
+1. **Documents** (optional) become `inputs.content`:
+   - **Browse** lists documents in the deployment's execution content container (`GET /api/content/?prefix=`, up to
+     200 at a time; execution result artifacts under `executions/` aren't listed). Type a path prefix and select
+     documents with the checkboxes.
+   - **Upload** stores files for this execution (`POST /api/content/uploads`) under
+     `uploads/<your-object-id>/<random-id>/<file-name>` and selects them. The dialog checks the deployment's limits
+     first (by default 20 files per upload and 100 MiB per file, from `GET /api/auth/me`). Uploads are all-or-nothing:
+     if one file is rejected, none is stored.
+   - **Selected** lists the documents that will be sent. An execution accepts at most `EXECUTION_MAX_CONTENT_ITEMS`
+     documents.
+2. **Parameters** become `inputs.parameters`. The dialog shows one required field per `${inputs.<name>}` placeholder
+   in the revision that runs (the pipeline's `declared_parameters`). Choose **Text**, **Number** or **Boolean** for
+   each value; a placeholder that is a whole setting value receives the typed value.
+3. **Execute** sends the request with a new `Idempotency-Key`. If the response is lost (network error or `5xx`) and
+   you click **Execute** again with the same inputs, the same key is reused, so the API returns the original
+   execution instead of starting a second one. Validation errors from the API (for example
+   *inputs.content[0].id.container is not allowed* or *Missing required parameters*) are shown in the dialog.
+
+Documents are processed only by pipelines that start with a step that reads the given content, such as **Azure Blob
+Content Retriever**. When the pipeline starts with **Azure Blob Input Discovery** (or the web scraper), the dialog
+says so: that step lists its own storage location and ignores selected documents, so execute it without documents.
 
 The API accepts the execution (`202`), stores it in Cosmos DB as `pending`, and a durable runner in one of the API
-replicas claims and runs it. If you have unsaved changes, the UI asks *Execute the pipeline anyway?*. The execution
-runs the **approved** revision, not your unsaved canvas.
-
-The execution dialog opens immediately and streams events (server-sent events over an authenticated `fetch`):
+replicas claims and runs it. The execution dialog opens immediately. It streams events (server-sent events over an
+authenticated `fetch`) and re-reads the execution record every 5 seconds until the run ends:
 
 ![Execution in progress](images/ui/execution-running.png)
 
-1. **Overall status badge.** While the run is in progress, this badge can keep showing **PENDING**. Trust the
-   per-executor statuses, and the badge updates when the run ends (see [Known issues](#known-issues-and-limitations)).
+1. **Overall status badge.** **PENDING** until a runner picks the execution up, then **RUNNING** as soon as the first
+   execution or executor event arrives, then the final status.
 2. **Executor status.** Executors appear as they're invoked: *running*, then *completed* or *failed*.
 3. **Events** tab with a live count.
+4. **Cancel execution** (Operators for their own executions, Admins for any) requests cancellation
+   (`POST /api/pipelines/executions/{id}/cancel`); the badge shows *Cancelling…* until the runner stops.
 
 When the stream ends, the dialog reloads the final record:
 
 ![Completed execution](images/ui/execution-completed.png)
 
 1. Pipeline name and final status: **COMPLETED**, **FAILED** or **CANCELLED**.
-2. Execution ID, start time and duration. Quote the execution ID when you look up logs or the result artifact.
+2. Execution ID, revision, start time and duration. Quote the execution ID when you look up logs or the result.
 3. **Executor Status** tab, one row per executor ID.
 4. **Events** tab.
-5. Click an executor to see its output.
+5. **Result** tab with the outputs and the result artifact (see [Result](#result)).
+6. Click an executor to see its output.
 
 | Execution status | Meaning |
 |---|---|
@@ -374,12 +441,31 @@ When the stream ends, the dialog reloads the final record:
 | `running` | A runner holds the lease and is executing |
 | `completed` | All executors finished. The result artifact has been written. |
 | `failed` | An executor failed (with `fail_pipeline_on_error`), the run timed out, or it was abandoned after the maximum attempts |
-| `cancelled` | Cancelled through the API (`POST /api/pipelines/executions/{id}/cancel`). The UI has no cancel button. |
+| `cancelled` | Cancelled from the execution dialog or through the API |
 
 Executor rows can also show `skipped` (for example when a condition isn't met). For the durability model behind these
 states, see [Execution lifecycle and durability](09-api-reference.md#execution-lifecycle-and-durability).
 
-## Review execution history, outputs and events
+## Review results, history, outputs and events
+
+### Result
+
+<!-- Screenshot to capture: images/ui/execution-result.png (Result tab with outputs and the loaded result.json) -->
+
+The **Result** tab shows:
+
+- **Outputs** from the execution record: the number of content items (`outputs.content_count`) and, when the result is
+  small enough to keep in the record, the items themselves (**View outputs**). Larger results are marked as kept only
+  in the result artifact.
+- **Result artifact**: the location, size and SHA-256 of `executions/<execution-id>/result.json`. **Load result**
+  reads it through the API (`GET /api/pipelines/executions/{id}/result`, the same visibility rules as the execution:
+  Readers see all, Operators their own) and shows the JSON (the first 200 KB on screen). **Download** saves the
+  complete file as `<execution-id>-result.json`.
+
+The result holds every output content item with all the fields executors added. For example, the AI pipeline built for
+this guide (PDF Extractor → Text Summarizer → Entity Extraction, using the deployment's default model) produced
+`data.summary` (a paragraph summary of the sample PDF) and `data.entities` (`person`, `location`, `event` and other
+lists). See [Result artifact](09-api-reference.md#result-artifact).
 
 ### Executor output
 
@@ -389,21 +475,10 @@ states, see [Execution lifecycle and durability](09-api-reference.md#execution-l
 2. **Output Data.** The content items as the executor emitted them: `id` (source, container, path), `data` (the
    fields executors added) and `executor_logs`.
 
-Executor outputs and event payloads larger than 16 KiB (`EXECUTION_EVENT_MAX_BYTES`) are stored in the execution
-record as
+Executor outputs and event payloads larger than `EXECUTION_EVENT_MAX_BYTES` are stored in the execution record as
 `{"truncated": true, "size_bytes": …, "note": "Full output is available in the execution result artifact."}`. That's
-typical for extraction and AI executors. The full result of a completed execution is the immutable artifact
-`content/executions/<execution-id>/result.json` in the deployment's storage account. The UI doesn't display or link
-it. Read it with Storage RBAC (Storage Blob Data Reader), for example:
-
-```bash
-az storage blob download --auth-mode login --account-name <storage-account> \
-  --container-name content --name executions/<execution-id>/result.json --file result.json
-```
-
-For example, the AI pipeline built for this guide (PDF Extractor → Text Summarizer → Entity Extraction, using the
-deployment's default model) produced `data.summary` (a paragraph summary of the sample PDF) and `data.entities`
-(`person`, `location`, `event` and other lists) in that file. See [Result artifact](09-api-reference.md#result-artifact).
+typical for extraction and AI executors. The executor list marks such outputs, and the output dialog offers
+**Open Result** to jump to the complete result.
 
 ### Events
 
@@ -437,10 +512,12 @@ Reader or Operator can't list executions, so the button stays disabled.
 ![Saved Pipelines dialog](images/ui/load-pipeline.png)
 
 1. **Search** by name or description.
-2. **Pipeline card** with the last update, node count and connection count. Click it to load it.
-3. **Delete** (trash icon) asks for confirmation. The API allows deletion only for `ContentFlow.Admin`, and returns
-   `409` while a vault references the pipeline. Deleting a pipeline doesn't delete its execution records or result
-   artifacts. Those follow the retention policy (`EXECUTION_RETENTION_DAYS`).
+2. **Pipeline card** with the last update, revision, version label, approval state (*Approved*, *Revision N
+   approved* or *Not approved*) and *Disabled* when the pipeline is disabled. Click it to load it. The canvas is
+   always built from the pipeline's YAML, so pipelines saved through the API render too.
+3. **Delete** (trash icon, shown only to `ContentFlow.Admin`) asks for confirmation. The API returns `409` while a vault
+   references the pipeline. Deleting a pipeline doesn't delete its execution records or result artifacts. Those follow
+   the retention policy (`EXECUTION_RETENTION_DAYS`).
 
 **New Pipeline** clears the canvas (and asks first if there are unsaved changes).
 
@@ -452,9 +529,10 @@ processed" scenarios. Vaults are deployed with `DEPLOYMENT_PROFILE=full` (the de
 scheduling and failure handling, see [Worker and vaults](10-worker-and-vaults.md).
 
 > [!IMPORTANT]
-> The worker runs the pipeline's **current** definition, not the approved revision, and only checks the vault's
-> `enabled` flag. Saving a change to a vault's pipeline changes production processing immediately. Treat the Author
-> role on vault pipelines accordingly.
+> Vaults honour pipeline governance. With `PIPELINE_APPROVAL_REQUIRED=true` (the default) the worker runs the
+> **approved** revision, so saving a change to a vault's pipeline doesn't change processing until the new revision is
+> approved. A pipeline without an approved revision, a disabled pipeline, or one that needs `${inputs.*}` parameters
+> is skipped, and the vault shows a **Skipped** record that says why.
 
 ### 1. Prepare the pipeline
 
@@ -513,27 +591,46 @@ pipeline:
 Put documents where the input executor looks **before or after** creating the vault. The first crawl picks up
 everything that matches, and later crawls pick up blobs modified since the last checkpoint.
 
+Once the vault exists, the simplest way is **Upload** on the vault card (or **Upload Content** in the vault's
+executions view). It requires `ContentFlow.Author` or `ContentFlow.Operator`:
+
+<!-- Screenshot to capture: images/ui/vault-upload.png (Upload Content dialog with one uploaded and one conflicting file) -->
+
+1. Drop files or **Browse Files**. Files larger than the deployment's upload limit (100 MiB by default) are marked
+   before anything is sent.
+2. **Upload N File(s)** sends one request per file (`POST /api/vaults/{vault_id}/content`) and shows progress. The API
+   stores each file in the container and under the `prefix` of the pipeline's first **Azure Blob Input Discovery**
+   step (the approved revision when approval is required), so the next crawl picks it up.
+3. Each file shows where it was stored (`<container>/<path>`) or why it failed. Existing files are never overwritten:
+   a file with the same name fails with *A file with this name already exists*. When the API rate-limits the uploads
+   (`429`), the dialog waits for the `Retry-After` time and tries the file again.
+
+The upload is rejected when the vault's pipeline has no approved revision, has no Azure Blob Input Discovery step, or
+reads from a storage account other than this deployment's (`${BLOB_STORAGE_ACCOUNT_NAME}`).
+
+For bulk loads or automated feeds, write to the same location with the Azure CLI, Storage Explorer, Azure Data
+Factory or the upstream system. That identity needs **Storage Blob Data Contributor** on the account, and in private
+mode network access to it:
+
 ```bash
 az storage blob upload --auth-mode login --account-name <storage-account> \
   --container-name content --name docs-demo/vault-inbox/sample.pdf --file sample.pdf
 ```
 
-There's no working upload in the UI or the API (see [Known issues](#known-issues-and-limitations)). Use the Azure CLI,
-Storage Explorer, Azure Data Factory or the upstream system that produces the documents. The uploading identity needs
-**Storage Blob Data Contributor** on the account. In private mode it also needs network access to the storage account.
-
 ### 3. Create the vault
 
 ![Content Vaults page](images/ui/vaults-list.png)
 
-1. **Create Vault.**
+1. **Create Vault** (disabled without `ContentFlow.Author`).
 2. **Search** by name, description or tag.
 3. The **pipeline** the vault is bound to.
-4. **Edit** (on hover) changes the name, description, enabled state, output saving and tags. The bound pipeline can't
-   be changed.
-5. **Delete** (on hover). Requires `ContentFlow.Admin`. It deletes the vault, its execution records and its crawl
+4. **Edit** (on hover, `ContentFlow.Author`) changes the name, description, enabled state, output saving and tags.
+   The bound pipeline can't be changed.
+5. **Delete** (on hover, `ContentFlow.Admin`). It deletes the vault, its execution records and its crawl
    checkpoints. Source documents and outputs in storage remain.
-6. **View Executions.**
+6. **View Executions** and **Upload** (`ContentFlow.Author` or `ContentFlow.Operator`).
+
+Actions the signed-in user can't perform aren't shown.
 
 ![Create New Vault dialog](images/ui/vault-create.png)
 
@@ -547,7 +644,7 @@ Storage Explorer, Azure Data Factory or the upstream system that produces the do
 
 Within seconds (the worker refreshes its schedule every `SCHEDULER_SLEEP_INTERVAL_SECONDS`, 5 s by default), a source
 worker sees the new vault and crawls it immediately. Later crawls follow the input executor's
-`polling_interval_seconds`. The builder writes the catalog default of 300. When the setting is absent, the worker
+`polling_interval_seconds`. When the setting is absent (the builder doesn't write it unless you set it), the worker
 uses `DEFAULT_POLLING_INTERVAL_SECONDS` (60 in deployed environments).
 
 ### 4. Monitor crawls and processing
@@ -557,15 +654,18 @@ uses `DEFAULT_POLLING_INTERVAL_SECONDS` (60 in deployed environments).
 1. Vault name, description, bound pipeline and tags.
 2. **Latest Crawl Checkpoint.** The input executor, the source worker that crawled, and the crawl start time.
    The next crawl picks up only content modified after it.
-3. **Time range.** The default is the **last 15 minutes**. Choose a longer range to see older runs.
-4. **Auto-Refresh** reloads every 5 seconds.
+3. **Time range.** The default is the **last 24 hours**. Choose *All* or a longer range to see older runs.
+4. **Auto-Refresh** reloads every 5 seconds. If the API rate-limits the refresh (`429`), it pauses for the
+   `Retry-After` time instead of retrying.
 5. A vault execution, expanded: one record per discovered **batch**, with status, number of items, timestamps and
    duration. Expanding a row shows the status message, error and worker IDs.
 6. **View details** (eye icon).
 
-Records with *N/A* items and the status message *No content discovered during execution* are "crawl finished"
-markers. Blob discovery writes one at the end of every crawl, and you get several per interval when the worker
-runs several source processes. They aren't errors.
+A **Skipped** record (neutral badge, with its reason under the badge) means the worker didn't run the pipeline, for
+example *Skipped: Pipeline '<name>' has no approved revision…*, *…is disabled…* or *…declares input parameters…*. The worker keeps one record per vault and reason and
+counts repeats (*Seen N times, last checked …* in the expanded row) instead of writing a new record at every check.
+Approve the revision or enable the pipeline, and the next crawl runs it. Failed crawls show a **Failed** record with
+the error.
 
 ![Vault execution details](images/ui/vault-execution-details.png)
 
@@ -580,11 +680,13 @@ seconds of creating the vault, and the outputs were written under `docs-demo/out
 
 ## Knowledge graph (preview)
 
-`/?view=graph` opens an interactive knowledge-graph explorer. It isn't linked from the navigation bar and it's a
-**preview**: it shows static sample graphs bundled with the web app
-([`src/data/knowledgeGraphData.ts`](../contentflow-web/src/data/knowledgeGraphData.ts)). It doesn't read from the
-API or from the knowledge graph executors. Adding, editing or deleting nodes and relationships changes only the
-in-browser view, and the download button exports the graph as JSON.
+**Knowledge Graph** in the navigation bar (`/?view=graph`, marked *Preview*) opens an interactive knowledge-graph
+explorer. A banner at the top says what it is: a **preview with sample data**. It shows static sample graphs bundled
+with the web app ([`src/data/knowledgeGraphData.ts`](../contentflow-web/src/data/knowledgeGraphData.ts)) and doesn't
+read from the API, your vaults or the knowledge graph executors. Adding, editing or deleting nodes and relationships
+changes only the in-browser view, and the download button exports the graph as JSON. It's kept (rather than removed)
+because it helps explain the knowledge-graph scenario in demos; the clear labelling avoids mistaking it for live
+data.
 
 ![Knowledge graph preview with sample data](images/ui/knowledge-graph.png)
 
@@ -594,36 +696,42 @@ To build real knowledge graphs from documents, use the knowledge graph executors
 
 ## What each role can do
 
-The UI reads the caller's roles from `GET /api/auth/me`. `ContentFlow.Admin` satisfies every check. The API enforces
-every rule regardless of what the UI shows. Where the UI doesn't hide or disable an action, an unauthorized user gets
-an error notification instead (for example *Insufficient permissions*).
+The UI reads the caller's roles and the deployment's governance switches from `GET /api/auth/me` and shows only the
+actions the user can perform: unavailable buttons are disabled with a tooltip that names the missing role, and
+destructive actions (delete) are hidden. `ContentFlow.Admin` satisfies every check. The API enforces every rule
+regardless of what the UI shows.
 
 | UI action | Reader | Operator | Author | Approver | Admin | UI behaviour without the role |
 |---|:-:|:-:|:-:|:-:|:-:|---|
 | See pipelines, vaults, executor palette | ✅ | ✅ | ✅ | ✅ | ✅ | Lists fail to load (no role at all) |
 | Browse templates, edit on the canvas or in YAML (unsaved) | ✅ | ✅ | ✅ | ✅ | ✅ | Always available (local only) |
 | **Save Pipeline** | | | ✅ | | ✅ | Button disabled, tooltip *Requires the ContentFlow.Author role* |
-| **Approve** | | | | ✅ ¹ | ✅ ¹ | Button hidden |
-| **Execute** | | ✅ | | | ✅ | Button disabled, tooltip *Requires the ContentFlow.Operator role* |
-| **View Executions** and execution details | ✅ all | ✅ own | | | ✅ all | Button disabled when no visible executions |
-| Delete a pipeline (Load dialog) | | | | | ✅ | Icon shown, error notification |
-| **Create Vault**, edit a vault | | | ✅ | | ✅ | Buttons shown, error notification |
-| Delete a vault | | | | | ✅ | Icon shown, error notification |
+| **Approve** | | | | ✅ ¹ | ✅ ¹ | Button hidden; disabled with a separation-of-duties tooltip for the revision's author ¹ |
+| **Execute** (Execute dialog, upload documents for an execution) | | ✅ | | | ✅ | Button disabled, tooltip *Requires the ContentFlow.Operator role* |
+| Browse documents in the Execute dialog | ✅ | ✅ | | | ✅ | – |
+| **View Executions**, execution details and **Result** | ✅ all | ✅ own | | | ✅ all | Button disabled when no visible executions |
+| **Cancel execution** | | ✅ own | | | ✅ all | Button hidden |
+| Delete a pipeline (Load dialog) | | | | | ✅ | Trash icon hidden |
+| **Create Vault** | | | ✅ | | ✅ | Button disabled, tooltip *Requires the ContentFlow.Author role* |
+| Edit a vault | | | ✅ | | ✅ | Edit icon hidden |
+| **Upload** documents to a vault | | ✅ | ✅ | | ✅ | Upload buttons hidden |
+| Delete a vault | | | | | ✅ | Trash icon hidden |
 | Vault executions and checkpoints | ✅ | ✅ | ✅ | ✅ | ✅ | – |
 | **System Health** details | ✅ | | | | ✅ | Services shown as *Offline* |
 
 ¹ Not for a revision they saved themselves, unless `PIPELINE_ALLOW_SELF_APPROVAL=true`.
 
-Deployment switches also affect the builder. With `FEATURE_PIPELINE_AUTHORING_ENABLED=false`, **Save** is disabled
-and **Approve** is hidden for everyone. With `FEATURE_VAULTS_ENABLED=false`, the vault API isn't exposed, but the
-**Vaults** tab stays visible and shows *Failed to load vaults*.
+Deployment switches also affect the UI. With `FEATURE_PIPELINE_AUTHORING_ENABLED=false`, **Save** is disabled and
+**Approve** and pipeline delete are hidden for everyone. With `FEATURE_VAULTS_ENABLED=false`, the **Vaults** tab is
+hidden and `/?view=vaults` says vaults aren't enabled. With `PIPELINE_APPROVAL_REQUIRED=false`, **Execute** is
+enabled for any saved pipeline and the Execute dialog says it runs the saved definition.
 
 Here's the builder for a user who holds only `ContentFlow.Reader`:
 
 ![Builder as seen by a Reader](images/ui/role-reader.png)
 
 1. **Save Pipeline** is disabled.
-2. **Execute** is disabled.
+2. **Execute** is disabled and **Approve** isn't shown.
 3. **View Executions** works, because Readers can see all executions.
 
 Typical personas: business users who run approved pipelines get **Operator** (plus **Reader** if they need
@@ -651,68 +759,67 @@ message, which usually says exactly what to fix:
 | *Failed to save pipeline. Invalid pipeline definition* / validation detail | YAML the API can't accept | Fix in the YAML view. See [Pipeline authoring](06-pipeline-authoring.md). |
 | *Failed to approve pipeline. Separation of duties…* | You saved this revision | Ask another Approver |
 | *Failed to approve pipeline. Revision N is not the current revision…* | Someone saved a newer revision | Reload the pipeline, review, approve again |
-| *Failed to execute pipeline. Pipeline has no approved revision* / *Pipeline is disabled* | Governance checks | Approve a revision, or enable the pipeline in the save dialog |
-| *Failed to execute pipeline. Missing required parameters…* | The pipeline declares `${inputs.*}` | Run it through the API with `inputs.parameters` |
-| *Failed to execute pipeline. Rate limit exceeded* | More than `RATE_LIMIT_EXECUTE_PER_MINUTE` (30) executions per minute | Wait a minute |
+| *Pipeline has no approved revision* / *Pipeline is disabled* (in the Execute dialog) | Governance checks | Approve a revision, or enable the pipeline in the save dialog |
+| *Missing required parameters…* / *Parameters not declared by the pipeline…* (in the Execute dialog) | The parameters don't match the revision that runs | Fill every parameter the dialog lists; if the approved revision differs from your draft, approve the draft first |
+| *inputs.content[N]…* (in the Execute dialog) | A selected document isn't allowed (container outside `EXECUTION_ALLOWED_CONTAINERS`, invalid path, too many documents) | Choose documents from the **Browse** list or upload them |
+| *Upload at most N files at a time* / *Larger than the … upload limit* | The upload breaks `UPLOAD_MAX_FILES` or `UPLOAD_MAX_FILE_BYTES` | Upload fewer or smaller files, or ask the platform team to raise the limits |
+| *A file with this name already exists* (vault upload) | Vault uploads never overwrite | Rename the file, or replace it with Azure tools |
+| *Too many requests. Try again in N s.* | The API's per-user rate limit (`RATE_LIMIT_PER_MINUTE`, or `RATE_LIMIT_EXECUTE_PER_MINUTE` for executions) answered `429` | Wait the indicated time; background refreshes pause automatically |
 | *Failed to delete pipeline. Pipeline is in use by vaults…* | A vault references the pipeline | Delete the vault first (Admin) |
 | *Insufficient permissions* (any action) | Missing role | See [What each role can do](#what-each-role-can-do) |
 | *Failed to load vault executions…* | API or vault feature unavailable | Check `FEATURE_VAULTS_ENABLED` and the API |
+| *Pipeline '…' has YAML the canvas cannot show* | The stored YAML isn't a valid pipeline document | Fix it through the [API](09-api-reference.md#create-or-update-a-pipeline) |
 
-Failed executions show the error in the execution dialog (with error type, message and stack trace in the failing
-executor's output and in the Events tab) and in the first 100 characters of the history row. For deeper diagnosis,
+Failed executions show the error in the execution dialog (the first 500 characters at the top, and the error type,
+message and stack trace in the failing executor's output and in the Events tab) and in the first 100 characters of
+the history row. For deeper diagnosis,
 use the execution ID with the queries in [Operations](11-operations.md) and see
 [Troubleshooting](14-troubleshooting.md#web-ui).
 
 ## Tips
 
-**Canvas and YAML round-tripping.** The canvas models executors and plain connections only. **Apply Changes**
-keeps the `pipeline` name, description, executors (ID, name, type, position, description, settings) and edges.
-It **drops** everything else: `execution_sequence`, variables, conditional edge conditions, `wait_strategy: any`
-and any other top-level keys. Edges come back as `sequential`, `parallel` or `join`. If a pipeline uses those
-features, author and save it as YAML through the [API](09-api-reference.md#create-or-update-a-pipeline) and don't
-re-save it from the builder. See [Pipeline authoring](06-pipeline-authoring.md).
+**Canvas and YAML round-tripping.** The YAML is the source of truth; the canvas draws its executors and connections.
+**Apply Changes** and **Save Pipeline** keep everything the canvas doesn't model: `execution_sequence` (minus deleted
+executors), `variables`, other pipeline and top-level keys, other pipelines in a `pipelines:` list, executor keys
+other than `id`, `name`, `type`, `position`, `description` and `settings`, and advanced edges (conditional `to:`
+targets, edge `condition`, `wait_strategy: any`, extra edge keys). While you don't change connections, the edges are
+written back exactly as they were. When you add or remove connections, advanced edges keep their remaining
+connections, and the other connections are regrouped into `sequential`, `parallel` and `join` edges. Conditions
+themselves are edited in YAML. See [Pipeline authoring](06-pipeline-authoring.md).
 
-**Review the YAML before saving.** The dialogs write every setting (including empty strings and pre-filled numbers).
-A quick look at the YAML view catches `max_tokens: 16`, wrong input fields and literal values before the API does.
+**Review the YAML before saving.** The dialogs write only the settings you set, so the YAML view shows exactly what
+will run. It's the quickest check for wrong input fields or literal values before the API rejects them.
 
 **Use environment references.** `${BLOB_STORAGE_ACCOUNT_NAME}`, `${AZURE_OPENAI_ENDPOINT}` and other `${ENV_VAR}`
 references resolve in the API and worker containers. Secrets belong in Key Vault as `${keyvault:<name>}`. That keeps
 one pipeline definition portable across dev, test and production.
 
-**Know which revision runs.** API executions run the approved snapshot (`approved_revision`). Vaults run the current
-definition. The header badges (*Revision N*, *Draft (revision M approved)*) tell you which is which.
+**Know which revision runs.** With approval required, API executions and vaults both run the approved snapshot
+(`approved_revision`). The header badges (*Revision N*, *Draft (revision M approved)*) and the Execute dialog
+(*Runs revision M*) tell you which one.
 
 **Approval checklist.** Before approving, open the YAML view and check the input location (container and prefix), the
 output destinations, AI model and endpoint settings, and that secrets are references. Approval is the control point
-that makes a definition executable by Operators.
+that makes a definition executable by Operators and by vaults.
 
-**Demo flow.** Upload a sample PDF to the input prefix first. Then Templates → *PDF Document Extraction* → adapt the
-settings → Save → Approve → Execute → open an executor's output → show the events → show `result.json` in Storage.
-The whole loop takes a few minutes. For a scripted 30-minute storyline, see
-[Solution overview](01-solution-overview.md#running-a-demo).
+**Demo flow.** Templates → *Extract Selected PDFs* → Save → Approve (as a second user, or with self-approval enabled
+for the demo environment) → Execute → **Upload** a PDF in the Execute dialog → Execute → watch the executors run →
+open the **Result** tab and download `result.json`. For "drop documents and they get processed", use *PDF Document
+Extraction* in a vault and upload through the vault's **Upload** button. Each loop takes a few minutes. For a
+scripted 30-minute storyline, see [Solution overview](01-solution-overview.md#running-a-demo).
 
 ## Known issues and limitations
 
-Observed with the current code. Plan around them in demos and pilots.
+Plan around these in demos and pilots.
 
 | Area | Behaviour | Workaround |
 |---|---|---|
-| Vault upload | The vault "Upload content" dialog in the code base ([`UploadContentDialog.tsx`](../contentflow-web/src/components/vaults/UploadContentDialog.tsx)) only simulates progress and randomly marks about 10% of files as failed. It isn't wired into the current Vaults page, and the API has no upload endpoint. | Put files in the input executor's storage path with Azure tools or upstream systems |
-| Execute inputs | **Execute** always sends empty `inputs`. You can't choose documents or fill `${inputs.*}` parameters in the UI. | Use discovery executors, or call the API |
-| AI executor defaults | The configuration dialog pre-fills numeric settings without defaults with their minimum (`temperature: 0`, `max_tokens: 16`) | Remove them in the YAML view before saving |
-| Templates | Templates leave required, environment-specific settings empty, and some need services not deployed by default (Document Intelligence endpoint, Azure AI Search) | Adapt the settings before saving (see [Start from a template](#start-from-a-template)) |
-| YAML round trip | **Apply Changes** drops `execution_sequence`, variables and conditional edges | Manage such pipelines as YAML through the API |
-| Pipelines created through the API | A pipeline saved without UI `nodes` (YAML only) doesn't render on the canvas. The builder stays empty, and the browser console shows a script error. | View and edit such pipelines through the API, or recreate them in the builder |
-| Node delete after Apply | After **Apply Changes**, the × button on nodes doesn't delete them | Select the node and press **Delete** |
-| Live status badge | The overall badge in the execution dialog can show **PENDING** while executors are running. It's corrected when the run ends. | Use the per-executor statuses |
-| Result artifact | The UI doesn't show `outputs` or link `result.json`. Large executor outputs show as `truncated`. | Read `content/executions/<id>/result.json` from Storage |
-| Cancel | No cancel button | `POST /api/pipelines/executions/{id}/cancel` |
-| Save dialog | **Version** isn't stored. **Retries** and **Retry Delay** are stored but not used by the runner. | Use tags or the description for versioning |
-| Role hints | Delete, Create Vault and Edit vault aren't hidden for users without the role. Approve is shown to authors even when self-approval is disabled. | The API rejects them with a clear message |
-| Vault list time range | The vault executions view defaults to the last 15 minutes | Choose *All* or a longer range |
-| Templates page | No navigation bar | **Create from Scratch** or browser back |
-| Knowledge graph | Sample data only, not persisted, not in the navigation bar | Preview only |
-| External assets | The YAML editor (Monaco) loads from `cdn.jsdelivr.net`, and fonts come from Google Fonts. The CSP allows both. | In locked-down networks (for example a private-mode jumpbox without internet egress), the YAML editor won't load. Allow these hosts or author YAML through the API. |
+| Documents and discovery steps | Pipelines that start with **Azure Blob Input Discovery** (or the web scraper) list their own source and ignore documents selected in the Execute dialog. The dialog points this out. | Execute such pipelines without documents, or start the pipeline with **Azure Blob Content Retriever** |
+| Conditional routing on the canvas | Conditions, `wait_strategy: any` and `execution_sequence` are shown and kept, but edited only in YAML. New connections drawn on the canvas are plain `sequential`, `parallel` or `join` edges. | Edit conditions in the YAML view |
+| Multi-pipeline documents | A YAML document with a `pipelines:` list (sub-pipelines) opens on the canvas with its main pipeline; the other pipelines are kept unchanged in the YAML but aren't drawn | Edit sub-pipelines in the YAML view ([Pipeline authoring](06-pipeline-authoring.md)) |
+| Node positions | Positions are stored in the YAML, so moving a node and saving creates a new revision that needs approval again | Arrange the canvas before asking for approval |
+| YAML editor size | The Monaco editor (about 1 MB compressed) loads the first time you open the YAML view in a session | – |
+| Knowledge graph | Preview with built-in sample data; not connected to pipelines or storage, and edits aren't persisted | Use the knowledge graph executors and the **Result** tab for real data |
 | Sessions | Tokens live in `sessionStorage`. A new tab or browser restart signs in again (usually silently with SSO). | – |
 
 ## Run the UI locally
@@ -724,6 +831,7 @@ follow [Local development: run the web app](13-local-development.md#run-the-web-
 cd contentflow-web
 npm ci
 VITE_API_BASE_URL=http://localhost:8090/api/ VITE_AUTH_ENABLED=false npm run dev   # http://localhost:8080
+npx tsc -b --noEmit && npm run lint && npm run build                                # checks used by CI
 ```
 
 `VITE_AUTH_ENABLED=false` works only with an API running with `ENVIRONMENT=development` and `AUTH_ENABLED=false`. That
