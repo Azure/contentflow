@@ -359,7 +359,8 @@ class HealthService:
             connection_string = os.getenv("AZURE_APP_CONFIG_CONNECTION_STRING")
             endpoint = os.getenv("AZURE_APP_CONFIG_ENDPOINT")
             
-            logger.debug(f"Checking App Configuration health with connection string: {connection_string} and endpoint: {endpoint}")
+            logger.debug(f"Checking App Configuration health (endpoint: {endpoint or 'not set'}, "
+                         f"connection string: {'set' if connection_string else 'not set'})")
             
             if not connection_string and not endpoint:
                 return ServiceHealth(
@@ -375,8 +376,11 @@ class HealthService:
             credential, token_details = None, None
             
             # Create client if not exists
+            # Prefer the endpoint with Entra authentication (as the settings loader does); a connection string is
+            # only a local-development fallback
+            use_connection_string = bool(connection_string) and not endpoint
             if not self.app_config_client:
-                if connection_string:
+                if use_connection_string:
                     self.app_config_client = AzureAppConfigurationClient.from_connection_string(connection_string)
                     endpoint_display = "Connection String"
                 else:
@@ -387,7 +391,7 @@ class HealthService:
                     self.app_config_client = AzureAppConfigurationClient(base_url=endpoint, credential=credential)
                     endpoint_display = endpoint
             else:
-                endpoint_display = endpoint or "Connection String"
+                endpoint_display = "Connection String" if use_connection_string else endpoint
             
             # Try to list some configuration settings to test connectivity
             items = list(self.app_config_client.list_configuration_settings(
@@ -403,7 +407,7 @@ class HealthService:
                 details={
                     "config_items_count": len(items),
                     "key_prefix": "contentflow.app.*",
-                    "credential_type": "connection_string" if connection_string else "azure_credential",
+                    "credential_type": "connection_string" if use_connection_string else "azure_credential",
                     "credential_details": token_details if credential else None
                 },
                 response_time_ms=response_time,
