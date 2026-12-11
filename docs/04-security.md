@@ -264,12 +264,15 @@ API server errors and spikes in authentication failures. Key Vault audit logs go
 
 ## Supply chain and delivery
 
-- CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): library and API tests, `pip-audit`, web type check
-  and build, `npm audit` (critical), Bicep build, dependency review on pull requests; CodeQL analysis
+- CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): library, API and worker tests, `pip-audit`, web
+  type check and build, `npm audit` (critical), Bicep build, dependency review on pull requests; CodeQL analysis
   ([`codeql.yml`](../.github/workflows/codeql.yml)).
 - Dependencies are pinned to current releases; web dependencies have no open advisories at the time of writing.
 - Images are built from source by ACR Tasks in the customer's registry; no third-party images other than the official
-  Python, Node and nginx base images.
+  Python, Node, nginx-unprivileged and Playwright-installed Chromium.
+- The build context is the repository root. [`.dockerignore`](../.dockerignore) excludes `.env` files, caches,
+  `node_modules`, tests and sample outputs at any depth, so local developer settings and keys never reach an image.
+  Keep it that way when you add files, and never put credentials in tracked files.
 - Re-provisioning keeps the deployed image tags, so infrastructure changes don't roll back application code.
 
 ## Enterprise readiness mapping (F-01 to F-16)

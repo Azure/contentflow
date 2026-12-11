@@ -87,25 +87,31 @@ infra/
 # The build context is the repository root, and patterns above match only
 # root-level paths. Exclude local secrets, caches and generated files at any
 # depth so they never reach the remote build or an image layer.
+# No trailing slashes: `az acr build` doesn't match directory rules written
+# with a trailing '/', and it applies the first matching rule.
 # ---------------------------------------------------------------------------
 **/.env
 **/.env.*
-!**/.env.example
 **/*.pem
 **/*.pfx
 **/*.key
-**/__pycache__/
-**/*.py[cod]
-**/.pytest_cache/
-**/.mypy_cache/
-**/.ruff_cache/
-**/*.egg-info/
-**/node_modules/
-**/dist/
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/*.egg-info
+**/node_modules
+**/dist
 **/.DS_Store
-**/tmp/
-**/temp/
-**/tests/
+**/tmp
+**/temp
+**/tests
 **/*.tsbuildinfo
-contentflow-lib/samples/**/output/
-contentflow-lib/samples/99-assets/
+contentflow-lib/samples/**/output
+contentflow-lib/samples/99-assets
+contentflow-lib/samples/output
+# Repository content that images never use
+assets
+docs
+infra
