@@ -350,3 +350,20 @@ def test_crawl_stops_when_the_lock_is_lost(cosmos, make_settings):
     assert checkpoint(cosmos)["checkpoint_timestamp"] == old
     assert checkpoint(cosmos)["last_crawl_status"] == "interrupted"
     assert LOCK_ID in cosmos.container(LOCKS).items  # the new owner's lock is left alone
+
+
+def test_discovery_waits_while_a_saved_subpipeline_cannot_run(cosmos, make_settings):
+    parent = _yaml("approved/") + "    - {id: per_doc, type: subpipeline, settings: {pipeline_id: shared-1}}\n"
+    seed(cosmos, approved_yaml=parent)
+    cosmos.container("pipelines").upsert_item({"id": "shared-1", "name": "shared", "enabled": False,
+                                               "yaml": _yaml("x/"), "revision": 2,
+                                               "approved_yaml": _yaml("x/"), "approved_revision": 2})
+    worker = make_worker(cosmos, make_settings(), plan=[_items("a")])
+
+    run_once(worker)
+
+    assert worker.executor_registry.created == []
+    assert checkpoint(cosmos) is None
+    record = records(cosmos)[0]
+    assert (record["status"], record["skip_reason"]) == ("skipped", "subpipeline_not_runnable")
+    assert "saved pipeline 'shared-1', which can't run: Pipeline 'shared' is disabled" in record["status_message"]

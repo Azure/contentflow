@@ -112,8 +112,10 @@ scheduling loop every `SCHEDULER_SLEEP_INTERVAL_SECONDS` (5 s):
    for immediate execution. Pipelines whose vaults were disabled or deleted are dropped.
 2. **Select the revision that may run.** For each pipeline that is due, it reads the pipeline document and takes
    `approved_yaml` (when `PIPELINE_APPROVAL_REQUIRED=true`) or `yaml`. A disabled pipeline, a missing approved
-   revision, `${inputs.*}` placeholders or a definition without an input executor means the pipeline is
-   [skipped](#skipped-pipelines) and checked again after one polling interval.
+   revision, `${inputs.*}` placeholders, a definition without an input executor or a
+   [saved sub-pipeline](#saved-sub-pipelines) that can't run means the pipeline is
+   [skipped](#skipped-pipelines) and checked again after one polling interval. Skipping before discovery keeps the
+   checkpoint where it is, so no content is lost while the pipeline waits.
 3. **Find the input executor.** It takes the **first** executor in that revision whose catalog category is `input`.
    Vault discovery needs an input executor that implements `crawl()`, such as `azure_blob_input_discovery`. An
    `input` executor that can't crawl (for example `web_scraper`) produces a failed discovery record.
@@ -173,6 +175,7 @@ container TTL, counted from their last update, so a record that's still being up
 | `declares_input_parameters` | The revision contains `${inputs.<name>}` placeholders | Remove the placeholders; vaults can't supply parameters |
 | `no_input_executor` | The revision has no executor of category `input` | Add an input executor such as `azure_blob_input_discovery` |
 | `invalid_definition` | The revision's YAML can't be parsed or has no executors | Fix and re-approve the pipeline |
+| `subpipeline_not_runnable` | A `subpipeline` step's `settings.pipeline_id` isn't a literal ID, or the saved pipeline it references doesn't exist, is disabled, has no approved revision, declares `${inputs.*}`, uses sub-pipelines by name that it doesn't define, is nested more than 5 levels deep or forms a cycle. The `status_message` names the step and the pipeline. | Fix the step, or fix, enable or approve the referenced pipeline |
 
 ### Locks
 
@@ -276,15 +279,17 @@ Each processing worker process ([`app/worker/processing_worker.py`](../contentfl
    - It computes the attempt number from the message's dequeue count and fails the execution without running it if
      the attempts are exhausted.
    - It reads the pipeline and selects the revision that may run (as the source worker does). If the pipeline is
-     disabled, unapproved or declares `${inputs.*}`, the batch's vault execution is set to `skipped`
-     (`Skipped: …`, with `skip_reason`) and the message is deleted.
+     disabled, unapproved or declares `${inputs.*}`, or a [saved sub-pipeline](#saved-sub-pipelines) it references
+     can't run, the batch's vault execution is set to `skipped` (`Skipped: …`, with `skip_reason`) and the message
+     is deleted.
    - It removes the already-executed input executor from `executors`, `execution_sequence` and `edges`. If that
      executor isn't part of the revision any more (the pipeline changed after discovery), the execution fails with a
      clear error; the next crawl queues content for the new revision.
    - It fills `${execution.id}` (the vault execution ID) and `${execution.pipeline_id}` everywhere in the pipeline
      document, including sub-pipelines defined next to the main pipeline.
-   - It sets the vault execution to `running` (with `started_at`, `attempts`, `pipeline_revision` and
-     `processing_worker_id`).
+   - It resolves the saved pipelines that `subpipeline` steps reference (see below).
+   - It sets the vault execution to `running` (with `started_at`, `attempts`, `pipeline_revision`,
+     `subpipeline_revisions` and `processing_worker_id`).
    - It runs the rest of the pipeline on the batch with `PipelineExecutor`, on a separate thread bounded by
      `TASK_TIMEOUT_SECONDS` (600 s). When the time is up the run is cancelled and the execution fails with
      `Pipeline did not finish within TASK_TIMEOUT_SECONDS`. If the pipeline ignores cancellation (blocking code), the
@@ -299,7 +304,33 @@ Each processing worker process ([`app/worker/processing_worker.py`](../contentfl
 
 Vault execution statuses are `pending`, `running`, `completed`, `failed` and `skipped`. Unlike API executions,
 they have no `cancelled` state and no cancel operation. Besides the API fields, the worker stores `pipeline_revision`,
-`attempts`, `last_error` and `shutdown_releases` on the record in Cosmos DB.
+`subpipeline_revisions`, `attempts`, `last_error` and `shutdown_releases` on the record in Cosmos DB.
+
+### Saved sub-pipelines
+
+A `subpipeline` step can run another **saved** pipeline by its ID, `settings.pipeline_id: <pipeline-id>` (the web
+UI also writes the display name to `settings.pipeline`). When `pipeline_id` is present it takes precedence over a
+pipeline of the same name in the document. See [Pipeline authoring](06-pipeline-authoring.md#subpipeline). The worker
+applies the same rules as the API:
+
+| Rule | Behaviour |
+|---|---|
+| Reference | `pipeline_id` must be the literal ID of a saved pipeline; `${...}` placeholders aren't allowed there. |
+| Revision | The referenced pipeline must exist and be enabled. Its approved revision (`approved_yaml`) is used when `PIPELINE_APPROVAL_REQUIRED=true`, otherwise its current `yaml`. Only the pipeline definition selected from that YAML is used, not other pipelines in its document. |
+| Parameters | The referenced definition can't declare `${inputs.*}` parameters. |
+| Named sub-pipelines | A sub-pipeline the referenced definition uses by name (`settings.pipeline: <name>`) must be defined by that definition, inline or under `subpipelines:`. Otherwise it's rejected, so it never fails mid-run or picks a same-named pipeline from the parent document. To reuse another saved pipeline, reference it by `pipeline_id`. |
+| Placeholders | `${execution.id}` and `${execution.pipeline_id}` in the referenced pipeline get the **parent** vault execution's values (the vault execution ID and the vault's pipeline ID). |
+| Nesting | References are resolved recursively, at most 5 levels deep. A reference cycle, including one back to the parent, is rejected. |
+| Where references are found | Every enabled `subpipeline` step in the document: the main pipeline, sibling pipelines in a `pipelines:` list, nested `subpipelines` and inline `settings.pipeline` definitions. Disabled steps, and an inline definition next to a `pipeline_id` (which never runs), aren't searched. |
+
+All references are resolved **before** the run. If one can't run, the batch is set to `skipped` with
+`skip_reason: subpipeline_not_runnable` and a message such as `Skipped: Sub-pipeline step 'per_doc' references saved
+pipeline '<pipeline-id>', which can't run: Pipeline 'shared' has no approved revision. …`, and nothing runs. The
+source worker performs the same check before discovery, so a vault waits (with a [skip record](#skipped-pipelines))
+instead of queuing batches that would be skipped. The resolved definitions are handed to the library as pipelines
+named `saved_<pipeline-id>`, and the revisions used are recorded on the vault execution as
+`subpipeline_revisions: {"<pipeline-id>": <revision>}`. A referenced pipeline's newly approved revision applies to
+the next batch processed.
 
 ### Retries and poison messages
 
@@ -556,7 +587,7 @@ deterministic path and file templates and `overwrite_existing: true`.
 |---|---|---|
 | Executor or workflow failure | Vault execution `failed` with the error. The message is deleted, with no automatic retry. | Fix the pipeline or data, then re-crawl (reset the checkpoint) or re-upload the content |
 | Pipeline exceeds `TASK_TIMEOUT_SECONDS` | The run is cancelled, the vault execution is `failed` with a timeout error and the message is deleted. A run that ignores cancellation also restarts its worker process. | Use smaller batches, raise the timeout, or bound executors with their `timeout_secs` settings |
-| Pipeline can't run (disabled, unapproved, `${inputs.*}`) | No crawl; one `skipped` record per vault and condition, updated on every check; queued tasks are set to `skipped` and their messages deleted | Approve or enable the pipeline, or disable the vault |
+| Pipeline can't run (disabled, unapproved, `${inputs.*}`, saved sub-pipeline can't run) | No crawl; one `skipped` record per vault and condition, updated on every check; queued tasks are set to `skipped` and their messages deleted | Approve or enable the pipeline, or disable the vault |
 | Unexpected exception during processing (for example a transient Cosmos DB error) | Vault execution back to `pending` with `last_error`; retried after a back-off, up to `1 + MAX_TASK_RETRIES` attempts, then `failed` and dead-lettered | Usually self-healing. Inspect the poison queue (if created) for exhausted messages. |
 | Long-running batch | The visibility heartbeat keeps the message hidden, so no other process runs it | None |
 | Worker process crashes | The engine restarts it within about 30 seconds. Its messages reappear after the visibility timeout (300 s) and the attempt counts towards the retry limit. | Check the logs for the cause, such as out-of-memory |

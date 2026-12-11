@@ -46,6 +46,7 @@ from app.pipeline_definition import (
     PipelineNotRunnableError,
     RunnableDefinition,
     apply_execution_values,
+    resolve_subpipelines,
     select_runnable_definition,
 )
 from app.queue_client import TaskQueueClient
@@ -304,6 +305,10 @@ class InputSourceWorker:
                     f"Pipeline '{runnable.pipeline_name}' (revision {runnable.revision}) has no input executor, "
                     "so the vault cannot discover content.",
                 )
+            # Don't discover (and advance the checkpoint) while a saved sub-pipeline can't run: the batches
+            # would only be skipped by the processing workers.
+            resolve_subpipelines(runnable.document, self._load_pipeline,
+                                 self.settings.PIPELINE_APPROVAL_REQUIRED, "discovery-check", pipeline_id)
         except PipelineNotRunnableError as e:
             logger.warning(f"{self.name} skipping pipeline {pipeline_id}: {e.message}")
             self._record_skipped(pipeline, e)
@@ -490,6 +495,16 @@ class InputSourceWorker:
             return None
         except Exception as e:
             logger.error(f"{self.name} error getting pipeline: {e}")
+            return None
+    
+    def _load_pipeline(self, pipeline_id: str) -> Optional[Dict[str, Any]]:
+        """Pipeline document or None if it doesn't exist; other errors propagate (retried next interval)."""
+        try:
+            return self._container(self.settings.COSMOS_DB_CONTAINER_PIPELINES).read_item(
+                item=pipeline_id,
+                partition_key=pipeline_id
+            )
+        except CosmosResourceNotFoundError:
             return None
     
     def _get_pipelines_with_vaults(self) -> List[tuple[str, str]]:
@@ -788,6 +803,8 @@ class InputSourceWorker:
         if not vault_id:
             return
         marker = self._skip_marker(pipeline)
+        if error.detail:
+            marker = f"{marker}; {error.detail}"
         record_id = self._skip_record_id(vault_id, pipeline_id, error.reason, marker)
         revision = pipeline.get("approved_revision") if self.settings.PIPELINE_APPROVAL_REQUIRED else pipeline.get("revision")
         status_message = f"Skipped: {error.message}"

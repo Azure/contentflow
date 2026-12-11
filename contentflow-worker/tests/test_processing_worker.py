@@ -82,6 +82,7 @@ class Harness:
                                      client=self.azure_queue, poison_client=poison_queue)
         self.definitions = []
         self.documents = []
+        self.resolvers = []
         self.behaviour = behaviour
         self.exit_codes = []
         self.worker = ContentProcessingWorker(0, settings, threading.Event(), pipeline_factory=self._factory)
@@ -92,9 +93,10 @@ class Harness:
         cosmos.container("vaults").upsert_item({"id": "vault-1", "pipeline_id": "pipe-1", "enabled": True})
         self.set_pipeline()
 
-    def _factory(self, definition, document):
+    def _factory(self, definition, document, resolver):
         self.definitions.append(definition)
         self.documents.append(document)
+        self.resolvers.append(resolver)
         return FakePipeline(self.behaviour)
 
     def set_pipeline(self, **overrides):
@@ -344,3 +346,74 @@ def test_shutdown_releases_in_flight_batch_without_consuming_an_attempt(cosmos, 
     message = next(iter(h.azure_queue.receive_messages(max_messages=1, visibility_timeout=30)))
     assert message.dequeue_count == 2
     assert h.worker._attempt_number(message, record) == 1
+
+
+def _saved_pipeline(pipeline_id, **overrides):
+    text = (
+        "pipeline:\n  name: shared\n  executors:\n"
+        "    - {id: write, type: azure_blob_output, settings: {path_template: 'shared/${execution.pipeline_id}/${execution.id}/'}}\n"
+    )
+    doc = {"id": pipeline_id, "name": "shared", "enabled": True, "yaml": text, "revision": 9,
+           "approved_yaml": text, "approved_revision": 8}
+    doc.update(overrides)
+    return doc
+
+
+WITH_SAVED_SUBPIPELINE = APPROVED_YAML.replace(
+    "  execution_sequence: [discover, save]",
+    "    - {id: per_doc, type: subpipeline, settings: {pipeline_id: shared-1, pipeline: shared}}\n"
+    "  execution_sequence: [discover, save, per_doc]",
+)
+
+
+def test_saved_subpipeline_is_resolved_before_the_run(cosmos, make_settings):
+    h = Harness(cosmos, make_settings())
+    h.set_pipeline(approved_yaml=WITH_SAVED_SUBPIPELINE)
+    cosmos.container("pipelines").upsert_item(_saved_pipeline("shared-1"))
+    h.enqueue()
+
+    h.run_batch()
+
+    record = h.record()
+    assert record["status"] == "completed"
+    assert record["subpipeline_revisions"] == {"shared-1": 8}
+    resolved = h.resolvers[0]({"pipeline_id": "shared-1", "pipeline": "shared"})
+    assert resolved["name"] == "saved_shared-1"
+    assert resolved["executors"][0]["settings"]["path_template"] == "shared/pipe-1/exec_1/"
+
+
+def test_non_runnable_saved_subpipeline_skips_the_batch(cosmos, make_settings):
+    h = Harness(cosmos, make_settings())
+    h.set_pipeline(approved_yaml=WITH_SAVED_SUBPIPELINE)
+    cosmos.container("pipelines").upsert_item(_saved_pipeline("shared-1", approved_yaml=None, approved_revision=None))
+    h.enqueue()
+
+    h.run_batch()
+
+    record = h.record()
+    assert h.definitions == []
+    assert record["status"] == "skipped"
+    assert record["skip_reason"] == "subpipeline_not_runnable"
+    assert record["status_message"] == (
+        "Skipped: Sub-pipeline step 'per_doc' references saved pipeline 'shared-1', which can't run: "
+        "Pipeline 'shared' has no approved revision. An approver must approve a revision before the vault "
+        "can process content (PIPELINE_APPROVAL_REQUIRED=true)."
+    )
+    assert h.azure_queue.messages == {}
+
+
+def test_saved_subpipeline_using_an_undefined_named_subpipeline_skips_the_batch(cosmos, make_settings):
+    h = Harness(cosmos, make_settings())
+    h.set_pipeline(approved_yaml=WITH_SAVED_SUBPIPELINE)
+    text = "pipeline:\n  name: shared\n  executors:\n    - {id: inner, type: subpipeline, settings: {pipeline: invoices}}\n"
+    cosmos.container("pipelines").upsert_item(_saved_pipeline("shared-1", approved_yaml=text))
+    h.enqueue()
+
+    h.run_batch()
+
+    record = h.record()
+    assert h.definitions == []
+    assert (record["status"], record["skip_reason"]) == ("skipped", "subpipeline_not_runnable")
+    assert record["status_message"].startswith(
+        "Skipped: Sub-pipeline step 'per_doc' references saved pipeline 'shared-1', which uses sub-pipelines "
+        "it doesn't define (invoices)")

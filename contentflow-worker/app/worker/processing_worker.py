@@ -5,7 +5,7 @@ This module implements the ContentProcessingWorker that:
 - Receives a bounded number of content processing tasks from the queue and keeps them invisible
   to other workers (visibility heartbeat) while they are held
 - Runs the pipeline revision that may run (see app.pipeline_definition) on each batch, bounded by
-  TASK_TIMEOUT_SECONDS
+  TASK_TIMEOUT_SECONDS, with saved sub-pipelines resolved under the same governance before the run
 - Retries unexpected errors up to MAX_TASK_RETRIES times (counted with the queue dequeue count),
   then marks the vault execution failed and dead-letters the message
 - Reports execution status back to Cosmos DB
@@ -39,6 +39,8 @@ from app.pipeline_definition import (
     build_run_document,
     exclude_executor,
     get_pipeline_definition,
+    make_pipeline_resolver,
+    resolve_subpipelines,
     select_runnable_definition,
 )
 from app.queue_client import TaskQueueClient
@@ -51,15 +53,17 @@ RETRY_BASE_DELAY_SECONDS = 30
 MAX_ERROR_LENGTH = 4000
 OUTPUT_TOO_LARGE_NOTE = {"data": "Output data too large to store in Cosmos DB. View output saved by output executor(s)."}
 
-PipelineFactory = Callable[[Dict[str, Any], Dict[str, Any]], AsyncContextManager[Any]]
+PipelineResolver = Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]
+PipelineFactory = Callable[[Dict[str, Any], Dict[str, Any], PipelineResolver], AsyncContextManager[Any]]
 
 
-def _default_pipeline_factory(definition: Dict[str, Any], document: Dict[str, Any]) -> AsyncContextManager[Any]:
-    """Create the pipeline executor. The whole document is passed when the library supports it, so
-    the document's other pipelines are available to ``subpipeline`` steps."""
+def _default_pipeline_factory(definition: Dict[str, Any], document: Dict[str, Any],
+                              pipeline_resolver: PipelineResolver) -> AsyncContextManager[Any]:
+    """Create the pipeline executor from the whole document, so the document's other pipelines are
+    available to ``subpipeline`` steps, and saved pipelines (``settings.pipeline_id``) come from the resolver."""
     from_document = getattr(PipelineExecutor, "from_pipeline_document", None)
     if from_document is not None:
-        return from_document(document, pipeline_name=definition.get("name"))
+        return from_document(document, pipeline_name=definition.get("name"), pipeline_resolver=pipeline_resolver)
     return PipelineExecutor.from_pipeline_definition_dict(pipeline_definition=definition)
 
 
@@ -474,8 +478,12 @@ class ContentProcessingWorker:
             definition = runnable.definition
             if task.executed_input_executor:
                 definition = exclude_executor(definition, task.executed_input_executor)
-            document = apply_execution_values(build_run_document(runnable, definition),
-                                              task.execution_id, task.pipeline_id)
+            run_document = build_run_document(runnable, definition)
+            # Saved pipelines referenced by sub-pipeline steps are resolved (and checked) before the run
+            subpipelines = resolve_subpipelines(run_document, self._get_pipeline,
+                                                self.settings.PIPELINE_APPROVAL_REQUIRED,
+                                                task.execution_id, task.pipeline_id)
+            document = apply_execution_values(run_document, task.execution_id, task.pipeline_id)
             definition = get_pipeline_definition(document, runnable.pipeline_name)
         except PipelineNotRunnableError as e:
             logger.warning(f"{self.name} skipping task {task.task_id}: {e.message}")
@@ -501,10 +509,11 @@ class ContentProcessingWorker:
                                               f"with pipeline revision {runnable.revision}",
                                started_at=_now(),
                                attempts=attempt,
-                               pipeline_revision=runnable.revision)
+                               pipeline_revision=runnable.revision,
+                               subpipeline_revisions={pid: sub.revision for pid, sub in subpipelines.items()})
         
         try:
-            result = self._run_pipeline(definition, document, task.content, task)
+            result = self._run_pipeline(definition, document, task.content, task, make_pipeline_resolver(subpipelines))
         except TaskTimeoutError as e:
             self._update_execution(task.execution_id,
                                    status="failed",
@@ -533,7 +542,7 @@ class ContentProcessingWorker:
                                      completed_at=_now())
     
     def _run_pipeline(self, definition: Dict[str, Any], document: Dict[str, Any], content: List[Content],
-                      task: ContentProcessingTask) -> PipelineResult:
+                      task: ContentProcessingTask, pipeline_resolver: PipelineResolver) -> PipelineResult:
         """
         Run the pipeline on its own thread, renewing message visibility while it runs.
         
@@ -542,7 +551,7 @@ class ContentProcessingWorker:
             _ReleasedOnShutdown: the worker is stopping and the run did not finish within SHUTDOWN_GRACE_SECONDS
         """
         async def execute():
-            async with self.pipeline_factory(definition, document) as pipeline_executor:
+            async with self.pipeline_factory(definition, document, pipeline_resolver) as pipeline_executor:
                 return await pipeline_executor.execute(content)
         
         timeout = max(1, int(self.settings.TASK_TIMEOUT_SECONDS))
