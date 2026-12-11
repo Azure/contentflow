@@ -229,9 +229,9 @@ Run these before you open a pull request. The results shown were observed on thi
 
 | Suite | Command (from the folder shown) | Observed result |
 |---|---|---|
-| Library (`contentflow-lib/`) | `conda run -n contentflow python -m pytest -q` | 71 passed |
-| API (`contentflow-api/`) | `conda run -n contentflow python -m pytest -q` | 183 passed |
-| Worker (`contentflow-worker/`) | `conda run -n contentflow python -m pytest -q` (install `requirements-dev.txt`) | 43 passed |
+| Library (`contentflow-lib/`) | `conda run -n contentflow python -m pytest -q` | 180 passed |
+| API (`contentflow-api/`) | `conda run -n contentflow python -m pytest -q` | 207 passed |
+| Worker (`contentflow-worker/`) | `conda run -n contentflow python -m pytest -q` (install `requirements-dev.txt`) | 66 passed |
 | Web type check (`contentflow-web/`) | `npx tsc -b --noEmit` | exit code 0 |
 | Web lint (`contentflow-web/`) | `npm run lint` | 0 errors |
 | Web build (`contentflow-web/`) | `npm run build` | build succeeds |
