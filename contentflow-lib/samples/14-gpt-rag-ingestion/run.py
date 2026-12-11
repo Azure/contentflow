@@ -46,8 +46,6 @@ async def run_pipeline():
     required_vars = [
         "AZURE_STORAGE_ACCOUNT_NAME",
         "AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT",
-        "AZURE_OPENAI_EMBEDDINGS_ENDPOINT",
-        "AZURE_OPENAI_EMBEDDINGS_DEPLOYMENT",
         "AZURE_AI_SEARCH_SERVICE_ACCOUNT_NAME",
         "AZURE_AI_SEARCH_INDEX"
     ]
@@ -71,7 +69,6 @@ async def run_pipeline():
         print(f"\n✓ Initialized GPT-RAG ingestion pipeline")
         print(f"  - Source: Azure Blob Storage ({os.getenv('AZURE_STORAGE_ACCOUNT_NAME')})")
         print(f"  - Document Intelligence: {os.getenv('AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT')}")
-        print(f"  - Embeddings Model: {os.getenv('AZURE_OPENAI_EMBEDDINGS_DEPLOYMENT')}")
         print(f"  - Search Index: {os.getenv('AZURE_AI_SEARCH_INDEX')}")
         
         # The pipeline starts with azure_blob_input which discovers documents
@@ -83,8 +80,8 @@ async def run_pipeline():
         print(f"    1. Scan Azure Blob Storage for documents")
         print(f"    2. Retrieve document content")
         print(f"    3. Extract text with Document Intelligence")
-        print(f"    4. Create intelligent chunks")
-        print(f"    5. Generate vector embeddings")
+        print(f"    4. Create chunks")
+        print(f"    5. Build GPT-RAG search documents")
         print(f"    6. Index to Azure AI Search")
         
         # Execute pipeline
@@ -137,13 +134,11 @@ async def run_pipeline():
                     avg_chunk_size = total_chunk_chars / len(chunks) if chunks else 0
                     print(f"  Avg chunk size: {avg_chunk_size:.0f} characters")
             
-            # Show embedding stats
-            if 'embedding' in first_doc.data:
-                embedding = first_doc.data['embedding']
-                if isinstance(embedding, list):
-                    print(f"  Embedding dimensions: {len(embedding)}")
+            # Show generated search documents
+            if 'search_documents' in first_doc.data:
+                print(f"  Search documents: {len(first_doc.data['search_documents'])}")
         
-        print(f"\n🎉 Documents are now indexed and ready for semantic search!")
+        print(f"\nDocuments are indexed and ready for search.")
         print(f"=" * 80)
 
 

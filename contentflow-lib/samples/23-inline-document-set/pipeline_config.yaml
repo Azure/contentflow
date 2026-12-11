@@ -46,8 +46,8 @@ pipeline:
 
     - id: process_each_doc
       type: for_each_content
-      debug_mode: true
       settings:
+        debug_mode: true
         max_concurrent: 4
         timeout_per_item_secs: 60
         continue_on_error: true
@@ -63,8 +63,8 @@ pipeline:
     # Step 2: Collect all documents into a consolidated document set
     - id: collect_set
       type: document_set_collector
-      debug_mode: true
       settings:
+        debug_mode: true
         require_complete_set: false
         fields_to_collect:
           - "doc_type"
@@ -88,8 +88,8 @@ pipeline:
     # Step 3: Aggregate financial and insurance fields across documents
     - id: aggregate_fields
       type: cross_document_field_aggregator
-      debug_mode: true
       settings:
+        debug_mode: true
         aggregations:
           - field_path: "data.total_revenue"
             operations: [sum, count, values]

@@ -1,65 +1,37 @@
-name: knowledge_graph_build
-description: Build knowledge graph from content using entity extraction and graph database
+# Knowledge graph extraction
+#
+# Extract entities and relationships from each document as graph JSON (nodes + edges) with an
+# Azure OpenAI agent. build_knowledge_graph.py merges the per-document graphs into one graph file
+# that you can load into a graph store (Azure Cosmos DB for Apache Gremlin, Microsoft Fabric, ...).
+# Same pattern as scenario 6 in docs/15-solution-scenarios.md, which writes each graph to blob.
+# Needs Azure OpenAI: AZURE_OPENAI_ENDPOINT (and optionally AZURE_OPENAI_DEPLOYMENT_NAME) with az login.
 
-executors:
-  # Step 1: Extract entities and relationships from content
-  - id: entity_extractor
-    type: knowledge_graph_entity_extractor
-    settings:
-      ai_endpoint: "${AI_ENDPOINT}"
-      ai_credential_type: azure_key_credential
-      ai_api_key: "${AI_API_KEY}"
-      model_name: "${AI_MODEL_NAME}"
-      entity_types:
-        - Organization
-        - Person
-        - Product
-        - Service
-        - Technology
-        - Location
-        - Event
-        - Concept
-        - Document
-        - Department
-        - Role
-        - Team
-      relationship_types:
-        - works_at
-        - manages
-        - located_in
-        - part_of
-        - provides
-        - uses
-        - related_to
-        - authored_by
-        - mentions
-        - collaborates_with
-      confidence_threshold: 0.6
-      max_entities_per_content: 50
-      include_attributes: true
-      output_field: knowledge_graph_entities
-      temperature: 0.1
-  
-  # Step 2: Write entities and relationships to Cosmos DB Graph
-  - id: graph_writer
-    type: knowledge_graph_writer
-    settings:
-      gremlin_endpoint: "${COSMOS_GREMLIN_ENDPOINT}"
-      gremlin_database: "${COSMOS_GREMLIN_DATABASE}"
-      gremlin_collection: "${COSMOS_GREMLIN_COLLECTION}"
-      gremlin_password: "${COSMOS_GREMLIN_KEY}"
-      input_field: knowledge_graph_entities
-      merge_strategy: merge
-      enable_deduplication: true
-      add_timestamps: true
-      batch_size: 20
-      output_field: graph_write_stats
+pipeline:
+  name: knowledge_graph_build
+  description: Extract entities and relationships as graph JSON per document
+  executors:
+    - id: retrieve
+      type: content_retriever
 
-# Workflow execution order
-workflow:
-  steps:
-    - executor: entity_extractor
-      description: "Extract business entities and relationships from content"
-    
-    - executor: graph_writer
-      description: "Persist entities to knowledge graph"
+    - id: extract
+      type: pdf_extractor
+      settings:
+        extract_images: false
+
+    - id: graph
+      type: azure_openai_agent
+      settings:
+        input_field: pdf_output.text
+        output_field: graph
+        parse_response_as_json: true
+        max_tokens: 4000
+        instructions: |
+          Extract a knowledge graph from the document.
+          Entity types: Organization, Person, Product, Technology, Location, Project, Event, Concept.
+          Relationship types: works_at, manages, part_of, provides, uses, located_in, collaborates_with, mentions.
+          Return only JSON: {"nodes": [{"id": "<type>:<normalised name>", "type": "...", "name": "...",
+          "properties": {}}], "edges": [{"source": "<node id>", "target": "<node id>", "type": "...",
+          "evidence": "<short quote>"}]}.
+          Use only facts stated in the text. Reuse the same node id for the same entity.
+
+  execution_sequence: [retrieve, extract, graph]

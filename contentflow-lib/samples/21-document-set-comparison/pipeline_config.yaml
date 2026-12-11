@@ -27,7 +27,8 @@ pipelines:
     executors:
       - id: pass_through_extract
         type: pass_through
-        debug_mode: true
+        settings:
+          debug_mode: true
 
     execution_sequence: [pass_through_extract]
 
@@ -37,8 +38,8 @@ pipelines:
       # Step 1: Initialize document set metadata
       - id: init_document_set
         type: document_set_initializer
-        debug_mode: true
         settings:
+          debug_mode: true
           set_name: "ACME Corp FY2024 Quarterly Financial Reports"
           ordering_strategy: filename_alpha
           role_mapping:
@@ -49,15 +50,15 @@ pipelines:
 
       # Step 2: Per-doc processing via sub-pipeline (pass-through for this demo)
       - id: process_each_doc
-        type: sub-pipeline
+        type: subpipeline
         settings:
           pipeline: per_document_analysis
 
       # Step 3: Collect all documents into consolidated set
       - id: collect_set
         type: document_set_collector
-        debug_mode: true
         settings:
+          debug_mode: true
           require_complete_set: true
           fields_to_collect:
             - "financial_metrics"
@@ -67,8 +68,8 @@ pipelines:
       # Step 4: Deterministic aggregation of financial metrics
       - id: aggregate_metrics
         type: cross_document_field_aggregator
-        debug_mode: true
         settings:
+          debug_mode: true
           aggregations:
             - field_path: "data.financial_metrics.revenue"
               operations: [sum, avg, delta, pct_change, trend]
@@ -86,8 +87,8 @@ pipelines:
       # Step 5: AI-powered cross-document comparison
       - id: ai_comparison
         type: cross_document_comparison
-        debug_mode: true
         settings:
+          debug_mode: true
           endpoint: "${AZURE_OPENAI_ENDPOINT}"
           deployment_name: "${AZURE_OPENAI_DEPLOYMENT_NAME}"
           comparison_instructions: |

@@ -7,18 +7,19 @@ pipeline:
   executors:
     - id: get_content
       type: content_retriever # refers to the id in executor_catalog.yaml
-      debug_mode: true
       settings:
+        debug_mode: true
         max_concurrent: 5
     - id: extract
       type: azure_document_intelligence_extractor # refers to the id in executor_catalog.yaml
-      debug_mode: true
       settings:
+        debug_mode: true
         doc_intelligence_endpoint: "${AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT}"
         max_concurrent: 5
     - id: pass_through
       type: pass_through # refers to the id in executor_catalog.yaml
-      debug_mode: true
+      settings:
+        debug_mode: true
   
   edges:
     - from: get_content

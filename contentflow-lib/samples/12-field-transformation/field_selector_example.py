@@ -87,7 +87,7 @@ async def example_basic_inclusion():
     content = create_sample_content()
     print(f"Before selection: {list(content.data.keys())}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After selection: {list(result.data.keys())}")
     print(f"Fields kept: {len(result.data)} (expected 4)")
@@ -109,7 +109,7 @@ async def example_wildcard_exclusion():
     content = create_sample_content()
     print(f"Before exclusion: {list(content.data.keys())}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After exclusion: {list(result.data.keys())}")
     print(f"Temp fields removed: {'temp_processing_id' not in result.data}")
@@ -133,7 +133,7 @@ async def example_nested_field_selection():
     content = create_sample_content()
     print(f"Before selection - metadata: {content.data.get('metadata')}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After selection - metadata: {result.data.get('metadata')}")
     print(f"Only selected nested fields kept: {list(result.data.get('metadata', {}).keys())}")
@@ -157,7 +157,7 @@ async def example_privacy_filtering():
     print(f"Before filtering: {list(content.data.keys())}")
     print(f"Personal info exists: {'personal_info' in content.data}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After filtering: {list(result.data.keys())}")
     print(f"Personal info removed: {'personal_info' not in result.data}")
@@ -185,7 +185,7 @@ async def example_conditional_selection():
     print(f"Content status: {content.data.get('status')}")
     print(f"Before selection: {list(content.data.keys())}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After selection: {list(result.data.keys())}")
     print(f"Selection applied (status was 'approved'): {len(result.data) < len(content.data)}")
@@ -208,7 +208,7 @@ async def example_flat_structure():
     content = create_sample_content()
     print(f"Before selection (nested): metadata = {content.data.get('metadata')}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After selection (flattened): {list(result.data.keys())}")
     print(f"Flattened keys: {result.data.keys()}")
@@ -231,7 +231,7 @@ async def example_with_metadata():
     content = create_sample_content()
     original_count = len(content.data)
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"Selection metadata: {result.summary_data.get('field_selection')}")
     print(f"Fields removed: {result.summary_data.get('field_selection', {}).get('fields_removed')}")
@@ -254,7 +254,7 @@ async def example_include_all_nested():
     content = create_sample_content()
     print(f"Before selection: {list(content.data.keys())}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After selection: {list(result.data.keys())}")
     print(f"All metadata fields included: {result.data.get('metadata')}")

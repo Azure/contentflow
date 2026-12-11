@@ -18,8 +18,8 @@ pipeline:
     # Step 1: Initialize document set metadata on the input List[Content]
     - id: init_document_set
       type: document_set_initializer
-      debug_mode: true
       settings:
+        debug_mode: true
         set_name: "ACME Corp FY2024 Quarterly Financial Reports"
         ordering_strategy: filename_alpha
         role_mapping:
@@ -32,8 +32,8 @@ pipeline:
     # Step 2: Collect all processed documents into a single consolidated Content
     - id: collect_set
       type: document_set_collector
-      debug_mode: true
       settings:
+        debug_mode: true
         require_complete_set: true
         fields_to_collect:
           - "revenue"
@@ -48,8 +48,8 @@ pipeline:
     # Step 3: Aggregate numeric fields across the document set
     - id: aggregate_metrics
       type: cross_document_field_aggregator
-      debug_mode: true
       settings:
+        debug_mode: true
         aggregations:
           - field_path: "data.revenue"
             operations: [sum, avg, min, max, delta, pct_change, trend]

@@ -27,8 +27,8 @@ pipeline:
     # ordered alphabetically and assigned roles by filename pattern.
     - id: init_set
       type: document_set_initializer
-      debug_mode: true
       settings:
+        debug_mode: true
         ordering_strategy: filename_alpha
         role_mapping:
           "application": "application_form"
@@ -38,8 +38,8 @@ pipeline:
     # Step 2: Collect all documents into consolidated set
     - id: collect_set
       type: document_set_collector
-      debug_mode: true
       settings:
+        debug_mode: true
         require_complete_set: false
         fields_to_collect:
           - "doc_type"
@@ -64,8 +64,8 @@ pipeline:
     # across the documents in this application set.
     - id: aggregate_fields
       type: cross_document_field_aggregator
-      debug_mode: true
       settings:
+        debug_mode: true
         aggregations:
           - field_path: "data.total_revenue"
             operations: [sum, count, values]

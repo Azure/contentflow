@@ -8,14 +8,14 @@ pipelines:
     executors:
       - id: get_content
         type: content_retriever # refers to the id in executor_catalog.yaml
-        debug_mode: true
         settings:
+          debug_mode: true
           max_concurrent: 1
 
       - id: extract
         type: pdf_extractor # refers to the id in executor_catalog.yaml
-        debug_mode: true
         settings:
+          debug_mode: true
           max_concurrent: 5
           extract_text: true
           extract_pages: true
@@ -23,8 +23,8 @@ pipelines:
 
       - id: chunk
         type: recursive_text_chunker # refers to the id in executor_catalog.yaml
-        debug_mode: true
         settings:
+          debug_mode: true
           # Input/Output configuration
           input_field: pdf_output.text
           output_field: chunks
@@ -34,6 +34,7 @@ pipelines:
 
       - id: pass_through
         type: pass_through # refers to the id in executor_catalog.yaml
-        debug_mode: true
+        settings:
+          debug_mode: true
     
     execution_sequence: [get_content, extract, chunk, pass_through]

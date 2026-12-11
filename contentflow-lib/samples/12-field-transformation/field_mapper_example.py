@@ -81,7 +81,7 @@ async def example_basic_renaming():
     content = create_sample_content()
     print(f"Before mapping: {list(content.data.keys())}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After mapping: {list(result.data.keys())}")
     print(f"New fields: title={result.data.get('title')}, "
@@ -110,7 +110,7 @@ async def example_nested_restructure():
     content = create_sample_content()
     print(f"Before mapping - user: {content.data.get('user')}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After mapping - author: {result.data.get('author')}")
     print(f"User field removed: {'user' not in result.data}")
@@ -135,7 +135,7 @@ async def example_copy_mode():
     content = create_sample_content()
     print(f"Before mapping: {list(content.data.keys())}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After mapping: {list(result.data.keys())}")
     print(f"Original fields preserved: "
@@ -164,7 +164,7 @@ async def example_template_fields():
     print(f"Source type: {content.data.get('source_type')}")
     print(f"Before mapping: {list(content.data.keys())}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After mapping: {list(result.data.keys())}")
     print(f"Template-generated fields: "
@@ -192,7 +192,7 @@ async def example_case_transformation():
     content = create_sample_content()
     print(f"Before mapping: {list(content.data.keys())}")
     
-    result = await executor.process_content_item(content, None)
+    result = await executor.process_content_item(content)
     
     print(f"After mapping: {list(result.data.keys())}")
     print(f"Case-transformed fields: "
@@ -246,13 +246,13 @@ async def example_complex_workflow():
     print(f"Initial structure: {list(content.data.keys())}")
     
     # Process through stages
-    result = await stage1.process_content_item(content, None)
+    result = await stage1.process_content_item(content)
     print(f"After stage 1: {list(result.data.keys())}")
     
-    result = await stage2.process_content_item(result, None)
+    result = await stage2.process_content_item(result)
     print(f"After stage 2: {list(result.data.keys())}")
     
-    result = await stage3.process_content_item(result, None)
+    result = await stage3.process_content_item(result)
     print(f"Final structure: {list(result.data.keys())}")
     print(f"Final data: {result.data}")
 
