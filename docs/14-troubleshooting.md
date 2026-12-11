@@ -81,17 +81,15 @@ Every error response includes `x-correlation-id`; search for it in `AppTraces` /
 | Symptom | Cause | Fix |
 |---|---|---|
 | `PDF missing required content. Needs either 'content' or 'temp_file_path'` | The extractor didn't receive document bytes | On `content_retriever`, set `include_content_bytes_as_field: true` and `content_field: content` on the extractor, or use a temp file (`use_temp_file_for_content: true`) |
-| `Unknown executor type 'sub-pipeline'` | Old samples use a type that isn't registered | Use `subpipeline` (library only) or `for_each_content` (works in API and worker) |
-| `subpipeline` fails in API or vault runs | Only supported in library runs | Use `for_each_content` |
-| Conditional edges (`to: [{target, condition}]`) fail to build | Not supported by the engine | Use per-step `condition` with parallel branches and `fan_in_aggregator` ([guide](06-pipeline-authoring.md#conditional-processing-and-routing)) |
-| A condition never matches or raises | Field names containing operator words (`in`, `contains`), missing fields with ordering operators, `and`/`or` precedence | See [expression syntax](06-pipeline-authoring.md#expression-syntax) |
-| Steps after a disabled step don't run | `enabled: false` on a middle step disconnects the rest of an `execution_sequence` | Use `condition` to skip, or remove and reconnect |
+| `Sub-pipeline '<name>' … is not defined` | The step references a pipeline that isn't in the document | Define it under the pipeline's `subpipelines:` key, in the `pipelines:` list or inline, or reference a saved pipeline with `pipeline_id` ([guide](06-pipeline-authoring.md#subpipeline)) |
+| Execute returns `400` for a sub-pipeline reference | The referenced saved pipeline doesn't exist, is disabled, has no approved revision, uses `${inputs.*}`, or the references form a cycle | Approve or enable the referenced pipeline, or remove its parameters |
+| The pipeline fails to build: unknown edge type or invalid condition | Edge types and conditions are validated when the pipeline is built | Fix the edge or the [expression](06-pipeline-authoring.md#expression-syntax) |
+| A condition never matches | Field missing on the item (comparisons with a missing field are false), or a typo in the path | Check the item's `data` in the execution events; see [expression syntax](06-pipeline-authoring.md#expression-syntax) |
 | `SecretResolutionError: Failed to resolve Key Vault secret '<name>'` | Secret missing, wrong name, or no access | Create the secret; the workload identity needs *Key Vault Secrets User* (granted on the provisioned vault) |
 | AI executor `DeploymentNotFound` | `deployment_name` points at a deployment that doesn't exist | Leave it empty to use `AZURE_OPENAI_DEPLOYMENT_NAME`, or deploy the model |
 | AI executor `429` | Throttling | Lower `max_concurrent`, raise capacity |
-| Content Understanding rejects `subscription_key` credential type | Only `default_azure_credential` / `azure_key_credential` are supported | Use `default_azure_credential` |
 | `web_scraper` fails to launch a browser | Image built with `INSTALL_BROWSER=false`, or a local environment without a browser | Rebuild with the default `INSTALL_BROWSER=true`; locally run `python -m playwright install chromium` |
-| A setting that takes a list behaves oddly (`pii_types`, `entity_types`, `separators`…) | Some catalog settings typed `string` are parsed per character | See the known issues table in the [Executor reference](07-executor-reference.md) |
+| A setting that takes a list behaves oddly (`pii_types`, `entity_types`, `separators`…) | Lists accept a YAML list, a JSON array or comma-separated text; a separator such as `".\n ,"` is now read as comma-separated text | Write lists as YAML lists; use `\n` / `\t` escapes for whitespace separators |
 | Output written to an unexpected path | Path templates not using execution scoping | Use `${execution.id}` in `path_template` |
 
 The [Executor reference](07-executor-reference.md) lists known catalog/code discrepancies per executor.

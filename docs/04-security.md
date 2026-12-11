@@ -11,7 +11,7 @@ security reviews with customers.
 - [Authentication](#authentication)
 - [Roles and permissions](#roles-and-permissions)
 - [Pipeline governance](#pipeline-governance)
-- [Governance gaps to plan for](#governance-gaps-to-plan-for)
+- [Governance across hosts and configuration](#governance-across-hosts-and-configuration)
 - [Secrets](#secrets)
 - [Managed identities and RBAC](#managed-identities-and-rbac)
 - [Network security](#network-security)
@@ -139,19 +139,22 @@ Typical assignments:
 
 Pipelines created before approval existed start as drafts and must be approved once.
 
-## Governance gaps to plan for
+## Governance across hosts and configuration
 
-The approval workflow governs **API executions**. Be explicit with customers about these behaviours of the current
-code:
+The same governance rules apply to API executions and to continuous vault processing, and security-relevant
+configuration can't be changed through App Configuration:
 
-| Gap | Impact | Mitigation |
-|---|---|---|
-| The vault worker runs a pipeline's **current** YAML, not the approved revision, and doesn't check the pipeline's `enabled` flag | A saved change to a vault-bound pipeline takes effect on the next vault task without approval | Treat `ContentFlow.Author` on vault pipelines as a production-change permission; disable vaults you don't need; use `api-only` when continuous processing isn't required |
-| App Configuration values override container environment variables, including `AUTH_ENABLED`, `ENVIRONMENT` and CORS (basic mode) | Anyone who can write App Configuration keys can weaken the API configuration; changes are picked up on refresh | Restrict *App Configuration Data Owner* to the deployment identity; monitor App Configuration writes; in private mode the store isn't writable from outside the network |
-| `GET /api/pipelines/{id}/executions` returns internal fields (`pipeline_snapshot`, `request_sha256`) that the single-execution endpoint hides | Readers see the executed YAML (credentials are references, not values) | Treat Reader as a privileged role |
-| Content items carry a caller-supplied `source_name` that the content retriever uses as the storage account name; only the container is allowlisted | A caller with Operator could point a run at another storage account the workload identity can read | The workload identity has data roles only on its own storage account; keep it that way |
+| Control | Behaviour |
+|---|---|
+| Vault processing runs the approved revision | The worker applies the API's rule: with `PIPELINE_APPROVAL_REQUIRED` it runs `approved_yaml`. Disabled pipelines, pipelines without an approved revision and pipelines that need `${inputs.*}` parameters are **skipped**, with one `skipped` record per vault and condition. A saved change takes effect only after approval. |
+| Sub-pipelines that reference saved pipelines | The referenced pipeline must be enabled and (with approval required) approved, and can't take parameters. The API resolves the revision when the execution is requested and freezes it on the execution record, so a recovered execution runs exactly the same definitions. |
+| Environment-only security settings | `ENVIRONMENT`, `DEBUG`, `AUTH_*`, `CORS_*`, `PIPELINE_*`, `FEATURE_*`, `EXECUTION_*`, `RATE_LIMIT_*`, `UPLOAD_*` and similar are read only from the container environment; App Configuration values for them are ignored and logged ([details](12-configuration-reference.md#environment-only-api-settings)). Changing them needs Azure RBAC on the container app. |
+| Execution history | `GET /api/pipelines/{id}/executions` returns the same public view as the single-execution endpoint (no `pipeline_snapshot`, `request_sha256` or frozen sub-pipeline YAML) |
+| Storage boundary | Blob content items always target this deployment's storage account; a different `source_name` is rejected. Vault uploads only go to a vault source in this deployment's account. |
+| Uploads | Execution uploads (Operator) go to `uploads/<caller-object-id>/<uuid>/`; vault uploads (Author or Operator) go to the vault's source path and are processed by its approved pipeline. Uploads never overwrite, are bounded by `UPLOAD_MAX_FILE_BYTES` and `UPLOAD_MAX_FILES`, and emit `content.uploaded` / `vault.content_uploaded` audit events. |
 
-These are tracked as backlog items in [Known limitations](#known-limitations).
+Treat **vault upload** as a way to start processing: anyone with Author or Operator can feed documents to a vault's
+approved pipeline.
 
 ## Secrets
 
@@ -287,9 +290,9 @@ part of this repository.
 | **F-09** Private integration boundary | Implemented | `private` mode: workload VNet, internal environment, private endpoints for all PaaS dependencies, created or reused landing-zone hub | [Private mode verification](#private-mode-verification) |
 | **F-10** Private-mode infrastructure defects | Fixed | `ailz-integrated` replaced by `private`; single DNS zone group per endpoint; settings as environment variables in private mode; input validation in the preprovision hook; observability created in both modes | `az bicep build`; fresh private deployment |
 | **F-11** Completion and replay contract | Fixed | Immutable `executions/<id>/result.json` with URL, ETag, version and SHA-256 stored atomically; replays adopt the artifact; `Idempotency-Key` | Runner tests; live: overwrite refused; idempotent replay and conflict verified |
-| **F-12** Data and logging controls | Partially | Redaction, retention (TTL, lifecycle), operator isolation, bounded events | Data classification and access reviews remain customer tasks |
+| **F-12** Data and logging controls | Partially | Redaction, retention (TTL on execution and vault execution records, lifecycle), operator isolation, bounded events, public projection of execution history | Data classification and access reviews remain customer tasks |
 | **F-13** AI governance | Directional | Model deployment configurable per environment; deterministic validation recommended as the authority | Evaluation sets and thresholds are workload-specific |
-| **F-14** Availability and information disclosure | Fixed | Docs off in production, generic errors with correlation id, body limit, execute and auth-failure rate limits, security headers | `test_security.py`; live: docs not served, headers present |
+| **F-14** Availability and information disclosure | Fixed | Docs off in production, generic errors with correlation id, body limit, per-caller, execute and auth-failure rate limits, security headers | `test_security.py`; live: docs not served, headers present |
 | **F-15** Async execution contract | Fixed | `202 Accepted`, `Location`, `Retry-After`; status resource with outputs and result artifact | API tests; live |
 | **F-16** Delivery and operating baseline | Implemented | CI with tests and audits, CodeQL, probes, alert rules, non-root API/worker images, images kept on re-provision | CI definitions; live alert rules and probes |
 | Availability configuration | Option | `ENABLE_ZONE_REDUNDANCY` for the environment, Cosmos DB, Storage and registry, with ≥3 replicas per app | Decide before the first deployment |
@@ -315,17 +318,12 @@ configuration before sign-in.
 
 ## Known limitations
 
-Recorded during the documentation review of the current code; candidates for the backlog.
-
 | Area | Limitation |
 |---|---|
-| Governance | Vault worker runs the current YAML and ignores the pipeline `enabled` flag (see [gaps](#governance-gaps-to-plan-for)) |
-| Configuration | App Configuration can override security-relevant settings (basic mode) |
-| Data exposure | Execution history includes `pipeline_snapshot` and `request_sha256` |
-| Input validation | Caller-supplied `source_name` is used as the storage account name by the content retriever |
-| Rate limiting | `RATE_LIMIT_PER_MINUTE` is defined but not enforced; limits are per replica |
-| Worker reliability | `retry_count` isn't incremented and `TASK_TIMEOUT_SECONDS` isn't enforced, so a failing vault task is retried until the message expires; a batch of up to 32 messages can exceed the 300 s visibility timeout (see [Worker and vaults](10-worker-and-vaults.md#failure-handling)) |
+| Rate limiting | Limits are kept in memory per replica, so the effective limit grows with the replica count. Put API Management or Azure Front Door in front of the API for global limits. |
+| Uploads | A request must finish within the Container Apps ingress timeout (about 4 minutes); bulk loads belong in storage |
 | Registry | Keeps an Entra-only public endpoint for remote builds unless made fully private |
+| Experimental executors | Modules under `executors/experimental` (knowledge graph and others) aren't in the catalog and aren't verified end to end |
 
 ## Production security checklist
 

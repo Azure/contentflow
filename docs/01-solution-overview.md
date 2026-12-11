@@ -55,7 +55,7 @@ AI Foundry (Azure OpenAI and Content Understanding), uses Microsoft Entra ID eve
 | AI analysis | Summarization, entity and keyword extraction, sentiment, classification, PII detection, language detection, translation, free-form Azure OpenAI agent, embeddings — all with configurable prompts and the deployment's default model |
 | Transformation | Recursive text chunking, table row splitting, field mapping and selection, Cosmos DB lookups, GPT-RAG index document shaping |
 | Multi-document | Document sets, cross-document comparison and field aggregation |
-| Workflow | Sequential and parallel steps, fan-in, per-item conditions, `for_each_content` loops, sub-pipelines (library) |
+| Workflow | Sequential and parallel steps, fan-in, per-item conditions, conditional edges, `for_each_content` loops, sub-pipelines (in the document or referencing saved, approved pipelines) |
 | Outputs | Blob Storage (JSON per item, execution-scoped paths) and Azure AI Search indexes |
 | Authoring | Visual builder (React Flow canvas) and YAML editor, template gallery, executor catalog with forms generated from schemas |
 | Governance | Revisions, approval with separation of duties, roles, audit trail |
@@ -151,8 +151,6 @@ Set expectations early:
 
 - **Single region.** No multi-region failover; recovery is redeploy + restore.
 - **AI Search isn't deployed.** Output executors write to an AI Search service the customer provides.
-- **Vault governance.** Vaults run a pipeline's current definition, not the approved revision
-  ([details](04-security.md#governance-gaps-to-plan-for)).
 - **Uploads are for working sets, not bulk ingestion.** The UI and API upload up to `UPLOAD_MAX_FILES` (20) files of
   up to `UPLOAD_MAX_FILE_BYTES` (100 MiB) per request, within the Container Apps ingress request timeout (about
   4 minutes). Load large volumes into the watched storage path with Azure tools or upstream systems.

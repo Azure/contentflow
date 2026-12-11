@@ -240,11 +240,15 @@ See [Security](04-security.md) for the full model.
 ### The vault isn't processing new documents
 
 1. Vault `enabled`, pipeline's first executor is an input executor, documents are under the watched path.
-2. Worker replicas running; `NUM_PROCESSING_WORKERS` > 0; worker console logs for crawl and processing messages.
-3. Polling interval not elapsed (`polling_interval_seconds` or `DEFAULT_POLLING_INTERVAL_SECONDS`, 60 s deployed);
+2. Vault executions `skipped`: the pipeline is disabled, has no approved revision, references a saved sub-pipeline
+   that isn't runnable, or needs `${inputs.*}` parameters. Read `status_message`, then enable or approve.
+3. Worker replicas running (the worker scales on queue length, minimum 1); worker console logs for crawl and
+   processing messages.
+4. Polling interval not elapsed (`polling_interval_seconds` or `DEFAULT_POLLING_INTERVAL_SECONDS`, 60 s deployed);
    documents older than the crawl checkpoint are not rediscovered — reset the checkpoint (see
    [Worker and vaults](10-worker-and-vaults.md#crawl-checkpoints)).
-4. Vault executions `failed`: read their error; failed tasks are not retried automatically.
+5. Vault executions `failed`: read their error. A task is retried `MAX_TASK_RETRIES` times with back-off before it
+   fails; create a `<queue>-poison` queue to keep failed messages for inspection.
 
 ### Azure OpenAI throttling (429)
 

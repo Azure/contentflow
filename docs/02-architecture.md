@@ -184,9 +184,10 @@ sequenceDiagram
     PW->>Q: delete message
 ```
 
-The worker always runs the pipeline's **current** YAML and skips the input executor in processing workers (it already
-ran in the source worker). See [Worker and vaults](10-worker-and-vaults.md) for locks, checkpoints, retries and
-tuning, and [Security](04-security.md#governance-gaps-to-plan-for) for the governance implications.
+The worker runs the pipeline's **approved** revision (the same rule as the API) and skips disabled or unapproved
+pipelines; processing workers skip the input executor, which already ran in the source worker. See
+[Worker and vaults](10-worker-and-vaults.md) for locks, checkpoints, retries and tuning, and
+[Security](04-security.md#governance-across-hosts-and-configuration) for the governance rules.
 
 ### Web UI
 
@@ -215,7 +216,8 @@ flowchart LR
   read and enrich (`data.pdf_output.text`, `data.chunks`, `data.summary`…), `summary_data` counters and
   `executor_logs`.
 - **Ordering** is either a linear `execution_sequence` or explicit `edges` (sequential, parallel fan-out, join with
-  `fan_in_aggregator`). Per-item routing uses each step's `condition` setting; there are no conditional edges.
+  `fan_in_aggregator`, and conditional edges that route each item to the first matching target or a default).
+  Steps can also filter items with their own `condition` setting, and disabled steps are bypassed.
 - **Base classes:** `BaseExecutor` (whole batch), `ParallelExecutor` (per item with `max_concurrent` and timeouts),
   `InputExecutor` (discovery with `crawl()` for vaults).
 - **AI executors** use Agent Framework chat agents against Azure OpenAI with Entra authentication; the deployment
@@ -405,9 +407,9 @@ contentflow/
 | Decision | Rationale | Trade-off |
 |---|---|---|
 | Declarative YAML pipelines over a shared executor catalog | Business logic is configuration; the same definition runs in the API, the worker, the UI and locally; the catalog drives UI forms and validation | Complex logic needs a custom executor |
-| Microsoft Agent Framework as the workflow engine | Typed executors, parallel edges and fan-in, event streaming, first-class LLM agents | Pipeline semantics follow the framework (for example no conditional edges) |
+| Microsoft Agent Framework as the workflow engine | Typed executors, parallel and conditional edges, fan-in, event streaming, first-class LLM agents | Pipeline semantics follow the framework's superstep model |
 | Durable runner in the API on Cosmos DB leases | No extra orchestrator for on-demand work; executions survive restarts and deployments; one record per execution for status, events and audit | Long executions consume API capacity; scaling is per API replica |
-| Queue-based worker for vaults | Decouples discovery from processing; processing scales independently | Separate governance path (current YAML, see [Security](04-security.md#governance-gaps-to-plan-for)) |
+| Queue-based worker for vaults | Decouples discovery from processing; processing scales independently on queue length | A second host that must apply the same governance rules ([Security](04-security.md#governance-across-hosts-and-configuration)) |
 | Entra ID everywhere, app roles in the token | No secrets to distribute; roles managed in Entra; works for users and workloads | Each customer tenant needs app registrations (automated by the hook) |
 | Container Apps authentication in addition to in-app validation | Defense in depth; unauthenticated traffic never reaches the app | Two places to configure allowed clients (both driven by the same azd variables) |
 | Pipeline revisions with approval and separation of duties | Change control for production pipelines | One extra step after every change |
