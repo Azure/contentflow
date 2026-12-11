@@ -459,9 +459,11 @@ Unlike the API, an invalid or out-of-range value in a worker setting stops the w
 
 The web image is built once and configured when the container starts. The entrypoint script
 [`docker/15-contentflow-config.envsh`](../contentflow-web/docker/15-contentflow-config.envsh) writes
-`/usr/share/nginx/html/config.js` (`window.__CONTENTFLOW_CONFIG__`) and exports the values that
+`/usr/share/nginx/runtime/config.js` (`window.__CONTENTFLOW_CONFIG__`, served at `/config.js`) and exports the values that
 [`docker/default.conf.template`](../contentflow-web/docker/default.conf.template) uses for the Content-Security-Policy.
-Nothing environment-specific is baked into the bundle, and `/config.js` is served with `expires -1`.
+Nothing environment-specific is baked into the bundle, and `/config.js` is served with `expires -1`. The image is
+`nginxinc/nginx-unprivileged` and runs as UID 101; the web root is read-only and only the runtime directory is
+writable by the nginx user.
 
 | Container variable | `config.js` key | Local Vite variable | Default | Deployed |
 |---|---|---|---|---|
@@ -483,12 +485,12 @@ The nginx server listens on port 8080 and adds `X-Content-Type-Options`, `X-Fram
 `Referrer-Policy: strict-origin-when-cross-origin`, HSTS, `Permissions-Policy`, and this Content-Security-Policy:
 
 ```text
-default-src 'self'; script-src 'self' https://cdn.jsdelivr.net;
-style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com;
-font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; img-src 'self' data: blob:;
-connect-src 'self' <API origin> <authority host>; frame-src <authority host>; worker-src 'self' blob:;
-object-src 'none'; base-uri 'self'; form-action 'self' <authority host>; frame-ancestors 'none'
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:;
+img-src 'self' data:; connect-src 'self' <API origin> <authority host>; frame-src <authority host>;
+worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' <authority host>; frame-ancestors 'none'
 ```
+
+The Monaco editor, its YAML worker and the fonts are bundled with the app, so the browser needs no CDN access.
 
 The API origin in `connect-src` is derived from `API_BASE_URL`. If the browser must call another origin, change
 `API_BASE_URL` and the API's CORS allowlist (`API_ADDITIONAL_CORS_ORIGINS`) together.

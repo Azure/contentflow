@@ -280,11 +280,9 @@ The VNet must be in the deployment subscription and region. Combine this with op
 
 ### Browser access requirements
 
-Users' browsers need to reach the web and API host names (through the hub and the environment's private DNS zone),
-`login.microsoftonline.com` for sign-in, and — for the YAML editor and fonts — `cdn.jsdelivr.net`,
-`fonts.googleapis.com` and `fonts.gstatic.com`. The created jumpbox has internet egress through its NAT gateway, so it
-works out of the box; in locked-down corporate networks allow these hosts, otherwise the canvas works but the YAML
-editor doesn't load.
+Users' browsers need to reach the web and API host names (through the hub and the environment's private DNS zone)
+and `login.microsoftonline.com` (or your sovereign cloud authority) for sign-in. Everything else, including the
+Monaco YAML editor and fonts, is served by the web app itself.
 
 ### Container images in private mode
 

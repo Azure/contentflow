@@ -153,13 +153,12 @@ Set expectations early:
 - **AI Search isn't deployed.** Output executors write to an AI Search service the customer provides.
 - **Vault governance.** Vaults run a pipeline's current definition, not the approved revision
   ([details](04-security.md#governance-gaps-to-plan-for)).
-- **No uploads from the UI.** Content for vaults is added to the watched storage path with Azure tools or upstream
-  systems.
-- **The UI's Execute sends no inputs.** Pipelines run from the UI discover their own content; applications pass
-  specific documents and parameters through the API.
-- **The YAML editor loads from a public CDN** (Monaco from `cdn.jsdelivr.net`, fonts from Google Fonts); browsers
-  without internet access can use the canvas but not the YAML editor.
-- **Web scraping** needs a custom image with a browser installed.
+- **Uploads are for working sets, not bulk ingestion.** The UI and API upload up to `UPLOAD_MAX_FILES` (20) files of
+  up to `UPLOAD_MAX_FILE_BYTES` (100 MiB) per request, within the Container Apps ingress request timeout (about
+  4 minutes). Load large volumes into the watched storage path with Azure tools or upstream systems.
+- **Discovery pipelines ignore selected documents.** A pipeline that starts with `azure_blob_input_discovery` finds
+  its own content; to process specific documents, use a pipeline that starts with a content retriever (the
+  *Extract Selected PDFs* template).
 - **Single tenant per deployment.** One deployment serves one organisation; isolate business units with separate
   deployments or containers.
 - **Throughput** is bounded by the AI model capacity deployed and the Container Apps replica settings; size them for

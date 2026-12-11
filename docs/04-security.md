@@ -232,8 +232,8 @@ wildcards, enforced at both the Container Apps ingress and the application. Topo
 | Request size | `MAX_REQUEST_BODY_BYTES` (2 MiB) |
 | Rate limits | Execute: `RATE_LIMIT_EXECUTE_PER_MINUTE` (30) per caller; authentication failures: `RATE_LIMIT_AUTH_FAILURES_PER_MINUTE` (30) per client IP. Limits are in memory per replica |
 | Security headers (API) | `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, `x-correlation-id` |
-| Security headers (web) | HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, CSP restricting `connect-src` to the API and Entra (scripts and styles also allow `cdn.jsdelivr.net` and Google Fonts for the Monaco editor and fonts); `/config.js` not cached |
-| Containers | API and worker run as UID 10001 (non-root); the web image uses `nginx:alpine` |
+| Security headers (web) | HSTS, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, CSP restricting `connect-src` to the API and Entra and everything else to `'self'` (Monaco and fonts are bundled; no CDN); `/config.js` not cached |
+| Containers | API and worker run as UID 10001 (non-root); the web image runs `nginx-unprivileged` as UID 101 with a read-only web root |
 | Probes | Startup, liveness (`/healthz`) and readiness (`/readyz`) on the API; liveness on worker and web |
 
 ## Audit and security monitoring
@@ -325,8 +325,6 @@ Recorded during the documentation review of the current code; candidates for the
 | Input validation | Caller-supplied `source_name` is used as the storage account name by the content retriever |
 | Rate limiting | `RATE_LIMIT_PER_MINUTE` is defined but not enforced; limits are per replica |
 | Worker reliability | `retry_count` isn't incremented and `TASK_TIMEOUT_SECONDS` isn't enforced, so a failing vault task is retried until the message expires; a batch of up to 32 messages can exceed the 300 s visibility timeout (see [Worker and vaults](10-worker-and-vaults.md#failure-handling)) |
-| Web image | Runs on stock `nginx:alpine` rather than an unprivileged nginx image |
-| Web assets | The Monaco YAML editor and fonts load from public CDNs (`cdn.jsdelivr.net`, Google Fonts); self-host them for strict environments |
 | Registry | Keeps an Entra-only public endpoint for remote builds unless made fully private |
 
 ## Production security checklist

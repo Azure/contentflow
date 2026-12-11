@@ -230,22 +230,25 @@ Run these before you open a pull request. The results shown were observed on thi
 | Suite | Command (from the folder shown) | Observed result |
 |---|---|---|
 | Library (`contentflow-lib/`) | `conda run -n contentflow python -m pytest -q` | 71 passed |
-| API (`contentflow-api/`) | `conda run -n contentflow python -m pytest -q` | 85 passed |
-| Worker import check (`contentflow-worker/`) | `conda run -n contentflow python -c "import app.engine, app.queue_client"` | OK |
+| API (`contentflow-api/`) | `conda run -n contentflow python -m pytest -q` | 183 passed |
+| Worker (`contentflow-worker/`) | `conda run -n contentflow python -m pytest -q` (install `requirements-dev.txt`) | 43 passed |
 | Web type check (`contentflow-web/`) | `npx tsc -b --noEmit` | exit code 0 |
+| Web lint (`contentflow-web/`) | `npm run lint` | 0 errors |
 | Web build (`contentflow-web/`) | `npm run build` | build succeeds |
 | Bicep (repository root) | `az bicep build --file infra/bicep/main.bicep --stdout > /dev/null` | – |
 
 To run a subset, use pytest selectors, for example `python -m pytest -q tests/test_security.py` or
-`python -m pytest -q -k idempotency`. Both Python suites use `asyncio_mode = auto` and need no Azure access: the API
-tests use in-memory fakes, and the library tests mock their clients.
+`python -m pytest -q -k idempotency`. None of the Python suites need Azure access: the API and worker tests use
+in-memory fakes (Cosmos DB, Blob Storage, queues), and the library tests mock their clients.
 
 ### API test conventions
 
-[`contentflow-api/tests/`](../contentflow-api/tests/) holds three suites: security
+[`contentflow-api/tests/`](../contentflow-api/tests/) holds these suites: security
 ([`test_security.py`](../contentflow-api/tests/test_security.py)), pipeline governance and the execution contract
-([`test_pipelines_api.py`](../contentflow-api/tests/test_pipelines_api.py)), and runner durability
-([`test_execution_runner.py`](../contentflow-api/tests/test_execution_runner.py)).
+([`test_pipelines_api.py`](../contentflow-api/tests/test_pipelines_api.py)), runner durability
+([`test_execution_runner.py`](../contentflow-api/tests/test_execution_runner.py)), content uploads
+([`test_content_api.py`](../contentflow-api/tests/test_content_api.py)) and vaults
+([`test_vaults_api.py`](../contentflow-api/tests/test_vaults_api.py)).
 
 - **Environment before import.** [`conftest.py`](../contentflow-api/tests/conftest.py) sets every environment variable
   (`ENVIRONMENT=test`, `AUTH_ENABLED=true`, fake tenant and client IDs, `EXECUTION_RUNNER_ENABLED=false`,

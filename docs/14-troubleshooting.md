@@ -102,14 +102,15 @@ The [Executor reference](07-executor-reference.md) lists known catalog/code disc
 |---|---|---|
 | Sign-in loop or `AADSTS50011` (redirect URI mismatch) | Web registration missing the SPA redirect URI or the EasyAuth callback | Re-run `azd provision` (postprovision hook) or add the URIs manually |
 | `AADSTS65001` consent required | API scope not pre-authorized for the web app | Pre-authorize the web client or grant admin consent |
-| An action is disabled, or fails with *Insufficient permissions* | Missing role. The UI disables **Save** and **Execute** and hides **Approve**; other actions (delete, vault create/edit) are shown and rejected by the API | Check roles (`GET /api/auth/me`) and [What each role can do](05-web-ui-guide.md#what-each-role-can-do) |
-| An execution from the UI processes no documents | **Execute** sends no inputs; the pipeline must discover its content | Start the pipeline with a discovery executor pointing at the documents' prefix, or call the API with `inputs.content` |
-| AI step output is empty or cut off | The configuration dialog pre-filled `max_tokens: 16` (and `temperature: 0`) | Remove or raise them in the YAML view before saving |
-| The YAML editor doesn't load | Monaco is loaded from `cdn.jsdelivr.net`, blocked in the network | Allow `cdn.jsdelivr.net`, `fonts.googleapis.com`, `fonts.gstatic.com`, or author YAML through the API |
-| A pipeline created through the API shows an empty canvas | Pipelines saved without UI `nodes` don't render | Edit it through the API, or recreate it in the builder |
+| An action is disabled or hidden | Missing role (the UI gates actions on the roles from `GET /api/auth/me`), or **Approve** on your own revision while self-approval is off | Check roles and [What each role can do](05-web-ui-guide.md#what-each-role-can-do); ask another approver |
+| An execution from the UI processes none of the selected documents | The pipeline starts with a discovery executor, which finds its own content | Use a pipeline that starts with a content retriever (the *Extract Selected PDFs* template) |
+| `Too many requests. Try again in N s.` | Per-caller rate limit (`RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_EXECUTE_PER_MINUTE`) | Wait; raise the limits for automation callers if needed |
+| An upload fails with `413` | File larger than `UPLOAD_MAX_FILE_BYTES` or more than `UPLOAD_MAX_FILES` files | Split the upload, or raise the limits; for bulk loads write to storage directly |
+| An upload fails with `409` | A blob with that name already exists in the vault's source path (uploads never overwrite) | Rename the file or delete the existing blob |
+| A large upload fails after about 4 minutes | Container Apps ingress request timeout | Upload fewer or smaller files per request, or write to storage directly |
+| The YAML editor doesn't load | A proxy or extension blocks the editor's web worker, or a custom CSP removed `worker-src 'self'` | Check the browser console for CSP or worker errors; keep the image's CSP |
 | `Network error` / CORS errors in the browser console | The page origin isn't allowlisted | Only the deployed web origin is allowed; add others with `API_ADDITIONAL_CORS_ORIGINS` |
-| No way to add documents to a vault from the UI | The UI has no working upload (an unused placeholder dialog exists in the code) and the API has no upload endpoint | Add documents to the watched storage path with Azure CLI, Storage Explorer or an upstream system |
-| Changes in the YAML editor don't appear on the canvas, or settings disappear after applying | YAML must be applied; **Apply Changes** keeps only executors and plain edges (drops `execution_sequence`, variables) | Apply the YAML; manage pipelines that use those features through the API ([tips](05-web-ui-guide.md#tips)) |
+| Changes in the YAML editor don't appear on the canvas | YAML must be applied | Select **Apply Changes** ([tips](05-web-ui-guide.md#tips)) |
 
 ## Worker and vaults
 
