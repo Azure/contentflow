@@ -151,7 +151,7 @@ resource "azapi_resource" "app" {
         ingress = merge({
           external      = var.external_ingress
           targetPort    = var.target_port
-          transport     = "auto"
+          transport     = "Auto"
           allowInsecure = false
           traffic       = [{ latestRevision = true, weight = 100 }]
         }, local.cors_policy)
