@@ -14,7 +14,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertCircle, FileText, FolderSearch, Info, Loader2, Play, RefreshCw, Upload, X } from "lucide-react";
@@ -317,7 +316,7 @@ export const ExecutePipelineDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto [&>*]:min-w-0">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Play className="w-5 h-5" />
@@ -395,7 +394,7 @@ export const ExecutePipelineDialog = ({
                   <AlertDescription>{browseError}</AlertDescription>
                 </Alert>
               ) : (
-                <ScrollArea className="h-48 border rounded-md">
+                <div className="h-48 overflow-y-auto border rounded-md">
                   <div className="p-2 space-y-1" data-testid="content-browser">
                     {browseLoading ? (
                       <div className="flex justify-center py-6">
@@ -432,7 +431,7 @@ export const ExecutePipelineDialog = ({
                       })
                     )}
                   </div>
-                </ScrollArea>
+                </div>
               )}
               {browseTruncated && (
                 <p className="text-xs text-muted-foreground">

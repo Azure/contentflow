@@ -234,7 +234,7 @@ documents. To process documents you pick at run time, use **Extract Selected PDF
    You can also drag it.
 4. **Hover card** with the executor's description from the catalog.
 5. **View N more / Show less** expands the category.
-6. Notifications confirm each change (here *Executor removed*, after the Document Intelligence node was deleted).
+6. Notifications confirm each change (here *Executor removed*, after a node was deleted).
 
 The category labels map to the catalog categories: Input Sources (`input`), Content Extraction (`extract`),
 Transformation (`transform`), AI Analysis (`analyse`), Utility, Output Destinations (`output`), Pipeline Control
@@ -387,22 +387,23 @@ have none. The governance model is described in [Security](04-security.md#pipeli
 the **approved** revision when approval is required (the default), otherwise the saved definition. Your unsaved canvas
 is never executed; the dialog warns you when you have unsaved changes.
 
-<!-- Screenshot to capture: images/ui/execute-dialog.png (Execute dialog with a browsed and an uploaded document and a parameter) -->
+![Execute dialog with a browsed and an uploaded document and a parameter](images/ui/execute-dialog.png)
 
 1. **Documents** (optional) become `inputs.content`:
    - **Browse** lists documents in the deployment's execution content container (`GET /api/content/?prefix=`, up to
-     200 at a time; execution result artifacts under `executions/` aren't listed). Type a path prefix and select
-     documents with the checkboxes.
+     200 at a time; execution result artifacts under `executions/` aren't listed). Type a path prefix, click
+     **List** and select documents with the checkboxes.
    - **Upload** stores files for this execution (`POST /api/content/uploads`) under
      `uploads/<your-object-id>/<random-id>/<file-name>` and selects them. The dialog checks the deployment's limits
      first (by default 20 files per upload and 100 MiB per file, from `GET /api/auth/me`). Uploads are all-or-nothing:
      if one file is rejected, none is stored.
-   - **Selected** lists the documents that will be sent. An execution accepts at most `EXECUTION_MAX_CONTENT_ITEMS`
-     documents.
-2. **Parameters** become `inputs.parameters`. The dialog shows one required field per `${inputs.<name>}` placeholder
+2. **Selected** lists the documents that will be sent, here one browsed and one uploaded PDF. An execution accepts at
+   most `EXECUTION_MAX_CONTENT_ITEMS` documents.
+3. **Parameters** become `inputs.parameters`. The dialog shows one required field per `${inputs.<name>}` placeholder
    in the revision that runs (the pipeline's `declared_parameters`). Choose **Text**, **Number** or **Boolean** for
-   each value; a placeholder that is a whole setting value receives the typed value.
-3. **Execute** sends the request with a new `Idempotency-Key`. If the response is lost (network error or `5xx`) and
+   each value; a placeholder that is a whole setting value receives the typed value. Here the demo pipeline (the
+   *Extract Selected PDFs* template) writes its results to `docs-demo/output/${inputs.batch_label}/`.
+4. **Execute** sends the request with a new `Idempotency-Key`. If the response is lost (network error or `5xx`) and
    you click **Execute** again with the same inputs, the same key is reused, so the API returns the original
    execution instead of starting a second one. Validation errors from the API (for example
    *inputs.content[0].id.container is not allowed* or *Missing required parameters*) are shown in the dialog.
@@ -450,17 +451,17 @@ states, see [Execution lifecycle and durability](09-api-reference.md#execution-l
 
 ### Result
 
-<!-- Screenshot to capture: images/ui/execution-result.png (Result tab with outputs and the loaded result.json) -->
+![Result tab with the outputs and the loaded result artifact](images/ui/execution-result.png)
 
-The **Result** tab shows:
-
-- **Outputs** from the execution record: the number of content items (`outputs.content_count`) and, when the result is
-  small enough to keep in the record, the items themselves (**View outputs**). Larger results are marked as kept only
-  in the result artifact.
-- **Result artifact**: the location, size and SHA-256 of `executions/<execution-id>/result.json`. **Load result**
-  reads it through the API (`GET /api/pipelines/executions/{id}/result`, the same visibility rules as the execution:
-  Readers see all, Operators their own) and shows the JSON (the first 200 KB on screen). **Download** saves the
-  complete file as `<execution-id>-result.json`.
+1. **Outputs** from the execution record: the number of content items (`outputs.content_count`) and, when the result
+   is small enough to keep in the record, the items themselves (**View outputs**). Larger results are marked as kept
+   only in the result artifact.
+2. **Result artifact**: the location, size and SHA-256 of `executions/<execution-id>/result.json`.
+3. **Load result** (**Reload** once loaded) reads it through the API (`GET /api/pipelines/executions/{id}/result`,
+   with the same visibility rules as the execution: Readers see all, Operators their own). Opening the tab loads it.
+4. **Download** saves the complete file as `<execution-id>-result.json`.
+5. The result JSON (the first 200 KB on screen): `execution_id`, `pipeline_id`, `pipeline_revision` and one entry per
+   output content item in `content`.
 
 The result holds every output content item with all the fields executors added. For example, the AI pipeline built for
 this guide (PDF Extractor → Text Summarizer → Entity Extraction, using the deployment's default model) produced
@@ -594,7 +595,7 @@ everything that matches, and later crawls pick up blobs modified since the last 
 Once the vault exists, the simplest way is **Upload** on the vault card (or **Upload Content** in the vault's
 executions view). It requires `ContentFlow.Author` or `ContentFlow.Operator`:
 
-<!-- Screenshot to capture: images/ui/vault-upload.png (Upload Content dialog with one uploaded and one conflicting file) -->
+![Upload Content dialog with one uploaded and one conflicting file](images/ui/vault-upload.png)
 
 1. Drop files or **Browse Files**. Files larger than the deployment's upload limit (100 MiB by default) are marked
    before anything is sent.
@@ -675,8 +676,9 @@ the error.
 4. **Content.** The processed items (canonical IDs listed, expandable JSON, copy button). With **Save Execution
    Output** off, this holds identifiers only.
 
-In this run, two PDFs dropped under `docs-demo/vault-inbox/` were discovered and processed within about three
-seconds of creating the vault, and the outputs were written under `docs-demo/output/vault/`.
+In this run, the PDF already under `docs-demo/vault-inbox/` was discovered and processed within seconds of creating
+the vault, and the PDF uploaded with **Upload** was picked up by the next crawl a minute later
+(`polling_interval_seconds: 60`). The outputs were written under `docs-demo/output/vault/`.
 
 ## Knowledge graph (preview)
 

@@ -407,7 +407,7 @@ export function PipelineExecutionStatus({ executionId, onClose }: PipelineExecut
   return (
     <>
       <Dialog open onOpenChange={onClose}>
-        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto [&>*]:min-w-0">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-3">
               <span>Pipeline Execution: {execution.pipeline_name}</span>
@@ -685,7 +685,7 @@ export function PipelineExecutionStatus({ executionId, onClose }: PipelineExecut
       {/* Executor Output Dialog */}
       {selectedOutput && (
         <Dialog open onOpenChange={() => setSelectedExecutor(null)}>
-          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto [&>*]:min-w-0">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-3">
                 <span>{selectedOutput.executor_id}</span>
