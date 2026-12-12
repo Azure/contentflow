@@ -82,6 +82,8 @@ resource "azurerm_subnet" "container_apps" {
     name = "Microsoft.App.environments"
     service_delegation {
       name = "Microsoft.App/environments"
+      # Azure adds this action to the delegation; declaring it keeps plans free of changes
+      actions = ["Microsoft.Network/virtualNetworks/subnets/join/action"]
     }
   }
 
