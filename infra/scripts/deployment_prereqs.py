@@ -5,6 +5,9 @@ Deployment prerequisites for ContentFlow (azd preprovision hook; idempotent).
 - Validates DEPLOYMENT_MODE (basic | private) and the private networking inputs.
 - Private mode with a created hub and jumpbox: generates JUMPBOX_ADMIN_PASSWORD into the azd
   environment when it is not set (read it with ``azd env get-value JUMPBOX_ADMIN_PASSWORD``).
+- Pins the azd environment to the infrastructure provider selected in azure.yaml (bicep or terraform) on its first
+  provision (INFRA_PROVIDER), and stops when azure.yaml later selects the other provider, so an environment is never
+  deployed a second time by the other provider.
 """
 
 import os
@@ -13,12 +16,15 @@ import secrets
 import string
 import subprocess
 import sys
+from pathlib import Path
 
 MODES = ("basic", "private")
 HUB_MODES = ("create", "existing", "none")
 VNET_ID = re.compile(r"^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\.Network/virtualNetworks/[^/]+$", re.I)
 RG_ID = re.compile(r"^/subscriptions/[^/]+/resourceGroups/[^/]+$", re.I)
 PASSWORD_SYMBOLS = "!@#%^*-_=+"
+PROVIDERS = ("bicep", "terraform")
+AZURE_YAML = Path(__file__).resolve().parents[2] / "azure.yaml"
 
 
 def log(message: str) -> None:
@@ -46,6 +52,32 @@ def generate_password(length: int = 24) -> str:
         if (any(c.islower() for c in password) and any(c.isupper() for c in password)
                 and any(c.isdigit() for c in password) and any(c in PASSWORD_SYMBOLS for c in password)):
             return password
+
+
+def selected_provider() -> str:
+    """The infra.provider value in azure.yaml (azd's default is bicep)."""
+    text = AZURE_YAML.read_text(encoding="utf-8")
+    block = re.search(r"^infra:[ \t]*\n((?:[ \t]+.*\n?)*)", text, re.M)
+    provider = re.search(r"^[ \t]+provider:[ \t]*['\"]?([A-Za-z]+)", block.group(1), re.M) if block else None
+    return provider.group(1).lower() if provider else "bicep"
+
+
+def check_provider() -> str | None:
+    """Pins the environment to its provider. Returns an error message on a mismatch."""
+    provider = selected_provider()
+    if provider not in PROVIDERS:
+        return f"azure.yaml infra.provider must be bicep or terraform (got '{provider}')"
+    pinned = env("INFRA_PROVIDER").lower()
+    if not pinned:
+        # Environments provisioned before Terraform support existed were deployed with Bicep
+        pinned = "bicep" if env("AZURE_CONTAINER_REGISTRY_NAME") else provider
+        azd_env_set("INFRA_PROVIDER", pinned)
+    if pinned != provider:
+        return (f"azd environment '{env('AZURE_ENV_NAME')}' is deployed with {pinned}, but azure.yaml selects {provider}. "
+                f"Set infra.provider: {pinned} and infra.path: infra/{pinned} in azure.yaml, or use a new azd "
+                f"environment (azd env new) for {provider}.")
+    log(f"Infrastructure provider: {provider}")
+    return None
 
 
 def validate() -> list[str]:
@@ -82,6 +114,10 @@ def validate() -> list[str]:
 
 def main() -> None:
     errors = validate()
+    if not errors:
+        provider_error = check_provider()
+        if provider_error:
+            errors.append(provider_error)
     if errors:
         for error in errors:
             print(f"[prereqs] ERROR: {error}", file=sys.stderr)

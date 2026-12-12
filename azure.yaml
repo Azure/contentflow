@@ -5,7 +5,11 @@ name: contentflow
 metadata:
   template: contentflow@0.0.1-beta
 
-# Infrastructure configuration
+# Infrastructure: Bicep (infra/bicep) or Terraform (infra/terraform). Both deploy the same architecture from the same
+# azd environment variables. To use Terraform, change the two lines below to:
+#   provider: terraform
+#   path: infra/terraform
+# An azd environment keeps the provider it was first provisioned with; the preprovision hook stops a mismatch.
 infra:
   provider: bicep
   path: infra/bicep
