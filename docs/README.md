@@ -9,7 +9,7 @@ extend ContentFlow with customers, and is equally useful for the engineers who b
 | I want to… | Read |
 |---|---|
 | Understand and position the solution | [Solution overview](01-solution-overview.md) → [Architecture](02-architecture.md) |
-| Deploy it (basic or private networking) | [Deployment guide](03-deployment-guide.md) → [Configuration reference](12-configuration-reference.md) |
+| Deploy it (basic or private networking, Bicep or Terraform) | [Deployment guide](03-deployment-guide.md) → [Configuration reference](12-configuration-reference.md) |
 | Answer security and compliance questions | [Security and enterprise readiness](04-security.md) |
 | Demo it | [Solution overview — demo](01-solution-overview.md#running-a-demo) → [Web UI guide](05-web-ui-guide.md) → [Solution scenarios](15-solution-scenarios.md) |
 | Build pipelines | [Pipeline authoring](06-pipeline-authoring.md) → [Executor reference](07-executor-reference.md) → [Solution scenarios](15-solution-scenarios.md) |
@@ -24,7 +24,7 @@ extend ContentFlow with customers, and is equally useful for the engineers who b
 |---|---|---|
 | 01 | [Solution overview](01-solution-overview.md) | What ContentFlow is, capabilities, use cases, positioning, limitations, demo and PoC plans |
 | 02 | [Architecture](02-architecture.md) | Components, Azure resources, request and data flows, pipeline engine, durable execution, network topologies, design decisions |
-| 03 | [Deployment guide](03-deployment-guide.md) | Planning, prerequisites, basic and private modes, hub options, zone redundancy, Entra setup, verification, day-2, CI/CD, teardown, cost |
+| 03 | [Deployment guide](03-deployment-guide.md) | Planning, prerequisites, Bicep or Terraform, basic and private modes, hub options, zone redundancy, Entra setup, verification, day-2, CI/CD, teardown, cost |
 | 04 | [Security and enterprise readiness](04-security.md) | Authentication, roles, governance, secrets, RBAC, network, data protection, audit, F-01–F-16 mapping, known limitations |
 | 05 | [Web UI guide](05-web-ui-guide.md) | Using the web app, with screenshots |
 | 06 | [Pipeline authoring](06-pipeline-authoring.md) | YAML schema, ordering, parallelism, conditions, loops, document sets, placeholders, error handling, testing |

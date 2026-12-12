@@ -236,6 +236,7 @@ Run these before you open a pull request. The results shown were observed on thi
 | Web lint (`contentflow-web/`) | `npm run lint` | 0 errors |
 | Web build (`contentflow-web/`) | `npm run build` | build succeeds |
 | Bicep (repository root) | `az bicep build --file infra/bicep/main.bicep --stdout > /dev/null` | – |
+| Terraform (`infra/terraform/`) | `terraform fmt -check -recursive && terraform init -backend=false && terraform validate` | `Success! The configuration is valid.` |
 
 To run a subset, use pytest selectors, for example `python -m pytest -q tests/test_security.py` or
 `python -m pytest -q -k idempotency`. None of the Python suites need Azure access: the API and worker tests use
@@ -301,8 +302,10 @@ cd contentflow-web && npm audit --omit=dev --audit-level=critical
 - **Secure defaults.** New API settings are `AppSettings` fields with safe defaults. They're automatically overridable
   from the environment and App Configuration. If a deployment needs a different value, add it to `apiSettings` or
   `workerSettings` in [`main.bicep`](../infra/bicep/main.bicep) (environment variable plus App Configuration key in basic
-  mode), or to `apiSecurityEnvironmentVariables` for security settings (environment variable only). Document it in the
-  [Configuration reference](12-configuration-reference.md).
+  mode), or to `apiSecurityEnvironmentVariables` for security settings (environment variable only), **and** to the
+  matching locals in Terraform's [`apps.tf`](../infra/terraform/apps.tf) (`api_settings`, `worker_settings`,
+  `api_security_settings`). A new azd variable goes into both `main.parameters.json` and `main.tfvars.json`. Document
+  it in the [Configuration reference](12-configuration-reference.md).
 - **Authorization on every route.** New routers must depend on `require_roles(...)` (or `get_current_principal`). The
   security suite asserts that every `/api` route rejects anonymous callers.
 - **Tests with fakes, not live services.** Extend `FakeCosmos` or `TokenIssuer` rather than calling Azure from tests.

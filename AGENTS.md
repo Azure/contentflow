@@ -77,7 +77,7 @@ Transform unstructured content (PDFs, Word docs, Excel files, web content, etc.)
 - **Azure Application Insights**: Monitoring and diagnostics
 
 #### Infrastructure as Code
-- **Bicep**: Azure infrastructure templates
+- **Bicep** (default) or **Terraform**: Azure infrastructure templates (same architecture and azd variables)
 - **Azure Developer CLI (azd)**: Deployment orchestration
 - **Docker**: Container packaging for all services
 
@@ -339,7 +339,7 @@ Content Workers ← Poll Queue ← Process Content ← Update Status
 
 **Purpose:** Azure infrastructure definitions, deployment scripts, and configuration.
 
-**Technology:** Bicep, Azure CLI, Shell scripts
+**Technology:** Bicep or Terraform, Azure Developer CLI, Python hooks
 
 ```
 infra/
@@ -353,8 +353,12 @@ infra/
 │       ├── storage.bicep
 │       ├── app-insights.bicep
 │       └── ...
+├── terraform/             # Terraform version (select in azure.yaml: provider terraform, path infra/terraform)
+│   ├── main.tf, network.tf, apps.tf, variables.tf, outputs.tf
+│   ├── main.tfvars.json   # azd variable mappings (same variables as main.parameters.json)
+│   └── modules/           # One module per Azure service
 └── scripts/               # Deployment and management scripts
-    ├── deployment_prereqs.py      # preprovision: deployment mode validation, jumpbox password
+    ├── deployment_prereqs.py      # preprovision: deployment mode validation, provider pin, jumpbox password
     ├── entra_app_registrations.py # pre/postprovision: Entra app registrations
     └── finalize_deployment.py     # postdeploy: first deployment re-provisions to apply replicas and probes
 ```
@@ -379,7 +383,7 @@ Both modes support zone redundancy (`ENABLE_ZONE_REDUNDANCY`) and Container Apps
 ```bash
 azd up  # One-command deployment
 ```
-1. Provision infrastructure (Bicep templates)
+1. Provision infrastructure (Bicep, or Terraform when selected in `azure.yaml`)
 2. Build container images
 3. Push to Azure Container Registry
 4. Deploy to Container Apps
@@ -544,7 +548,7 @@ Self-contained processing unit with:
 - **Add API Endpoint**: Create route in `contentflow-api/app/routers/`, add service logic
 - **Add UI Feature**: Create component in `contentflow-web/src/components/`, add route if needed
 - **Modify Pipeline**: Edit YAML in samples or through Web UI
-- **Add Azure Resource**: Update `infra/bicep/main.bicep` and parameter file
+- **Add Azure Resource or setting**: Update both `infra/bicep` (main.bicep, main.parameters.json) and `infra/terraform` (main.tf/network.tf/apps.tf, variables.tf, main.tfvars.json)
 
 ---
 

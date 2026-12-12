@@ -9,6 +9,7 @@ afterwards (updates, scaling, teardown and cost). It is written for CSAs who dep
 - [Deployment options at a glance](#deployment-options-at-a-glance)
 - [Plan the deployment](#plan-the-deployment)
 - [Prerequisites](#prerequisites)
+- [Choose Bicep or Terraform](#choose-bicep-or-terraform)
 - [What `azd up` does](#what-azd-up-does)
 - [Basic mode](#basic-mode)
 - [Private mode](#private-mode)
@@ -38,8 +39,11 @@ afterwards (updates, scaling, teardown and cost). It is written for CSAs who dep
 | Typical duration of `azd up` | 15–20 minutes | 30–45 minutes |
 | Zone redundancy, Container Apps authentication | Optional / on by default | Optional / on by default |
 
-Both modes use the same template ([`infra/bicep/main.bicep`](../infra/bicep/main.bicep)), the same Entra setup and the
-same application images. You choose with azd environment variables; every variable is listed in the
+Both modes use the same template, the same Entra setup and the same application images. The template exists in
+**Bicep** ([`infra/bicep`](../infra/bicep/), the default) and in **Terraform** ([`infra/terraform`](../infra/terraform/));
+both deploy the same architecture from the same azd environment variables
+([Choose Bicep or Terraform](#choose-bicep-or-terraform)). You choose the mode and options with azd environment
+variables; every variable is listed in the
 [Configuration reference](12-configuration-reference.md#azd-environment-variables-deployment).
 
 ## Plan the deployment
@@ -85,7 +89,7 @@ Entra ID everywhere, and Container Apps logs flow through an Entra-authenticated
 | Azure permissions | **Owner**, or **Contributor + User Access Administrator**, on the subscription or target resource group (the template creates role assignments) |
 | Entra permissions | Permission to create app registrations (default user setting or *Application Developer*), unless you use [existing registrations](#use-existing-app-registrations) |
 | Existing hub (private, `HUB_MODE=existing`) | *Network Contributor* on the hub VNet for peering, and *Private DNS Zone Contributor* on the resource group of existing `privatelink.*` zones, or a platform team that creates those links (`CONFIGURE_HUB_SIDE=false`, `LINK_VNET_TO_EXISTING_PRIVATE_DNS_ZONES=false`) |
-| Tools | [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) (current release), Python 3.10+ (runs the hooks), Git |
+| Tools | [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), [Azure Developer CLI](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd) (current release), Python 3.10+ (runs the hooks), Git. For Terraform: [Terraform](https://developer.hashicorp.com/terraform/install) 1.9 or later |
 | Docker | **Not required.** Images are built remotely with ACR Tasks (`remoteBuild: true` in [`azure.yaml`](../azure.yaml)) |
 
 Sign in with **both** CLIs to the same tenant. The hooks call Microsoft Graph and Azure through `az`; azd itself uses
@@ -99,6 +103,53 @@ azd auth login --tenant-id <tenant-id>
 azd config set auth.useAzCliAuth true
 ```
 
+## Choose Bicep or Terraform
+
+The infrastructure is available in two equivalent forms. Pick the one your team operates:
+
+| | Bicep (default) | Terraform |
+|---|---|---|
+| Folder | [`infra/bicep`](../infra/bicep/) | [`infra/terraform`](../infra/terraform/) |
+| azd variable mapping | `main.parameters.json` | `main.tfvars.json` (same variables and defaults) |
+| Modules | Azure Verified Modules and Bicep resources | One readable module per Azure service; `azurerm` provider (`azapi` only for Container Apps authentication and resources in another subscription) |
+| Resource group | Created by azd (`rg-<env>` by default) | Created by Terraform (`rg-<env>`, or `AZURE_RESOURCE_GROUP` if set) |
+| State | Azure Resource Manager deployment history | Terraform state, local by default: `.azure/<env>/infra/terraform/terraform.tfstate` |
+| Modes and options | Basic and private, hub create/existing/none, existing VNet, zone redundancy, Container Apps authentication, profiles | Same |
+
+The provider is selected in [`azure.yaml`](../azure.yaml). azd reads it when it loads the project, so it can't come
+from an azd environment variable. To deploy with Terraform, change the two lines of the `infra` section:
+
+```yaml
+infra:
+  provider: terraform     # bicep (default) or terraform
+  path: infra/terraform   # infra/bicep or infra/terraform
+  module: main
+```
+
+Then use azd as usual (`azd env new`, `azd up`). Each azd environment is **pinned** to the provider it was first
+provisioned with: the preprovision hook records `INFRA_PROVIDER` in the environment and stops if `azure.yaml` later
+selects the other provider, so an environment is never deployed a second time by the other tool. Environments created
+before Terraform support was added are recorded as `bicep`. To move an environment between providers, create a new
+azd environment, deploy it, migrate the data, and remove the old one.
+
+**Terraform state.** azd keeps the state locally under `.azure/<env>/` (git-ignored), which suits a single operator.
+For a team or an automated pipeline, keep the state in Azure Storage: add a `backend "azurerm" {}` block to the
+`terraform` block in [`providers.tf`](../infra/terraform/providers.tf) and a `provider.conf.json` next to it, which azd
+renders with the environment's values and passes to `terraform init`:
+
+```json
+{
+  "resource_group_name": "${RS_RESOURCE_GROUP}",
+  "storage_account_name": "${RS_STORAGE_ACCOUNT}",
+  "container_name": "${RS_CONTAINER_NAME}",
+  "key": "${AZURE_ENV_NAME}.tfstate",
+  "use_azuread_auth": true
+}
+```
+
+Set `RS_RESOURCE_GROUP`, `RS_STORAGE_ACCOUNT` and `RS_CONTAINER_NAME` with `azd env set`, and grant the deploying
+identity *Storage Blob Data Contributor* on the state container.
+
 ## What `azd up` does
 
 `azd up` runs `azd provision` followed by `azd deploy`, with hooks defined in [`azure.yaml`](../azure.yaml):
@@ -107,7 +158,7 @@ azd config set auth.useAzCliAuth true
 flowchart TD
     A["preprovision hook"] --> A1["deployment_prereqs.py<br/>validate mode inputs,<br/>generate jumpbox password"]
     A1 --> A2["entra_app_registrations.py preprovision<br/>API + web app registrations,<br/>roles, scope, deployer role"]
-    A2 --> B["Bicep deployment<br/>(main.bicep)"]
+    A2 --> B["Bicep deployment (main.bicep)<br/>or terraform apply (infra/terraform)"]
     B --> C["postprovision hook<br/>entra_app_registrations.py postprovision<br/>web redirect URIs + sign-in callback"]
     C --> D["deploy: remote builds in ACR Tasks<br/>api, worker, web images → Container Apps"]
     D --> E["postdeploy hook<br/>finalize_deployment.py<br/>(first deployment only: re-provision<br/>to apply replicas and health probes)"]
@@ -115,9 +166,9 @@ flowchart TD
 
 | Stage | Script | What it does |
 |---|---|---|
-| preprovision | [`deployment_prereqs.py`](../infra/scripts/deployment_prereqs.py) | Validates `DEPLOYMENT_MODE` (rejects the retired `ailz-integrated`), hub and VNet resource IDs. In private mode with a created jumpbox, generates `JUMPBOX_ADMIN_PASSWORD` into the azd environment (`.azure/<env>/.env`, git-ignored) |
+| preprovision | [`deployment_prereqs.py`](../infra/scripts/deployment_prereqs.py) | Validates `DEPLOYMENT_MODE` (rejects the retired `ailz-integrated`), hub and VNet resource IDs, and the [provider pin](#choose-bicep-or-terraform). In private mode with a created jumpbox, generates `JUMPBOX_ADMIN_PASSWORD` into the azd environment (`.azure/<env>/.env`, git-ignored) |
 | preprovision | [`entra_app_registrations.py preprovision`](../infra/scripts/entra_app_registrations.py) | Creates or updates `contentflow-api-<env>` (app roles, `user_impersonation` scope, v2 tokens, assignment required) and `contentflow-web-<env>` (SPA, pre-authorized); assigns the deploying user `ContentFlow.Admin`; stores `ENTRA_*` values in the azd environment |
-| provision | Bicep | Creates or updates all resources (idempotent) |
+| provision | Bicep or Terraform | Creates or updates all resources (idempotent). Terraform runs `terraform init`, `plan` and `apply` |
 | postprovision | `entra_app_registrations.py postprovision` | Adds the web origin as SPA redirect URI and, with Container Apps authentication, `<web>/.auth/login/aad/callback` as a web redirect URI with ID token issuance |
 | deploy | azd | Builds the three images with ACR Tasks and updates the container apps |
 | postdeploy | [`finalize_deployment.py`](../infra/scripts/finalize_deployment.py) | On the first deployment the apps were created with a placeholder image, zero replicas and no probes; this runs `azd provision` once to apply replicas and health probes |
@@ -474,7 +525,7 @@ The workload requests a token for `api://<api-client-id>/.default`. Examples: [A
 | Model change | `azd env set AI_MODEL_*` then `azd provision` | See [AI model configuration](#ai-model-configuration) |
 | Rotate a pipeline secret | Add a new Key Vault secret version | Values are cached for at most 5 minutes |
 | Roll back | `azd deploy` from the previous commit, or activate the previous revision | Execution records are compatible across revisions |
-| Scale | Adjust replicas in `main.bicep` or the portal; worker processes via `NUM_*_WORKERS` | See [Operations](11-operations.md#scaling) |
+| Scale | `WORKER_MAX_REPLICAS`, `ZONE_REDUNDANT_MIN_REPLICAS`, or the replica settings in `main.bicep` / `apps.tf`; worker processes via `NUM_*_WORKERS` | See [Operations](11-operations.md#scaling) |
 
 > [!IMPORTANT]
 > Role assignments removed from the template are **not** removed from existing deployments by `azd provision`.
@@ -507,7 +558,12 @@ azd down --purge
 | AI Foundry account, App Configuration | Soft-deleted, then purged by `--purge` | — |
 | Key Vault with purge protection (default) | Soft-deleted for 90 days; can't be purged; the name stays reserved | Re-deploying the **same** environment name, resource group and region fails until the retention period ends. Use a new environment name, or set `KEY_VAULT_ENABLE_PURGE_PROTECTION=false` for short-lived environments |
 | Entra app registrations | **Not deleted** | `az ad app delete --id $(azd env get-value ENTRA_API_CLIENT_ID)` and the same for `ENTRA_WEB_CLIENT_ID` |
-| Existing hub peering / DNS links (private, existing hub) | Hub-side peering and links in other resource groups remain | Delete them in the hub and DNS resource groups |
+| Existing hub peering / DNS links (private, existing hub) | Bicep: hub-side peering and links in other resource groups remain. Terraform: removed by `terraform destroy` | Bicep: delete them in the hub and DNS resource groups |
+
+With **Terraform**, `azd down` runs `terraform destroy`: it removes everything Terraform created (including the hub-side
+peering and links to existing DNS zones), purges the AI Foundry account and the App Configuration store, and leaves a
+Key Vault with purge protection soft-deleted. Re-deploying the same environment **recovers** that vault instead of
+failing. The local state stays in `.azure/<env>/`; delete the environment folder when you no longer need it.
 
 ## Cost
 

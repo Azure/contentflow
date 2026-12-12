@@ -82,7 +82,7 @@ ContentFlow has three deployable services built on one Python library:
 | API | [`contentflow-api/`](../contentflow-api/) | FastAPI on Uvicorn, port 8090 | Entra token validation and roles; pipelines with revisions and approval; executor catalog; vaults; durable execution runner; execution status, events (SSE) and result artifacts; health |
 | Worker | [`contentflow-worker/`](../contentflow-worker/) | Python multiprocessing, health API on port 8099 | Source workers crawl vault inputs on a schedule and enqueue batches; processing workers dequeue and run the pipeline |
 | Web | [`contentflow-web/`](../contentflow-web/) | React 19, Vite 8, Tailwind 4, React Flow (`@xyflow/react`), served by nginx on port 8080 | Pipeline builder (canvas + YAML), templates, executions, vaults; MSAL sign-in; runtime `/config.js` |
-| Infrastructure | [`infra/`](../infra/) | Bicep + Azure Developer CLI hooks (Python) | Two deployment modes (`basic`, `private`), Entra app registrations, least-privilege RBAC, private networking, zone redundancy |
+| Infrastructure | [`infra/`](../infra/) | Bicep or Terraform + Azure Developer CLI hooks (Python) | Two deployment modes (`basic`, `private`), Entra app registrations, least-privilege RBAC, private networking, zone redundancy |
 
 Each service has its own Dockerfile and is deployed as a separate Container App. The API and worker images include
 the library (`pip install` of `contentflow-lib` at build time), so a library change ships when the API and worker
@@ -90,8 +90,10 @@ images are rebuilt (`azd deploy`).
 
 ## Azure resources
 
-All resources are created in one resource group by [`infra/bicep/main.bicep`](../infra/bicep/main.bicep). Names use a
-deterministic token (`uniqueString(resourceGroup, environmentName, location)`), shown as `<token>` below.
+All resources are created in one resource group by [`infra/bicep/main.bicep`](../infra/bicep/main.bicep) or the
+equivalent Terraform in [`infra/terraform`](../infra/terraform/). Names use a deterministic token, shown as `<token>`
+below (Bicep: `uniqueString(resourceGroup, environmentName, location)`; Terraform: a hash of the subscription, environment
+name and location).
 
 | Resource | Name | Purpose | Notes |
 |---|---|---|---|
@@ -353,7 +355,8 @@ Step-by-step options: [Deployment guide — Private mode](03-deployment-guide.md
 ## Configuration model
 
 Deployment-time settings are azd environment variables mapped to Bicep parameters
-([`main.parameters.json`](../infra/bicep/main.parameters.json)). Bicep turns them into container environment variables in
+([`main.parameters.json`](../infra/bicep/main.parameters.json)) or Terraform variables
+([`main.tfvars.json`](../infra/terraform/main.tfvars.json)). The template turns them into container environment variables in
 both modes. In basic mode the same values are also written to App Configuration (`contentflow.common.*`,
 `contentflow.api.*`, `contentflow.worker.*`); App Configuration values take precedence over environment variables, so
 operators can change them without a new revision. In private mode Azure Resource Manager can't write to the private
@@ -380,7 +383,7 @@ Queries and runbooks: [Operations](11-operations.md).
 | Backend | Python 3.12+ (images use 3.13), FastAPI, Uvicorn, Pydantic 2, PyJWT, azure-identity, azure-cosmos, azure-storage-blob/queue, azure-keyvault-secrets, azure-appconfiguration-provider, OpenTelemetry / Azure Monitor |
 | Document processing | PyMuPDF, python-docx, python-pptx, openpyxl, Azure AI Document Intelligence, Azure Content Understanding, Playwright (web scraping) |
 | Frontend | React 19, TypeScript 6, Vite 8, Tailwind CSS 4, shadcn/ui + Radix, React Flow (`@xyflow/react` 13), TanStack Query, Monaco editor, MSAL React |
-| Infrastructure | Bicep with Azure Verified Modules, Azure Developer CLI, Container Apps, Cosmos DB serverless, Storage, Key Vault, App Configuration, AI Foundry, Application Insights |
+| Infrastructure | Bicep with Azure Verified Modules or Terraform (azurerm, azapi), Azure Developer CLI, Container Apps, Cosmos DB serverless, Storage, Key Vault, App Configuration, AI Foundry, Application Insights |
 | Delivery | Azure Developer CLI (`azd`) with ACR Tasks remote builds; tests and dependency audits run locally ([Local development](13-local-development.md#tests)) |
 
 ## Repository structure
@@ -397,6 +400,7 @@ contentflow/
 ├── contentflow-web/           # React app: src/{pages,components,lib,data}, docker/ (nginx, runtime config)
 ├── infra/
 │   ├── bicep/                 # main.bicep, main.parameters.json, modules/ (incl. network/)
+│   ├── terraform/             # main.tf, network.tf, apps.tf, main.tfvars.json, modules/
 │   └── scripts/               # azd hooks: deployment_prereqs.py, entra_app_registrations.py, finalize_deployment.py
 ├── docs/                      # This documentation
 └── .github/                   # Copilot agent and skill for custom executors
