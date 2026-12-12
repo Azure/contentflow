@@ -38,9 +38,13 @@ resource "azurerm_storage_account" "this" {
   public_network_access           = var.public_network_access_enabled ? "Enabled" : "Disabled"
   tags                            = var.tags
 
-  network_rules {
-    default_action = var.public_network_access_enabled ? "Allow" : "Deny"
-    bypass         = ["AzureServices"]
+  # Private mode denies traffic that doesn't come through the private endpoints (basic mode keeps the default: allow)
+  dynamic "network_rules" {
+    for_each = var.public_network_access_enabled ? [] : [1]
+    content {
+      default_action = "Deny"
+      bypass         = ["AzureServices"]
+    }
   }
 
   blob_properties {

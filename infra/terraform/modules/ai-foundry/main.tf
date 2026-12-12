@@ -17,7 +17,7 @@ variable "model_deployments" {
 }
 
 variable "ai_user_principal_ids" {
-  description = "Principals granted Azure AI User, keyed by a static name"
+  description = "Principals granted Azure AI User (Foundry User), keyed by a static name"
   type        = map(string)
 }
 
@@ -124,12 +124,15 @@ resource "azurerm_cognitive_deployment" "cu_embedding" {
   depends_on = [azurerm_cognitive_deployment.chat, azurerm_cognitive_deployment.cu_completion]
 }
 
+data "azurerm_subscription" "current" {}
+
 resource "azurerm_role_assignment" "ai_user" {
-  for_each             = var.ai_user_principal_ids
-  scope                = azurerm_cognitive_account.this.id
-  role_definition_name = "Azure AI User"
-  principal_id         = each.value
-  principal_type       = "ServicePrincipal"
+  for_each = var.ai_user_principal_ids
+  scope    = azurerm_cognitive_account.this.id
+  # Azure AI User (displayed as Foundry User); referenced by ID because the display name has changed
+  role_definition_id = "${data.azurerm_subscription.current.id}/providers/Microsoft.Authorization/roleDefinitions/53ca6127-db72-4b80-b1b0-d745d6d5456d"
+  principal_id       = each.value
+  principal_type     = "ServicePrincipal"
 }
 
 resource "azurerm_private_endpoint" "this" {

@@ -1,6 +1,9 @@
 # One Container App (API, worker or web), with optional Container Apps authentication.
 # Before azd deploys the first application image, the app runs a placeholder image with no replicas and no health
 # probes (the placeholder listens on another port); the next provision applies them (see finalize_deployment.py).
+#
+# The app is an azapi resource whose body mirrors the Azure resource (and the Bicep template): azurerm can't represent a
+# queue scale rule that authenticates with a managed identity, so Terraform and Azure would otherwise disagree.
 
 terraform {
   required_providers {
@@ -10,7 +13,7 @@ terraform {
 
 variable "name" { type = string }
 variable "location" { type = string }
-variable "resource_group_name" { type = string }
+variable "resource_group_id" { type = string }
 variable "tags" { type = map(string) }
 variable "environment_id" { type = string }
 variable "registry_server" { type = string }
@@ -83,147 +86,111 @@ variable "auth_config" {
 
 locals {
   has_image = var.image != ""
-  # A plain HTTP concurrency rule when the app can scale and has no queue rule
-  http_scaling = var.queue_scale_rule == null && var.max_replicas > var.min_replicas
+
+  # Health probes target the application's endpoints, so they're only added once an application image runs
+  probe_settings = {
+    Startup   = { path = var.startup_probe_path, initialDelaySeconds = 5, periodSeconds = 5, failureThreshold = 30 }
+    Liveness  = { path = var.liveness_probe_path, initialDelaySeconds = 10, periodSeconds = 30, failureThreshold = 3 }
+    Readiness = { path = var.readiness_probe_path, initialDelaySeconds = 5, periodSeconds = 15, failureThreshold = 3 }
+  }
+  probes = [
+    for type, probe in local.probe_settings : {
+      type                = type
+      httpGet             = { path = probe.path, port = var.target_port }
+      initialDelaySeconds = probe.initialDelaySeconds
+      periodSeconds       = probe.periodSeconds
+      failureThreshold    = probe.failureThreshold
+    } if local.has_image && probe.path != ""
+  ]
+
+  # A queue rule, or an HTTP concurrency rule when the app can scale out
+  queue_rules = var.queue_scale_rule == null ? [] : [{
+    name = "vault-task-queue"
+    azureQueue = {
+      accountName = var.queue_scale_rule.account_name
+      queueName   = var.queue_scale_rule.queue_name
+      queueLength = var.queue_scale_rule.queue_length
+      identity    = var.identity_id
+    }
+  }]
+  http_rules = var.queue_scale_rule == null && var.max_replicas > var.min_replicas ? [{
+    name = "http-scaler"
+    http = { metadata = { concurrentRequests = "10" } }
+  }] : []
+
+  cors_policy = length(var.cors_allowed_origins) == 0 ? {} : {
+    corsPolicy = {
+      allowedOrigins   = var.cors_allowed_origins
+      allowedMethods   = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+      allowedHeaders   = ["authorization", "content-type", "idempotency-key", "x-request-id"]
+      exposeHeaders    = ["location", "retry-after", "x-correlation-id"]
+      maxAge           = 600
+      allowCredentials = false
+    }
+  }
 }
 
-resource "azurerm_container_app" "this" {
-  name                         = var.name
-  resource_group_name          = var.resource_group_name
-  container_app_environment_id = var.environment_id
-  revision_mode                = "Single"
-  workload_profile_name        = "Consumption"
-  tags                         = var.tags
+resource "azapi_resource" "app" {
+  type      = "Microsoft.App/containerApps@2025-01-01"
+  name      = var.name
+  parent_id = var.resource_group_id
+  location  = var.location
+  tags      = var.tags
 
   identity {
     type         = "UserAssigned"
     identity_ids = [var.identity_id]
   }
 
-  registry {
-    server   = var.registry_server
-    identity = var.identity_id
-  }
-
-  ingress {
-    external_enabled           = var.external_ingress
-    target_port                = var.target_port
-    transport                  = "auto"
-    allow_insecure_connections = false
-
-    traffic_weight {
-      latest_revision = true
-      percentage      = 100
-    }
-
-    dynamic "cors" {
-      for_each = length(var.cors_allowed_origins) > 0 ? [1] : []
-      content {
-        allowed_origins           = var.cors_allowed_origins
-        allowed_methods           = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
-        allowed_headers           = ["authorization", "content-type", "idempotency-key", "x-request-id"]
-        exposed_headers           = ["location", "retry-after", "x-correlation-id"]
-        max_age_in_seconds        = 600
-        allow_credentials_enabled = false
+  body = {
+    properties = {
+      environmentId       = var.environment_id
+      workloadProfileName = "Consumption"
+      configuration = {
+        activeRevisionsMode = "Single"
+        ingress = merge({
+          external      = var.external_ingress
+          targetPort    = var.target_port
+          transport     = "auto"
+          allowInsecure = false
+          traffic       = [{ latestRevision = true, weight = 100 }]
+        }, local.cors_policy)
+        registries = [{ server = var.registry_server, identity = var.identity_id }]
       }
-    }
-  }
-
-  template {
-    # No replicas until an application image is deployed: the placeholder can't pass activation on the app's port
-    min_replicas                     = local.has_image ? var.min_replicas : 0
-    max_replicas                     = var.max_replicas
-    termination_grace_period_seconds = var.termination_grace_period_seconds
-
-    container {
-      name   = var.name
-      image  = local.has_image ? var.image : var.placeholder_image
-      cpu    = var.cpu
-      memory = var.memory
-
-      dynamic "env" {
-        for_each = var.env
-        content {
-          name  = env.key
-          value = env.value
+      template = {
+        terminationGracePeriodSeconds = var.termination_grace_period_seconds
+        containers = [{
+          name      = var.name
+          image     = local.has_image ? var.image : var.placeholder_image
+          resources = { cpu = var.cpu, memory = var.memory }
+          env       = [for key, value in var.env : { name = key, value = value }]
+          probes    = local.probes
+        }]
+        scale = {
+          # No replicas until an application image is deployed: the placeholder can't pass activation on the app's port
+          minReplicas = local.has_image ? var.min_replicas : 0
+          maxReplicas = var.max_replicas
+          rules       = concat(local.queue_rules, local.http_rules)
         }
-      }
-
-      # Health probes target the application's endpoints, so they're only added once an application image runs
-      dynamic "startup_probe" {
-        for_each = local.has_image && var.startup_probe_path != "" ? [1] : []
-        content {
-          transport               = "HTTP"
-          path                    = var.startup_probe_path
-          port                    = var.target_port
-          initial_delay           = 5
-          interval_seconds        = 15
-          failure_count_threshold = 10
-        }
-      }
-
-      dynamic "liveness_probe" {
-        for_each = local.has_image && var.liveness_probe_path != "" ? [1] : []
-        content {
-          transport               = "HTTP"
-          path                    = var.liveness_probe_path
-          port                    = var.target_port
-          initial_delay           = 10
-          interval_seconds        = 30
-          failure_count_threshold = 3
-        }
-      }
-
-      dynamic "readiness_probe" {
-        for_each = local.has_image && var.readiness_probe_path != "" ? [1] : []
-        content {
-          transport               = "HTTP"
-          path                    = var.readiness_probe_path
-          port                    = var.target_port
-          initial_delay           = 5
-          interval_seconds        = 15
-          failure_count_threshold = 3
-        }
-      }
-    }
-
-    dynamic "custom_scale_rule" {
-      for_each = var.queue_scale_rule == null ? [] : [var.queue_scale_rule]
-      content {
-        name             = "vault-task-queue"
-        custom_rule_type = "azure-queue"
-        identity_id      = var.identity_id
-        metadata = {
-          accountName = custom_scale_rule.value.account_name
-          queueName   = custom_scale_rule.value.queue_name
-          queueLength = tostring(custom_scale_rule.value.queue_length)
-        }
-      }
-    }
-
-    dynamic "http_scale_rule" {
-      for_each = local.http_scaling ? [1] : []
-      content {
-        name                = "http-scaler"
-        concurrent_requests = "10"
       }
     }
   }
+
+  response_export_values = ["properties.configuration.ingress.fqdn"]
 }
 
-# azurerm has no resource for Container Apps authentication settings
 resource "azapi_resource" "auth" {
   count     = var.auth_config == null ? 0 : 1
   type      = "Microsoft.App/containerApps/authConfigs@2025-01-01"
   name      = "current"
-  parent_id = azurerm_container_app.this.id
+  parent_id = azapi_resource.app.id
   body      = { properties = var.auth_config }
 }
 
 output "id" {
-  value = azurerm_container_app.this.id
+  value = azapi_resource.app.id
 }
 
 output "fqdn" {
-  value = azurerm_container_app.this.ingress[0].fqdn
+  value = azapi_resource.app.output.properties.configuration.ingress.fqdn
 }

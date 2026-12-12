@@ -161,16 +161,16 @@ locals {
 # The apps start after the registry roles and, in private mode, after the private endpoints and the environment's
 # private DNS (the registry and the dependencies are only reachable through their private endpoints)
 module "api" {
-  source              = "./modules/container-app"
-  name                = local.names.api
-  location            = var.location
-  resource_group_name = azurerm_resource_group.main.name
-  tags                = merge(local.tags, { azd-service-name = "api" })
-  environment_id      = module.container_apps_environment.id
-  registry_server     = module.container_registry.login_server
-  identity_id         = azurerm_user_assigned_identity.workload.id
-  image               = var.api_image_name
-  target_port         = 8090
+  source            = "./modules/container-app"
+  name              = local.names.api
+  location          = var.location
+  resource_group_id = azurerm_resource_group.main.id
+  tags              = merge(local.tags, { azd-service-name = "api" })
+  environment_id    = module.container_apps_environment.id
+  registry_server   = module.container_registry.login_server
+  identity_id       = azurerm_user_assigned_identity.workload.id
+  image             = var.api_image_name
+  target_port       = 8090
   # Browser clients call the API directly; in private mode the environment itself is internal
   external_ingress     = true
   cors_allowed_origins = local.api_cors_origins
@@ -190,17 +190,17 @@ module "api" {
 }
 
 module "worker" {
-  count               = local.is_full_profile ? 1 : 0
-  source              = "./modules/container-app"
-  name                = local.names.worker
-  location            = var.location
-  resource_group_name = azurerm_resource_group.main.name
-  tags                = merge(local.tags, { azd-service-name = "worker" })
-  environment_id      = module.container_apps_environment.id
-  registry_server     = module.container_registry.login_server
-  identity_id         = azurerm_user_assigned_identity.workload.id
-  image               = var.worker_image_name
-  target_port         = 8099
+  count             = local.is_full_profile ? 1 : 0
+  source            = "./modules/container-app"
+  name              = local.names.worker
+  location          = var.location
+  resource_group_id = azurerm_resource_group.main.id
+  tags              = merge(local.tags, { azd-service-name = "worker" })
+  environment_id    = module.container_apps_environment.id
+  registry_server   = module.container_registry.login_server
+  identity_id       = azurerm_user_assigned_identity.workload.id
+  image             = var.worker_image_name
+  target_port       = 8099
   # Health and status endpoints are only reachable inside the Container Apps environment
   external_ingress                 = false
   liveness_probe_path              = "/health"
@@ -228,7 +228,7 @@ module "web" {
   source               = "./modules/container-app"
   name                 = local.names.web
   location             = var.location
-  resource_group_name  = azurerm_resource_group.main.name
+  resource_group_id    = azurerm_resource_group.main.id
   tags                 = merge(local.tags, { azd-service-name = "web" })
   environment_id       = module.container_apps_environment.id
   registry_server      = module.container_registry.login_server
