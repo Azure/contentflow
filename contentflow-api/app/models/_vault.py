@@ -15,7 +15,10 @@ class Vault(CosmosBaseModel):
     tags: List[str] = Field(default_factory=list, description="Tags for categorization")
     save_execution_output: Optional[bool] = Field(default=False, description="Whether to save execution output in cosmos db")
     # Metadata
-    created_by: Optional[str] = Field(default=None, description="User who created the vault")
+    created_by: Optional[str] = Field(default=None, description="Object id of the caller who created the vault")
+    created_by_name: Optional[str] = Field(default=None, description="Display name of the caller who created the vault")
+    updated_by: Optional[str] = Field(default=None, description="Object id of the caller who last updated the vault")
+    updated_by_name: Optional[str] = Field(default=None, description="Display name of the caller who last updated the vault")
     enabled: bool = Field(default=True, description="Whether the vault is enabled")
     
 
@@ -23,7 +26,7 @@ class VaultCreateRequest(BaseModel):
     """Request model for creating a vault"""
     name: str = Field(..., min_length=1, max_length=100, description="Vault name")
     description: Optional[str] = Field(default="", max_length=500, description="Vault description")
-    pipeline_id: str = Field(..., description="Pipeline ID to use for processing")
+    pipeline_id: str = Field(..., min_length=1, max_length=255, description="Pipeline ID to use for processing")
     save_execution_output: Optional[bool] = Field(default=False, description="Whether to save execution output in cosmos db")
     tags: List[str] = Field(default_factory=list, description="Tags for categorization")
     enabled: Optional[bool] = Field(default=True, description="Whether the vault is enabled")
@@ -43,8 +46,13 @@ class VaultExecution(CosmosBaseModel):
     pipeline_id: str = Field(..., description="ID of the pipeline used for execution")
     pipeline_name: str = Field(..., description="Name of the pipeline used for execution")
     vault_id: str = Field(..., description="ID of the vault being executed")
-    status: Literal["pending", "running", "completed", "failed"] = Field(..., description="Execution status")
+    status: Literal["pending", "running", "completed", "failed", "skipped"] = Field(..., description="Execution status")
     status_message: Optional[str] = Field(default=None, description="Detailed status message")
+    skip_reason: Optional[str] = Field(default=None, description="Why the worker skipped the vault (status 'skipped')")
+    occurrences: Optional[int] = Field(default=None, description="Times the same skip condition was observed")
+    last_checked_at: Optional[str] = Field(default=None, description="Last time the skip condition was observed")
+    pipeline_revision: Optional[int] = Field(default=None, description="Pipeline revision the worker ran (the approved revision when approval is required)")
+    subpipeline_revisions: Optional[Dict[str, int]] = Field(default=None, description="Revision of each saved pipeline referenced as a sub-pipeline, by pipeline ID")
     task_id: Optional[str] = Field(default=None, description="ID of the associated processing task")
     source_worker_id: Optional[str] = Field(default=None, description="ID of the source worker that handled the execution")
     processing_worker_id: Optional[str] = Field(default=None, description="ID of the processing worker that handled the execution")

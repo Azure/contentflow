@@ -126,10 +126,14 @@ class WorkerEngine:
         # Signal all workers to stop
         self.stop_event.set()
         
+        # In-flight batches get SHUTDOWN_GRACE_SECONDS to finish before they are cancelled and
+        # released back to the queue; allow time for that bookkeeping before terminating.
+        join_timeout = max(30, self.settings.SHUTDOWN_GRACE_SECONDS + 20)
+        
         # Wait for processing workers to finish
         logger.info("Waiting for processing workers to stop...")
         for worker in self.processing_workers:
-            worker.join(timeout=30)
+            worker.join(timeout=join_timeout)
             if worker.is_alive():
                 logger.warning(f"Worker {worker.name} did not stop gracefully, terminating...")
                 worker.terminate()
@@ -140,7 +144,7 @@ class WorkerEngine:
         # Wait for source workers to finish
         logger.info("Waiting for source workers to stop...")
         for worker in self.source_workers:
-            worker.join(timeout=30)
+            worker.join(timeout=join_timeout)
             if worker.is_alive():
                 logger.warning(f"Worker {worker.name} did not stop gracefully, terminating...")
                 worker.terminate()

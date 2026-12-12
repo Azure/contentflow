@@ -6,23 +6,23 @@ import { Network, Maximize2, Download, Plus, Edit, Trash2, Link as LinkIcon, Zoo
 import { NodeEditDialog } from "@/components/knowledge/NodeEditDialog";
 import { EdgeEditDialog } from "@/components/knowledge/EdgeEditDialog";
 import { toast } from "sonner";
-import ReactFlow, {
-  Node as FlowNode,
-  Edge as FlowEdge,
+import {
+  ReactFlow,
+  type Node as FlowNode,
+  type Edge as FlowEdge,
   Controls,
   Background,
   BackgroundVariant,
   useNodesState,
   useEdgesState,
   addEdge,
-  Connection,
+  type Connection,
   MarkerType,
   Panel,
-  NodeMouseHandler,
-  EdgeMouseHandler,
+  type NodeMouseHandler,
+  type EdgeMouseHandler,
   MiniMap,
-} from "reactflow";
-import "reactflow/dist/style.css";
+} from "@xyflow/react";
 import { knowledgeGraphTemplates, getNodeColor, NodeData, EdgeData } from "@/data/knowledgeGraphData";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -54,13 +54,13 @@ export const KnowledgeGraph = () => {
     [setEdges]
   );
 
-  const handleNodeClick: NodeMouseHandler = useCallback((event, node) => {
-    setSelectedNode(node as FlowNode<NodeData>);
+  const handleNodeClick: NodeMouseHandler<FlowNode<NodeData>> = useCallback((event, node) => {
+    setSelectedNode(node);
     setSelectedEdge(null);
   }, []);
 
-  const handleEdgeClick: EdgeMouseHandler = useCallback((event, edge) => {
-    setSelectedEdge(edge as FlowEdge<EdgeData>);
+  const handleEdgeClick: EdgeMouseHandler<FlowEdge<EdgeData>> = useCallback((event, edge) => {
+    setSelectedEdge(edge);
     setSelectedNode(null);
   }, []);
 
@@ -162,10 +162,22 @@ export const KnowledgeGraph = () => {
   return (
     <>
       <div className="container mx-auto px-6 py-12">
+        <div
+          role="note"
+          className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          data-testid="knowledge-graph-preview-banner"
+        >
+          <strong>Preview with sample data.</strong> This explorer shows built-in example graphs. It is not connected
+          to your pipelines, vaults or storage, and edits stay in this browser tab. Use the knowledge graph executors to
+          build graphs from your documents; their results appear in each execution's Result tab.
+        </div>
         <div className="mb-8">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h1 className="font-display text-4xl font-bold mb-2 text-foreground">Knowledge Graph</h1>
+              <h1 className="font-display text-4xl font-bold mb-2 text-foreground flex items-center gap-3">
+                Knowledge Graph
+                <Badge variant="outline" className="text-xs">Preview</Badge>
+              </h1>
               <p className="text-muted-foreground">{selectedTemplate.description}</p>
             </div>
             <div className="min-w-[280px]">
@@ -237,8 +249,8 @@ export const KnowledgeGraph = () => {
             >
               <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
               <Controls />
-              <MiniMap
-                nodeColor={(node) => getNodeColor((node.data as NodeData).type)}
+              <MiniMap<FlowNode<NodeData>>
+                nodeColor={(node) => getNodeColor(node.data.type)}
                 nodeStrokeWidth={3}
                 zoomable
                 pannable

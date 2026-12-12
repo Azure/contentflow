@@ -280,7 +280,7 @@ class KnowledgeGraphWriterExecutor(ParallelExecutor):
             Content with write statistics
         """
         try:
-            logger.info(f"Writing knowledge graph for content: {content.content_id}")
+            logger.info(f"Writing knowledge graph for content: {content.id.canonical_id}")
             
             # Get extracted entities
             kg_data = content.summary_data.get(self.input_field, {})
@@ -288,7 +288,7 @@ class KnowledgeGraphWriterExecutor(ParallelExecutor):
             if not kg_data or not isinstance(kg_data, dict):
                 logger.warning(
                     f"No knowledge graph data found in field '{self.input_field}' "
-                    f"for content {content.content_id}"
+                    f"for content {content.id.canonical_id}"
                 )
                 content.summary_data[self.output_field] = {
                     "entities_written": 0,
@@ -301,7 +301,7 @@ class KnowledgeGraphWriterExecutor(ParallelExecutor):
             relationships = kg_data.get("relationships", [])
             
             if not entities:
-                logger.info(f"No entities to write for content {content.content_id}")
+                logger.info(f"No entities to write for content {content.id.canonical_id}")
                 content.summary_data[self.output_field] = {
                     "entities_written": 0,
                     "relationships_written": 0
@@ -337,7 +337,7 @@ class KnowledgeGraphWriterExecutor(ParallelExecutor):
             content.summary_data[self.output_field] = stats
             
             logger.info(
-                f"Knowledge graph write completed for {content.content_id}: "
+                f"Knowledge graph write completed for {content.id.canonical_id}: "
                 f"{entities_written}/{len(entities)} entities, "
                 f"{relationships_written}/{len(relationships)} relationships"
             )
@@ -345,7 +345,7 @@ class KnowledgeGraphWriterExecutor(ParallelExecutor):
             return content
             
         except Exception as e:
-            logger.error(f"Error writing knowledge graph for content {content.content_id}: {e}")
+            logger.error(f"Error writing knowledge graph for content {content.id.canonical_id}: {e}")
             if self.fail_on_error:
                 raise
             

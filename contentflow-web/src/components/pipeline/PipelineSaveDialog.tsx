@@ -20,9 +20,7 @@ export interface PipelineSaveDialogDataProps {
   tags?: string[];
   version?: string;
   enabled?: boolean;
-  retry_delay?: number;
   timeout?: number;
-  retries?: number;
 }
 
 interface PipelineSaveDialogProps {
@@ -30,6 +28,9 @@ interface PipelineSaveDialogProps {
   onOpenChange: (open: boolean) => void;
   onSave: (data: PipelineSaveDialogDataProps) => void;
   pipeline?: Pipeline;
+  /** Pre-filled name and description for a pipeline that isn't saved yet (e.g. from a template). */
+  defaultName?: string;
+  defaultDescription?: string;
 }
 
 export const PipelineSaveDialog = ({
@@ -37,15 +38,15 @@ export const PipelineSaveDialog = ({
   onOpenChange,
   onSave,
   pipeline,
+  defaultName,
+  defaultDescription,
 }: PipelineSaveDialogProps) => {
-  const [name, setName] = useState(pipeline?.name || "");
-  const [description, setDescription] = useState(pipeline?.description || "");
+  const [name, setName] = useState(pipeline?.name || defaultName || "");
+  const [description, setDescription] = useState(pipeline?.description || defaultDescription || "");
   const [tags, setTags] = useState<string>((pipeline?.tags || []).join(", "));
   const [version, setVersion] = useState(pipeline?.version || "");
   const [enabled, setEnabled] = useState(pipeline?.enabled ?? true);
-  const [retryDelay, setRetryDelay] = useState((pipeline?.retry_delay ?? 0).toString());
-  const [timeout, setTimeout] = useState((pipeline?.timeout ?? 300).toString());
-  const [retries, setRetries] = useState((pipeline?.retries ?? 0).toString());
+  const [timeout, setTimeout] = useState((pipeline?.timeout ?? 600).toString());
 
   // Track previous open state to detect when dialog opens
   const [prevOpen, setPrevOpen] = useState(open);
@@ -53,17 +54,15 @@ export const PipelineSaveDialog = ({
   useEffect(() => {
     // Only reset form when dialog transitions from closed to open
     if (open && !prevOpen) {
-      setName(pipeline?.name || "");
-      setDescription(pipeline?.description || "");
+      setName(pipeline?.name || defaultName || "");
+      setDescription(pipeline?.description || defaultDescription || "");
       setTags((pipeline?.tags || []).join(", "));
       setVersion(pipeline?.version || "");
       setEnabled(pipeline?.enabled ?? true);
-      setRetryDelay((pipeline?.retry_delay ?? 0).toString());
-      setTimeout((pipeline?.timeout ?? 300).toString());
-      setRetries((pipeline?.retries ?? 0).toString());
+      setTimeout((pipeline?.timeout ?? 600).toString());
     }
     setPrevOpen(open);
-  }, [open, pipeline]);
+  }, [open, pipeline, defaultName, defaultDescription]);
 
   const handleSave = () => {
     if (name.trim()) {
@@ -78,9 +77,7 @@ export const PipelineSaveDialog = ({
         tags: tagsArray.length > 0 ? tagsArray : undefined,
         version: version.trim() || undefined,
         enabled,
-        retry_delay: retryDelay ? parseInt(retryDelay, 10) : undefined,
         timeout: timeout ? parseInt(timeout, 10) : undefined,
-        retries: retries ? parseInt(retries, 10) : undefined,
       });
       onOpenChange(false);
     }
@@ -129,14 +126,34 @@ export const PipelineSaveDialog = ({
             />
           </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="pipeline-version">Version</Label>
-            <Input
-              id="pipeline-version"
-              value={version}
-              onChange={(e) => setVersion(e.target.value)}
-              placeholder="e.g., 1.0.0"
-            />
+          <div className="grid grid-cols-2 gap-4">
+            <div className="grid gap-2">
+              <Label htmlFor="pipeline-version">Version label</Label>
+              <Input
+                id="pipeline-version"
+                value={version}
+                onChange={(e) => setVersion(e.target.value)}
+                placeholder="e.g., 1.2.0"
+                maxLength={50}
+              />
+              <p className="text-xs text-muted-foreground">
+                Free text for your release notes. The revision number is assigned on save.
+              </p>
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="pipeline-timeout">Timeout (s)</Label>
+              <Input
+                id="pipeline-timeout"
+                type="number"
+                min="1"
+                max="86400"
+                value={timeout}
+                onChange={(e) => setTimeout(e.target.value)}
+                placeholder="600"
+              />
+              <p className="text-xs text-muted-foreground">An execution running longer fails.</p>
+            </div>
           </div>
 
           <div className="flex items-center justify-between">
@@ -153,43 +170,6 @@ export const PipelineSaveDialog = ({
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-4">
-            <div className="grid gap-2">
-              <Label htmlFor="pipeline-retries">Retries</Label>
-              <Input
-                id="pipeline-retries"
-                type="number"
-                min="0"
-                value={retries}
-                onChange={(e) => setRetries(e.target.value)}
-                placeholder="0"
-              />
-            </div>
-
-            <div className="grid gap-2">
-              <Label htmlFor="pipeline-retry-delay">Retry Delay (s)</Label>
-              <Input
-                id="pipeline-retry-delay"
-                type="number"
-                min="0"
-                value={retryDelay}
-                onChange={(e) => setRetryDelay(e.target.value)}
-                placeholder="0"
-              />
-            </div>
-
-            <div className="grid gap-2">
-              <Label htmlFor="pipeline-timeout">Timeout (s)</Label>
-              <Input
-                id="pipeline-timeout"
-                type="number"
-                min="0"
-                value={timeout}
-                onChange={(e) => setTimeout(e.target.value)}
-                placeholder="300"
-              />
-            </div>
-          </div>
         </div>
 
         <DialogFooter>

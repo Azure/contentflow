@@ -44,7 +44,7 @@ class FieldMapperExecutor(ParallelExecutor):
           Default: None (disabled)
         
         - copy_mode (str): How to handle source fields after mapping
-          Default: "move"
+          Default: "copy" (same as the executor catalog)
           Options:
             - "move": Delete source field after copying to target
             - "copy": Keep source field, create copy at target
@@ -226,31 +226,14 @@ class FieldMapperExecutor(ParallelExecutor):
         # Field mapping configuration
         import json
         
-        self.mappings = self.get_setting("mappings", default="")
-        if self.mappings and not isinstance(self.mappings, str):
-            raise ValueError(f"{self.id}: 'mappings' must be a JSON string of source -> target field paths")
-        try:
-            self.mappings = json.loads(self.mappings) if self.mappings else {}
-        except json.JSONDecodeError as e:
-            raise ValueError(f"{self.id}: Invalid JSON for 'mappings': {e}")
+        # Each mapping setting is a YAML mapping or JSON text
+        self.mappings = self.get_json_setting("mappings") or {}
         
         # Source ID mappings for mapping content.id to data fields
-        self.source_id_mappings = self.get_setting("source_id_mappings", default="")
-        if self.source_id_mappings and not isinstance(self.source_id_mappings, str):
-            raise ValueError(f"{self.id}: 'source_id_mappings' must be a JSON string")
-        try:
-            self.source_id_mappings = json.loads(self.source_id_mappings) if self.source_id_mappings else {}
-        except json.JSONDecodeError as e:
-            raise ValueError(f"{self.id}: Invalid JSON for 'source_id_mappings': {e}")
+        self.source_id_mappings = self.get_json_setting("source_id_mappings") or {}
         
         # Object mappings for multi-source combinations
-        self.object_mappings = self.get_setting("object_mappings", default="")
-        if self.object_mappings and not isinstance(self.object_mappings, str):
-            raise ValueError(f"{self.id}: 'object_mappings' must be a JSON string")
-        try:
-            self.object_mappings = json.loads(self.object_mappings) if self.object_mappings else {}
-        except json.JSONDecodeError as e:
-            raise ValueError(f"{self.id}: Invalid JSON for 'object_mappings': {e}")
+        self.object_mappings = self.get_json_setting("object_mappings") or {}
         
         # Validate that at least one mapping type is provided
         if not self.mappings and not self.object_mappings and not self.source_id_mappings:
@@ -265,7 +248,7 @@ class FieldMapperExecutor(ParallelExecutor):
         if self.list_handling not in ["first", "merge", "concatenate", "all"]:
             raise ValueError(f"{self.id}: 'list_handling' must be 'first', 'merge', 'concatenate', or 'all'")
         
-        self.join_separator = self.get_setting("join_separator", default="\n")
+        self.join_separator = self.get_setting("join_separator", default="\n", strip=False, unescape=True)
         self.merge_deduplicate = self.get_setting("merge_deduplicate", default=False)
         self.merge_filter_empty = self.get_setting("merge_filter_empty", default=True)
         
@@ -277,7 +260,7 @@ class FieldMapperExecutor(ParallelExecutor):
             )
         
         # Additional configuration
-        self.copy_mode = self.get_setting("copy_mode", default="move")
+        self.copy_mode = self.get_setting("copy_mode", default="copy")
         if self.copy_mode not in ["move", "copy"]:
             raise ValueError(f"{self.id}: 'copy_mode' must be 'move' or 'copy'")
         

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useMemo } from "react";
 import Editor from "@monaco-editor/react";
+import "@/lib/monacoSetup";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -19,22 +20,13 @@ export const PipelineYamlEditor = ({
   onApply,
   hasChanges,
 }: PipelineYamlEditorProps) => {
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const editorRef = useRef<any>(null);
-
-  // Validate YAML on change
-  useEffect(() => {
+  const validationError = useMemo(() => {
     const { isValid, error } = validateYaml(value);
-    setValidationError(isValid ? null : error || "Invalid YAML");
+    return isValid ? null : error || "Invalid YAML";
   }, [value]);
 
-  const handleEditorDidMount = (editor: any) => {
-    editorRef.current = editor;
-  };
-
   const handleApply = () => {
-    const { isValid } = validateYaml(value);
-    if (isValid) {
+    if (!validationError) {
       onApply();
     }
   };
@@ -61,14 +53,13 @@ export const PipelineYamlEditor = ({
         </Alert>
       )}
 
-      {/* Monaco Editor */}
-      <Card className="flex-1 overflow-hidden">
+      {/* Monaco Editor (bundled locally, see lib/monacoSetup.ts) */}
+      <Card className="flex-1 overflow-hidden" data-testid="yaml-editor">
         <Editor
           height="100%"
           defaultLanguage="yaml"
           value={value}
-          onChange={(value) => onChange(value || "")}
-          onMount={handleEditorDidMount}
+          onChange={(next) => onChange(next || "")}
           theme="vs-dark"
           options={{
             minimap: { enabled: false },

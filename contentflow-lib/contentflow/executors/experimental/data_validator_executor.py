@@ -10,14 +10,7 @@ from typing import Dict, Any, Optional, List, Union
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
-try:
-    from agent_framework.azure import AzureOpenAIResponsesClient
-    from agent_framework import ChatAgent
-except ImportError:
-    raise ImportError(
-        "agent-framework and azure-identity are required for AI-powered validation. "
-        "Install them with: pip install agent-framework azure-identity"
-    )
+from ._compat import AzureOpenAIResponsesClient, ChatAgent
 
 from ...utils.credential_provider import get_azure_credential
 from .. import ParallelExecutor

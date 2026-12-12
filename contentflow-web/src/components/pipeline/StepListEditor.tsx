@@ -27,8 +27,12 @@ import type { ExecutorWithUI } from "@/lib/executorUiMapper";
 export interface StepDefinition {
   id: string;
   type: string;
-  settings?: Record<string, any>;
+  settings?: Record<string, unknown>;
 }
+
+/** Text shown in an input for a setting value. */
+const asText = (value: unknown): string =>
+  value === undefined || value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
 
 interface StepListEditorProps {
   steps: StepDefinition[];
@@ -59,8 +63,8 @@ function StepSettingField({
 }: {
   settingKey: string;
   setting: ExecutorSetting;
-  value: any;
-  onChange: (key: string, value: any) => void;
+  value: unknown;
+  onChange: (key: string, value: unknown) => void;
 }) {
   const fieldId = `step-field-${settingKey}`;
 
@@ -101,7 +105,7 @@ function StepSettingField({
         <div className="space-y-0.5">
           {labelEl}
           <Select
-            value={value?.toString() || ""}
+            value={asText(value)}
             onValueChange={(val) => onChange(settingKey, val)}
           >
             <SelectTrigger className="h-8 text-sm">
@@ -125,9 +129,9 @@ function StepSettingField({
           <Input
             id={fieldId}
             type="number"
-            value={value ?? ""}
+            value={asText(value)}
             onChange={(e) =>
-              onChange(settingKey, e.target.value ? Number(e.target.value) : "")
+              onChange(settingKey, e.target.value.trim() === "" ? undefined : Number(e.target.value))
             }
             min={setting.min}
             max={setting.max ?? undefined}
@@ -144,7 +148,7 @@ function StepSettingField({
           {labelEl}
           <Textarea
             id={fieldId}
-            value={value || ""}
+            value={asText(value)}
             onChange={(e) => onChange(settingKey, e.target.value)}
             placeholder={setting.placeholder || setting.description}
             rows={2}
@@ -160,7 +164,7 @@ function StepSettingField({
           {labelEl}
           <Input
             id={fieldId}
-            value={value || ""}
+            value={asText(value)}
             onChange={(e) => onChange(settingKey, e.target.value)}
             placeholder={setting.placeholder || setting.description}
             className="h-8 text-sm"
@@ -187,7 +191,7 @@ function StepCard({
   const settingsSchema = executorDef?.settings_schema;
   const hasSettings = settingsSchema && Object.keys(settingsSchema).length > 0;
 
-  const handleSettingChange = (key: string, value: any) => {
+  const handleSettingChange = (key: string, value: unknown) => {
     const newSettings = { ...step.settings, [key]: value };
     onUpdate(index, { ...step, settings: newSettings });
   };
@@ -201,19 +205,19 @@ function StepCard({
       <Collapsible open={expanded} onOpenChange={setExpanded}>
         <div className="flex items-center gap-2 p-3">
           {/* Grip / index */}
-          <div className="flex-shrink-0 text-muted-foreground">
+          <div className="shrink-0 text-muted-foreground">
             <GripVertical className="w-4 h-4" />
           </div>
 
           {/* Step number */}
-          <Badge variant="outline" className="text-xs font-mono flex-shrink-0">
+          <Badge variant="outline" className="text-xs font-mono shrink-0">
             {index + 1}
           </Badge>
 
           {/* Icon from executor */}
           {executorDef && (
             <div
-              className={`${executorDef.color} text-white p-1 rounded flex-shrink-0`}
+              className={`${executorDef.color} text-white p-1 rounded shrink-0`}
             >
               {executorDef.icon}
             </div>
@@ -228,7 +232,7 @@ function StepCard({
           </div>
 
           {/* Reorder buttons */}
-          <div className="flex items-center gap-0.5 flex-shrink-0">
+          <div className="flex items-center gap-0.5 shrink-0">
             <Button
               variant="ghost"
               size="icon"
@@ -259,7 +263,7 @@ function StepCard({
           <Button
             variant="ghost"
             size="icon"
-            className="h-6 w-6 text-destructive hover:text-destructive flex-shrink-0"
+            className="h-6 w-6 text-destructive hover:text-destructive shrink-0"
             onClick={(e) => {
               e.stopPropagation();
               onRemove(index);
@@ -270,7 +274,7 @@ function StepCard({
 
           {/* Expand toggle */}
           <CollapsibleTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-6 w-6 flex-shrink-0">
+            <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0">
               {expanded ? (
                 <ChevronDown className="h-3 w-3" />
               ) : (
@@ -415,7 +419,7 @@ function AddStepPalette({
                   className="w-full justify-start gap-2 h-auto py-1.5 px-2 text-left"
                   onClick={() => onAdd(ex)}
                 >
-                  <div className={`${ex.color} text-white p-0.5 rounded flex-shrink-0`}>
+                  <div className={`${ex.color} text-white p-0.5 rounded shrink-0`}>
                     {ex.icon}
                   </div>
                   <span className="text-xs flex-1 truncate">{ex.name}</span>

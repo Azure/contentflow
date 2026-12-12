@@ -11,7 +11,7 @@ executor_catalog:
     class_name: AzureBlobInputDiscoveryExecutor
     tags: [input, discovery, azure, blob, storage, source]
     category: "input"
-    version: "1.0"
+    version: "1.2"
     
     # Settings schema for validation and UI generation
     settings_schema:
@@ -28,7 +28,7 @@ executor_catalog:
         type: string
         title: "Condition"
         description: "Condition to evaluate for each content item to determine if it should be processed"
-        placeholder: "Enter condition - example: metadata['type'] == \"invoice\""
+        placeholder: "Enter condition - example: id.filename ends_with '.pdf'"
         required: false
         default: null
         ui_component: "textarea"
@@ -113,9 +113,9 @@ executor_catalog:
         ui_component: "input"
 
       file_extensions:
-        type: string
+        type: array
         title: "File Extensions"
-        description: "File extensions to include as a comma-separated list (e.g., '.pdf,.docx,.txt'). Empty means all files."
+        description: "File extensions to include, as a list or comma-separated text (e.g., '.pdf,.docx,.txt'); case-insensitive, spaces ignored. Empty means all files."
         placeholder: ".pdf,.docx,.txt"
         required: false
         default: null
@@ -133,7 +133,7 @@ executor_catalog:
       max_results:
         type: integer
         title: "Max Results"
-        description: "Maximum number of blobs to return (0 = unlimited)"
+        description: "Maximum number of blobs to return after filtering and sorting (0 = unlimited)"
         required: false
         default: 0
         min: 0
@@ -159,7 +159,7 @@ executor_catalog:
       sort_by:
         type: string
         title: "Sort By"
-        description: "Sort results by field"
+        description: "Sort results by field across the whole listing. 'name' ascending streams batches as the listing arrives; other orders list the whole prefix before the first batch."
         required: false
         default: "name"
         options: ["name", "last_modified", "size"]
@@ -194,9 +194,9 @@ executor_catalog:
       polling_interval_seconds:
         type: integer
         title: "Polling Interval (seconds)"
-        description: "Seconds between polling for new blobs"
+        description: "Seconds between vault crawls for new blobs. When not set, the worker uses its DEFAULT_POLLING_INTERVAL_SECONDS setting (60 seconds in a ContentFlow deployment)."
         required: false
-        default: 300 # default 5 minutes
+        default: null
         min: 1 # min 1 second
         max: 86400 # max 1 day
         ui_component: "number"
@@ -234,7 +234,7 @@ executor_catalog:
     class_name: AzureBlobContentRetrieverExecutor
     tags: [input, retrieval, azure, blob, storage]
     category: "input"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema for validation and UI generation
     settings_schema:
@@ -251,7 +251,7 @@ executor_catalog:
         type: string
         title: "Condition"
         description: "Condition to evaluate for each content item to determine if it should be processed"
-        placeholder: "Enter condition - example: file_type == \"pdf\""
+        placeholder: "Enter condition - example: id.filename ends_with '.pdf'"
         required: false
         default: null
         ui_component: "textarea"
@@ -292,10 +292,18 @@ executor_catalog:
       temp_folder:
         type: string
         title: "Temporary Folder"
-        description: "Path to temporary folder for downloaded content"
+        description: "Folder for downloaded content. Default: <system temp dir>/contentflow (/tmp/contentflow in the containers). Files get unique names and are deleted when the pipeline run ends unless Cleanup Temp Files is off."
         required: false
-        default: "./tmp/contentflow"
+        default: null
         ui_component: "input"
+
+      cleanup_temp_files:
+        type: boolean
+        title: "Cleanup Temp Files"
+        description: "Delete the downloaded temporary files when the pipeline run ends"
+        required: false
+        default: true
+        ui_component: "checkbox"
 
       max_concurrent:
         type: integer
@@ -340,7 +348,7 @@ executor_catalog:
     class_name: ContentRetrieverExecutor
     tags: [input, retrieval, azure, blob, storage]
     category: "input"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema for validation and UI generation
     settings_schema:
@@ -357,7 +365,7 @@ executor_catalog:
         type: string
         title: "Condition"
         description: "Condition to evaluate for each content item to determine if it should be processed"
-        placeholder: "Enter condition - example: metadata.file_size > 1000"
+        placeholder: "Enter condition - example: id.metadata.size > 1000"
         required: false
         default: null
         ui_component: "textarea"
@@ -398,10 +406,18 @@ executor_catalog:
       temp_folder:
         type: string
         title: "Temporary Folder"
-        description: "Path to temporary folder for downloaded content"
+        description: "Folder for downloaded content. Default: <system temp dir>/contentflow (/tmp/contentflow in the containers). Files get unique names and are deleted when the pipeline run ends unless Cleanup Temp Files is off."
         required: false
-        default: "./tmp/contentflow"
+        default: null
         ui_component: "input"
+
+      cleanup_temp_files:
+        type: boolean
+        title: "Cleanup Temp Files"
+        description: "Delete the downloaded temporary files when the pipeline run ends"
+        required: false
+        default: true
+        ui_component: "checkbox"
 
       blob_storage_account:
         type: string
@@ -481,7 +497,7 @@ executor_catalog:
     class_name: AzureDocumentIntelligenceExtractorExecutor
     tags: [extraction, ocr, azure, document-intelligence, analysis]
     category: "extract"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema
     settings_schema:
@@ -601,10 +617,10 @@ executor_catalog:
         default: null
         ui_component: "input"
 
-      doc_intel_features: 
-        type: string
+      doc_intel_features:
+        type: array
         title: "Azure Document Intelligence Features"
-        description: "Comma separated list of additional Document Intelligence Features to extract"
+        description: "Additional Document Intelligence features to extract (e.g. ocrHighResolution, formulas), as a list or comma-separated text"
         required: false
         default: null
         ui_component: "input"
@@ -695,7 +711,7 @@ executor_catalog:
     class_name: AzureContentUnderstandingExtractorExecutor
     tags: [extraction, ai, azure, content-understanding, rag, analysis, fields]
     category: "extract"
-    version: "1.1"
+    version: "1.3"
     
     # Settings schema
     settings_schema:
@@ -793,10 +809,10 @@ executor_catalog:
       content_understanding_credential_type:
         type: string
         title: "Azure Content Understanding Credential Type"
-        description: "Credential type. Valid values: 'default_azure_credential', 'subscription_key'"
+        description: "Credential type. Valid values: 'default_azure_credential' (managed identity, recommended) or 'azure_key_credential' (subscription key; 'subscription_key' is accepted as an alias)"
         required: false
         default: "default_azure_credential"
-        options: ["default_azure_credential", "subscription_key"]
+        options: ["default_azure_credential", "azure_key_credential", "subscription_key"]
         ui_component: "select"
 
       content_understanding_subscription_key:
@@ -818,9 +834,9 @@ executor_catalog:
       content_understanding_timeout:
         type: integer
         title: "Timeout (seconds)"
-        description: "Timeout in seconds for service calls"
+        description: "Timeout in seconds for one analysis (submission and polling)"
         required: false
-        default: 60
+        default: 180
         ui_component: "number"
 
       content_understanding_polling_interval:
@@ -855,6 +871,14 @@ executor_catalog:
         required: false
         default: null
         ui_component: "input"
+
+      update_resource_defaults:
+        type: boolean
+        title: "Update Resource Defaults"
+        description: "Write the model deployment mappings as the Content Understanding resource's defaults (affects every user of the resource). When off (default), the mappings are sent with each analysis request and the resource is not changed."
+        required: false
+        default: false
+        ui_component: "checkbox"
       
       max_concurrent:
         type: integer
@@ -1402,7 +1426,7 @@ executor_catalog:
     class_name: RecursiveTextChunkerExecutor
     tags: [chunking, rag, recursive, semantic-search, splitting, transform]
     category: "transform"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema
     settings_schema:
@@ -1477,11 +1501,11 @@ executor_catalog:
         ui_component: "number"
 
       separators:
-        type: string
+        type: array
         title: "Separator Hierarchy"
-        description: "List of separators to try in order as a comma separated list (e.g., '\\n\\n,\\n,.')"
+        description: "Separators to try in order, as a list or comma-separated text with escapes (e.g., '\\n\\n,\\n,. , ,' — \\n newline, \\t tab, \\, a literal comma; a trailing empty item splits by character)"
         required: false
-        default: "\n\n,\n,."
+        default: "\\n\\n,\\n,. , ,"
         ui_component: "input"
 
       length_function:
@@ -1798,7 +1822,7 @@ executor_catalog:
     class_name: TableRowSplitterExecutor
     tags: [splitting, table, rows, batch, parallel]
     category: "transform"
-    version: "1.0"
+    version: "1.2"
     
     # Settings schema
     settings_schema:
@@ -1839,7 +1863,7 @@ executor_catalog:
       table_field:
         type: string
         title: "Table Field"
-        description: "Field in data containing the table (supports nested paths like 'word_output.tables')"
+        description: "Field in data containing the table (dot path; numeric segments index into lists, e.g. 'excel_output.tables.1.data'). Items without this field pass through unchanged with a 'skipped' log entry."
         required: false
         default: "table"
         ui_component: "input"
@@ -1919,9 +1943,9 @@ executor_catalog:
         ui_component: "checkbox"
 
       parent_data_fields:
-        type: string
+        type: array
         title: "Parent Data Fields"
-        description: "Specific parent fields to copy (if preserve_parent_data is true) as a comma separated list"
+        description: "Specific parent fields to copy (if preserve_parent_data is true), as a list or comma-separated text"
         required: false
         default: null
         ui_component: "input"
@@ -2191,7 +2215,7 @@ executor_catalog:
     class_name: AzureOpenAIEmbeddingsExecutor
     tags: [ai, embeddings, vector, azure-openai, semantic-search]
     category: "analyse"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema
     settings_schema:
@@ -2293,6 +2317,37 @@ executor_catalog:
         required: false
         default: null
         min: 1
+        ui_component: "number"
+
+      max_retries:
+        type: integer
+        title: "Max Retries"
+        description: "Retries on throttling (HTTP 429), server errors (5xx) and connection errors"
+        required: false
+        default: 3
+        min: 0
+        max: 10
+        increment: 1
+        ui_component: "number"
+
+      retry_backoff_seconds:
+        type: number
+        title: "Retry Backoff Seconds"
+        description: "Delay before the first retry; a Retry-After header from the service takes precedence. Delays are capped at 60 seconds."
+        required: false
+        default: 1
+        min: 0
+        increment: 0.5
+        ui_component: "number"
+
+      retry_backoff_factor:
+        type: number
+        title: "Retry Backoff Factor"
+        description: "Multiplier applied to the delay for each further retry"
+        required: false
+        default: 2.0
+        min: 1.0
+        increment: 0.1
         ui_component: "number"
 
       max_concurrent:
@@ -2551,7 +2606,7 @@ executor_catalog:
     class_name: EntityExtractionExecutor
     tags: [ai, ner, entity-extraction, nlp, azure-openai]
     category: "analyse"
-    version: "1.2"
+    version: "1.3"
     
     settings_schema:
       # common settings
@@ -2589,9 +2644,9 @@ executor_catalog:
 
       # executor-specific settings
       entity_types:
-        type: string
+        type: array
         title: "Entity Types"
-        description: "Types of entities to extract as a comma separated list"
+        description: "Types of entities to extract, as a list or comma-separated text"
         required: false
         default: "person,organization,location,date,money,email,phone,url,product,event,quantity,skill,ip-address"
         ui_component: "multiselect"
@@ -2614,9 +2669,9 @@ executor_catalog:
         ui_component: "checkbox"
 
       custom_entities:
-        type: string
+        type: array
         title: "Custom Entity Types"
-        description: "Additional custom entity types to extract as a comma separated list"
+        description: "Additional custom entity types to extract, as a list or comma-separated text"
         required: false
         default: null
         ui_component: "input"
@@ -3213,7 +3268,7 @@ executor_catalog:
     class_name: PIIDetectorExecutor
     tags: [ai, pii, privacy, security, nlp, azure-openai]
     category: "analyse"
-    version: "1.2"
+    version: "1.3"
     
     settings_schema:
       # common settings
@@ -3251,9 +3306,9 @@ executor_catalog:
 
       # executor-specific settings
       pii_types:
-        type: string
+        type: array
         title: "PII Types"
-        description: "Types of PII to detect as a comma separated list"
+        description: "Types of PII to detect, as a list or comma-separated text (name, email, phone, ssn, credit_card, address, date_of_birth, passport, license, ip_address, bank_account)"
         required: false
         default: "name,email,phone,ssn,credit_card,address"
         ui_component: "multiselect"
@@ -4192,7 +4247,7 @@ executor_catalog:
     class_name: AISearchIndexOutputExecutor
     tags: [indexing, search, azure, ai-search, output, rag]
     category: "output"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema
     settings_schema:
@@ -4291,15 +4346,15 @@ executor_catalog:
       content_to_index_mappings:
         type: object
         title: "Field to Index Mappings"
-        description: "JSON configuration for field mappings between source data and search index"
+        description: "Source field path -> index field name mappings, as a YAML mapping or JSON text (required). In chunks mode, chunk fields win over item fields."
         required: false
-        default: None
+        default: null
         ui_component: "textarea"
       
       index_action_type:
         type: string
         title: "Index Action Type"
-        description: "Azure Search action type for indexing"
+        description: "Azure AI Search index action for every document: upload (replace), merge (update existing documents only), mergeOrUpload, or delete (only the key field is used)"
         required: false
         default: "mergeOrUpload"
         options: ["upload", "merge", "mergeOrUpload", "delete"]
@@ -4387,7 +4442,7 @@ executor_catalog:
     class_name: AzureBlobOutputExecutor
     tags: [output, storage, azure, blob, archive, backup]
     category: "output"
-    version: "1.0"
+    version: "1.1"
 
     # Settings schema
     settings_schema:
@@ -4483,9 +4538,9 @@ executor_catalog:
         ui_component: "input"
       
       metadata_fields:
-        type: string
+        type: array
         title: "Metadata Fields"
-        description: "Content fields to store as blob metadata, comma separated (null = no metadata)"
+        description: "Content fields to store as blob metadata, as a list or comma-separated text of field paths (null = no metadata)"
         required: false
         default: null
         ui_component: "input"
@@ -4797,7 +4852,7 @@ executor_catalog:
     class_name: FieldSelectorExecutor
     tags: [transform, filter, privacy, fields, selection, optimization]
     category: "transform"
-    version: "1.0"
+    version: "1.1"
     
     # Settings schema for validation and UI generation
     settings_schema:
@@ -4845,11 +4900,12 @@ executor_catalog:
         ui_component: "select"
       
       fields:
-        type: string
+        type: array
         title: "Field Patterns"
-        description: "List of field names or patterns to select/exclude. Supports wildcards (temp_*, internal_*) and nested paths (metadata.author.name)"
+        description: "Field names or patterns to select/exclude, as a list, a JSON array or comma-separated text. Supports wildcards (temp_*, internal_*) and nested paths (metadata.author.name)"
+        placeholder: '["text", "metadata.*"]'
         required: true
-        default: '["field1", "field2", "metadata.*"]'
+        default: null
         ui_component: "textarea"
       
       nested_delimiter:
@@ -5142,7 +5198,7 @@ executor_catalog:
     class_name: WebScrapingExecutor
     tags: [input, scraping, web, playwright]
     category: "input"
-    version: "1.0"
+    version: "1.1"
     
     settings_schema:
       # common settings
@@ -5180,17 +5236,18 @@ executor_catalog:
 
       # executor-specific settings
       start_urls:
-        type: string
+        type: array
         title: "Start URLs"
-        description: "Comma separated list of explicit URLs to start scraping from"
+        description: "URLs to start scraping from, as a list or comma-separated text"
+        placeholder: "https://example.com, https://example.org"
         required: true
-        default: "https://example.com, https://example.org"
+        default: null
         ui_component: input
       
       link_patterns:
-        type: string
+        type: array
         title: "Link Patterns"
-        description: "Comma separated list of URL patterns that followed links must match (supports wildcards)"
+        description: "URL patterns that followed links must match, as a list or comma-separated text; '*' matches any characters and a pattern without '*' must match the whole URL"
         required: false
         default: null
         ui_component: input
@@ -5198,7 +5255,7 @@ executor_catalog:
       selectors:
         type: string
         title: "Selectors"
-        description: "Dictionary of field names to CSS/XPath selectors in JSON format for content extraction"
+        description: "Field names mapped to CSS/XPath selectors (a YAML mapping or JSON text); append @attr to read an attribute"
         required: false
         default: "{\"title\": \"title\", \"body\": \"body\"}"
         ui_component: textarea
@@ -5206,7 +5263,7 @@ executor_catalog:
       render_js:
         type: boolean
         title: "Render JavaScript"
-        description: "Whether to wait for JavaScript rendering (network idle)"
+        description: "Wait for client-side JavaScript rendering: after the DOM loads, wait up to 15 seconds for network idle before extracting"
         required: false
         default: true
         ui_component: "checkbox"
@@ -5357,17 +5414,87 @@ executor_catalog:
   # Sub-pipeline Executor
   - id: subpipeline
     name: "Sub-pipeline"
-    description: "Execute a nested ContentFlow pipeline as part of the current pipeline"
-    module_path: ""  # Dynamically loaded
-    class_name: ""  # Dynamically loaded
+    description: "Execute a nested ContentFlow pipeline as part of the current pipeline. The nested pipeline is defined in the same YAML document (under the pipeline's 'subpipelines' key or in the 'pipelines' list), inline, or is a saved pipeline referenced by 'pipeline_id' (API and worker runs); only its final output is sent to the next step. Also accepted as type 'sub-pipeline'."
+    module_path: contentflow.executors.subpipeline_executor
+    class_name: SubPipelineExecutor
     tags: [pipeline, sub-pipeline, nested, modular]
     category: "pipeline"
-    version: "1.0"
+    version: "1.2"
+
+    settings_schema:
+      # common settings
+      enabled:
+        type: boolean
+        title: "Enabled"
+        description: "Enable or disable this executor"
+        required: false
+        default: true
+        ui_component: "checkbox"
+
+      condition:
+        type: string
+        title: "Condition"
+        description: "Condition to evaluate for each content item to determine if it should be processed"
+        placeholder: "Enter condition - example: data.document_type == 'invoice'"
+        required: false
+        default: null
+        ui_component: "textarea"
+
+      fail_pipeline_on_error:
+        type: boolean
+        title: "Fail Pipeline On Error"
+        description: "Fail the entire pipeline if the sub-pipeline fails"
+        required: false
+        default: true
+        ui_component: "checkbox"
+
+      debug_mode:
+        type: boolean
+        title: "Debug Mode"
+        description: "Enable debug mode for detailed logging"
+        required: false
+        default: false
+        ui_component: "checkbox"
+
+      # executor-specific settings
+      pipeline:
+        type: string
+        title: "Pipeline"
+        description: "Name of the nested pipeline (defined under 'subpipelines' of this pipeline or in the document's 'pipelines' list), or an inline pipeline definition (mapping with executors and execution_sequence or edges)"
+        placeholder: "per_document"
+        required: false
+        default: null
+        ui_component: "input"
+
+      pipeline_id:
+        type: string
+        title: "Saved Pipeline ID"
+        description: "ID of a saved pipeline; resolved by the API/worker under the same approval rules. Takes precedence over 'pipeline', which is then only a display name. Library runs need the pipeline defined in the document instead."
+        required: false
+        default: null
+        ui_component: "input"
+
+      max_iterations:
+        type: integer
+        title: "Max Iterations"
+        description: "Maximum supersteps of the nested pipeline"
+        required: false
+        default: 100
+        min: 1
+        ui_component: "number"
+
+      allow_direct_output:
+        type: boolean
+        title: "Allow Direct Output"
+        description: "Emit the nested pipeline's result as pipeline output only, without sending it to the next executor"
+        required: false
+        default: false
+        ui_component: "checkbox"
 
     ui_metadata:
       icon: "workflow"
       description_short: "Execute a nested ContentFlow pipeline"
-      description_long: "Execute a nested ContentFlow pipeline as part of the current pipeline."
+      description_long: "Execute a nested ContentFlow pipeline as part of the current pipeline. The step after the sub-pipeline receives the nested pipeline's final output once per batch."
 
   ########################################################
   # Document Set Initializer Executor
@@ -6084,7 +6211,7 @@ executor_catalog:
     class_name: CosmosDBLookupExecutor
     tags: [lookup, cosmos, azure, nosql, validation, enrichment, database]
     category: "transform"
-    version: "1.0"
+    version: "1.1"
 
     settings_schema:
       # ---- Common settings ----
@@ -6183,7 +6310,7 @@ executor_catalog:
       field_mappings:
         type: string
         title: "Field Mappings"
-        description: "Maps @param names (or 'id'/'partition_key' for point_read) to dot-paths in content.data. Example: {\"@sku\": \"product.sku\"}"
+        description: "Maps @param names (or 'id'/'partition_key' for point_read) to dot-paths in content.data, as a YAML mapping or JSON text. Example: {\"@sku\": \"product.sku\"}"
         required: false
         default: "{}"
         ui_component: "json"

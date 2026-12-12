@@ -6,6 +6,8 @@ from typing import Dict, Any, Optional, List
 from contentflow.models._content import Content
 from .azure_openai_agent_executor import AzureOpenAIAgentExecutor
 
+from ..utils.settings_parsing import parse_list_setting, parse_json_setting
+
 logger = logging.getLogger("contentflow.executors.translation_executor")
 
 
@@ -82,8 +84,8 @@ class TranslationExecutor(AzureOpenAIAgentExecutor):
         source_language = settings.get("source_language", None)
         translation_style = settings.get("translation_style", "natural")
         preserve_formatting = settings.get("preserve_formatting", True)
-        preserve_terminology = settings.get("preserve_terminology", None)
-        glossary = settings.get("glossary", None)
+        preserve_terminology = parse_list_setting(settings.get("preserve_terminology"))
+        glossary = parse_json_setting(settings.get("glossary"), setting_name="glossary")
         include_source = settings.get("include_source", False)
         
         # Build specialized instructions
@@ -149,6 +151,9 @@ class TranslationExecutor(AzureOpenAIAgentExecutor):
             )
 
     async def process_content_item(self, content: Content) -> Content:
-        """Process content and parse JSON sentiment output."""
+        """Translate the input field; keep the source text next to the translation when include_source is set."""
+        source_text = self.try_extract_nested_field_from_content(content, self.input_field)
         content = await super().process_content_item(content)
+        if self.include_source:
+            content.data[self.source_field] = source_text
         return content

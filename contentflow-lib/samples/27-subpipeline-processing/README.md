@@ -1,47 +1,18 @@
-# Sub-Pipeline Processing Sample
+# Sample: sub-pipeline processing
 
-This sample demonstrates nested pipeline execution for hierarchical processing.
-
-## Features
-
-- **SubworkflowExecutor**: Execute pipelines within pipelines
-- **Page-Level Processing**: Process each page with its own pipeline
-- **Chunk-Level Processing**: Process document chunks independently
-- **Hierarchical Aggregation**: Combine results across levels
-
-## Configuration
-
-See `subpipeline_config.yaml` for the pipeline configurations.
-
-## Usage
+`subpipeline_config.yaml` is a **multi-pipeline document** (`pipelines:`): `page_processing` calls `split_pages`
+as a sub-pipeline, which turns every PDF page into its own item (`table_row_splitter` on `pdf_output.pages`) and
+normalises it; the main pipeline then chunks each page. Without a pipeline name the library runs the pipeline that
+no other pipeline uses as a sub-pipeline. Runs locally, no Azure needed (the optional AI step is disabled).
 
 ```bash
+conda activate contentflow
+cd contentflow-lib/samples/27-subpipeline-processing
 python subpipeline_example.py
 ```
 
-## Key Concepts
+For deployed pipelines prefer the `subpipelines:` key inside a `pipeline:` document
+([sample 19](../19-sub-pipelines)), which every host accepts.
 
-1. **Nested Pipelines**: Pipelines can invoke other pipelines
-2. **Granular Processing**: Different processing levels (document → page → element)
-3. **Modular Design**: Reusable sub-pipelines
-4. **Result Aggregation**: Combine outputs from sub-pipelines
-
-## Pipeline Hierarchy
-
-```
-Main Pipeline
-├─ get_content
-├─ extract  
-├─ process_pages (SubworkflowExecutor)
-│  └─ Page Pipeline
-│     ├─ analyze_page
-│     └─ extract_page_metadata
-└─ aggregate
-```
-
-## Use Cases
-
-- **Complex Documents**: Books, technical manuals, reports
-- **Multi-Stage Processing**: Different analysis at different levels
-- **Recursive Patterns**: Apply same logic at different granularities
-- **Modular Composition**: Mix and match sub-pipelines
+> **Documentation:** [Sub-pipelines](../../../docs/06-pipeline-authoring.md#subpipeline) ·
+> [Control-flow executors](../../../docs/executors/control-flow-and-pipelines.md#sub-pipeline-subpipeline)

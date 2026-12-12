@@ -10,14 +10,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 from agent_framework import WorkflowContext
 
-from .base import DocumentExecutor
+from ._legacy import Document, DocumentExecutor
 
-try:
-    from doc.proc.models import Document
-except ImportError as e:
-    raise ImportError(f"Failed to import doc-proc-lib models: {e}")
-
-logger = logging.getLogger("doc_proc_workflow.executors.batch_aggregator")
+logger = logging.getLogger("contentflow.executors.legacy.batch_aggregator")
 
 
 class ResultAggregator(DocumentExecutor):

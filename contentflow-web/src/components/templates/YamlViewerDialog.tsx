@@ -51,7 +51,7 @@ export const YamlViewerDialog = ({
                 {yaml.split('\n').map((line, idx) => {
                   // Apply syntax highlighting based on line content
                   let lineClass = "text-foreground";
-                  let content = line;
+                  const content = line;
                   
                   // Comments
                   if (line.trim().startsWith('#')) {

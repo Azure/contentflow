@@ -1,9 +1,15 @@
 """Azure OpenAI Embeddings executor for generating vector embeddings."""
 
+import asyncio
+import email.utils
 import logging
+import time
 from typing import Dict, Any, Optional, List
 
+from azure.identity import get_bearer_token_provider
+
 try:
+    import openai
     from openai import AsyncAzureOpenAI
 except ImportError:
     raise ImportError(
@@ -16,6 +22,9 @@ from . import ParallelExecutor
 from ..models import Content
 
 logger = logging.getLogger("contentflow.executors.azure_openai_embeddings_executor")
+
+COGNITIVE_SERVICES_SCOPE = "https://cognitiveservices.azure.com/.default"
+MAX_RETRY_DELAY_SECONDS = 60.0
 
 
 class AzureOpenAIEmbeddingsExecutor(ParallelExecutor):
@@ -45,6 +54,12 @@ class AzureOpenAIEmbeddingsExecutor(ParallelExecutor):
         - dimensions (int): Number of dimensions for the embedding
           Default: None (uses model default)
           Note: Only supported by newer models like text-embedding-3-small/large
+        - max_retries (int): Retries on throttling (429), server errors (5xx) and connection errors
+          Default: 3
+        - retry_backoff_seconds (float): First retry delay; a Retry-After header from the service wins
+          Default: 1
+        - retry_backoff_factor (float): Multiplier for each further retry (delays are capped at 60 s)
+          Default: 2
 
         Also setting from ParallelExecutor and BaseExecutor apply.
     
@@ -96,6 +111,9 @@ class AzureOpenAIEmbeddingsExecutor(ParallelExecutor):
         self.input_field = self.get_setting("input_field", default="text")
         self.output_field = self.get_setting("output_field", default="embedding")
         self.dimensions = self.get_setting("dimensions", default=None)
+        self.max_retries = int(self.get_setting("max_retries", default=3) or 0)
+        self.retry_backoff_seconds = float(self.get_setting("retry_backoff_seconds", default=1) or 0)
+        self.retry_backoff_factor = float(self.get_setting("retry_backoff_factor", default=2) or 1)
         
         if not self.deployment_name:
             raise ValueError(f"{self.id}: deployment_name is required for Azure OpenAI Embeddings")
@@ -103,14 +121,16 @@ class AzureOpenAIEmbeddingsExecutor(ParallelExecutor):
         # Initialize Azure OpenAI client
         client_kwargs = {
             "azure_endpoint": self.endpoint,
-            "api_version": self.api_version
+            "api_version": self.api_version,
+            # Retries are handled by _generate_embedding (bounded, honours Retry-After)
+            "max_retries": 0,
         }
         
         if self.credential_type == "default_azure_credential":
-            credential = get_azure_credential()
-            # For Azure credential, we need to get a token
-            token_provider = credential.get_token("https://cognitiveservices.azure.com/.default")
-            client_kwargs["azure_ad_token"] = token_provider.token
+            # The provider returns a cached token and refreshes it before it expires
+            client_kwargs["azure_ad_token_provider"] = get_bearer_token_provider(
+                get_azure_credential(), COGNITIVE_SERVICES_SCOPE
+            )
         elif self.credential_type == "azure_key_credential":
             if not self.api_key:
                 raise ValueError(f"{self.id}: api_key must be provided for azure_key_credential")
@@ -195,33 +215,76 @@ class AzureOpenAIEmbeddingsExecutor(ParallelExecutor):
     ) -> List[float]:
         """Generate embedding for a single text.
         
+        Throttling (429), server errors (5xx) and connection errors are retried up to ``max_retries`` times with
+        exponential backoff; a ``Retry-After``/``retry-after-ms`` header from the service takes precedence. Each
+        delay is capped at 60 seconds.
+        
         Args:
             text: Text to embed
             
         Returns:
             List of float values representing the embedding vector
         """
+        embedding_kwargs = {
+            "model": self.deployment_name,
+            "input": text
+        }
+        
+        # Add dimensions if specified (only supported by newer models)
+        if self.dimensions is not None:
+            embedding_kwargs["dimensions"] = self.dimensions
+        
+        attempt = 0
+        while True:
+            try:
+                response = await self.client.embeddings.create(**embedding_kwargs)
+                return response.data[0].embedding
+            except Exception as e:
+                delay = self._retry_delay(e, attempt)
+                if delay is None or attempt >= self.max_retries:
+                    logger.error(f"{self.id}: failed to generate embedding: {str(e)}")
+                    raise
+                attempt += 1
+                logger.warning(
+                    f"{self.id}: embedding request failed ({e}); retry {attempt}/{self.max_retries} in {delay:.1f}s"
+                )
+                await asyncio.sleep(delay)
+    
+    def _retry_delay(self, error: Exception, attempt: int) -> Optional[float]:
+        """Seconds to wait before retrying ``error``, or None when it is not retryable."""
+        status = getattr(error, "status_code", None)
+        if isinstance(error, openai.APIConnectionError):
+            retryable = True
+        elif isinstance(status, int):
+            retryable = status == 429 or status >= 500
+        else:
+            retryable = False
+        if not retryable:
+            return None
+        retry_after = _retry_after_seconds(getattr(error, "response", None))
+        if retry_after is None:
+            retry_after = self.retry_backoff_seconds * (self.retry_backoff_factor ** attempt)
+        return max(0.0, min(retry_after, MAX_RETRY_DELAY_SECONDS))
+
+
+def _retry_after_seconds(response: Any) -> Optional[float]:
+    """Delay requested by the service (``retry-after-ms`` or ``retry-after`` seconds / HTTP date)."""
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    value = headers.get("retry-after-ms")
+    if value:
         try:
-            # Prepare API call parameters
-            embedding_kwargs = {
-                "model": self.deployment_name,
-                "input": text
-            }
-            
-            # Add dimensions if specified (only supported by newer models)
-            if self.dimensions is not None:
-                embedding_kwargs["dimensions"] = self.dimensions
-            
-            # Call Azure OpenAI embeddings API
-            response = await self.client.embeddings.create(**embedding_kwargs)
-            
-            # Extract embedding from response
-            embedding = response.data[0].embedding
-            
-            return embedding
-            
-        except Exception as e:
-            logger.error(f"Failed to generate embedding: {str(e)}", exc_info=True)
-            raise
-    
-    
+            return float(value) / 1000.0
+        except ValueError:
+            pass
+    value = headers.get("retry-after")
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        parsed = email.utils.parsedate_tz(value)
+        if parsed is None:
+            return None
+        return max(0.0, email.utils.mktime_tz(parsed) - time.time())

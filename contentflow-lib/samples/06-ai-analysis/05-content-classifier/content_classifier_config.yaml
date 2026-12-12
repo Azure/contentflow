@@ -8,8 +8,8 @@ pipelines:
     executors:
       - id: classifier
         type: content_classifier # refers to the id in executor_catalog.yaml
-        debug_mode: true
         settings:
+          debug_mode: true
           # Azure OpenAI configuration
           max_concurrent: 2
           endpoint: "${AZURE_OPENAI_ENDPOINT}"

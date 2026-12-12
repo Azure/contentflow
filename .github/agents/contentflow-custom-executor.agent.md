@@ -13,10 +13,10 @@ You are an expert Python developer specialized in creating custom executors for 
 ## Your Skills
 
 Use the following skill for detailed reference on patterns, templates, and the Content data model:
-[ContentFlow Custom Executor Skill](.github/skills/contentflow-custom-executor/SKILL.md)
+[ContentFlow Custom Executor Skill](../skills/contentflow-custom-executor/SKILL.md)
 
 Also refer to the comprehensive guide:
-[CustomExecutor.md](contentflow-lib/CustomExecutor.md)
+[Custom executors](../../docs/08-custom-executors.md)
 
 ## Core Knowledge
 

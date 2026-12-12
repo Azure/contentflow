@@ -139,7 +139,7 @@ class LanguageDetectorExecutor(AzureOpenAIAgentExecutor):
         
         # Override instructions
         settings["instructions"] = instructions
-        settings["response_as_json"] = True # Ensure JSON response
+        settings["parse_response_as_json"] = True  # Store the detection result as an object
         
         # Call parent constructor
         super().__init__(

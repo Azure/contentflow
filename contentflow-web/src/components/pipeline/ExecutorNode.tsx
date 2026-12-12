@@ -1,12 +1,14 @@
 import { memo } from "react";
-import { Handle, Position, NodeProps } from "reactflow";
+import { Handle, Position, useReactFlow, type NodeProps } from "@xyflow/react";
+import type { PipelineNode } from "@/types/components";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { X, BanIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export const ExecutorNode = memo(({ data }: NodeProps) => {
-  const { label, executor, config, onDelete } = data;
+export const ExecutorNode = memo(({ id, data }: NodeProps<PipelineNode>) => {
+  const { label, executor, config } = data;
+  const { deleteElements } = useReactFlow();
   const description = config?.description || executor.description;
   const disabled = config?.settings?.enabled === false;
 
@@ -16,23 +18,25 @@ export const ExecutorNode = memo(({ data }: NodeProps) => {
         type="target" 
         position={Position.Top}
         id="target-top"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
       <Handle 
         type="target" 
         position={Position.Left}
         id="target-left"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
       
       {/* Delete Button */}
       <Button
         variant="ghost"
         size="icon"
+        aria-label="Delete executor"
+        title="Delete executor"
         className="absolute -top-2 -right-2 h-6 w-6 rounded-full bg-destructive/90 hover:bg-destructive text-white opacity-0 group-hover:opacity-100 transition-opacity z-10"
         onClick={(e) => {
           e.stopPropagation();
-          onDelete?.();
+          deleteElements({ nodes: [{ id }] });
         }}
       >
         <X className="h-3 w-3" />
@@ -47,7 +51,7 @@ export const ExecutorNode = memo(({ data }: NodeProps) => {
             <div className="flex items-center gap-1">
               <h4 className="font-semibold text-foreground text-sm truncate" title={label}>{label}</h4>
               {disabled && (
-                <BanIcon className="h-3.5 w-3.5 text-gray-500 flex-shrink-0" />
+                <BanIcon className="h-3.5 w-3.5 text-gray-500 shrink-0" />
               )}
             </div>
             <Badge variant="outline" className="text-xs mt-1 capitalize">
@@ -67,13 +71,13 @@ export const ExecutorNode = memo(({ data }: NodeProps) => {
         type="source" 
         position={Position.Bottom}
         id="source-bottom"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
       <Handle 
         type="source" 
         position={Position.Right}
         id="source-right"
-        className="w-3 h-3 !bg-secondary"
+        className="w-3 h-3 bg-secondary!"
       />
     </Card>
   );

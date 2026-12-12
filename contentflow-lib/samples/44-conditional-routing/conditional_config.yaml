@@ -1,49 +1,72 @@
-# Conditional Routing Configuration
+# Conditional routing by document type (conditional edges)
 #
-# Demonstrates routing based on document properties
+# A classifier labels each document; conditional edges send every item only to the branch whose
+# condition matches it, and the default branch receives the items that match no condition. Every
+# branch receives a (possibly empty) list, so the join completes and each item comes out once.
+# Needs Azure OpenAI: AZURE_OPENAI_ENDPOINT (and optionally AZURE_OPENAI_DEPLOYMENT_NAME) with
+# `az login`. A local, file-type based variant is samples/conditional_routing.yaml.
 
-pipelines:
-  - name: conditional_routing
-    executors:
-      - id: get_content
-        type: content_retriever
-        
-      - id: extract
-        type: document_intelligence_extractor
-        settings:
-          doc_intelligence_endpoint: "${AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT}"
-      
-      # PDF-specific processing
-      - id: process_pdf
-        type: custom_ai_prompt
-        settings:
-          system_prompt: "Process PDF document"
-          user_prompt: "Analyze PDF: {content}"
-      
-      # Image-specific processing  
-      - id: process_image
-        type: custom_ai_prompt
-        settings:
-          system_prompt: "Process image document"
-          user_prompt: "Analyze image: {content}"
-      
-      # Text-specific processing
-      - id: process_text
-        type: custom_ai_prompt
-        settings:
-          system_prompt: "Process text document"
-          user_prompt: "Analyze text: {content}"
-    
-    # Conditional edges based on document type
-    edges:
-      - from: get_content
-        to: extract
-      
-      - from: extract
-        to:
-          - target: process_pdf
-            condition: "document.metadata.get('file_type') == 'pdf'"
-          - target: process_image
-            condition: "document.metadata.get('file_type') in ['jpg', 'png', 'jpeg']"
-          - target: process_text
-            condition: "document.metadata.get('file_type') == 'txt'"
+pipeline:
+  name: conditional_routing
+  description: Classify documents and apply type-specific processing through conditional edges
+  executors:
+    - id: retrieve
+      type: content_retriever
+
+    - id: extract
+      type: pdf_extractor
+
+    - id: classify
+      type: content_classifier
+      settings:
+        input_field: pdf_output.text
+        output_field: classification
+        categories: [invoice, contract, report, other]
+        include_explanation: false
+
+    - id: invoice_fields
+      type: azure_openai_agent
+      settings:
+        input_field: pdf_output.text
+        output_field: invoice
+        parse_response_as_json: true
+        instructions: |
+          Extract invoice fields as JSON: {"vendor": str, "invoice_number": str, "invoice_date": str,
+          "currency": str, "total": number}. Use null for missing values.
+
+    - id: contract_review
+      type: azure_openai_agent
+      settings:
+        input_field: pdf_output.text
+        output_field: contract_review
+        parse_response_as_json: true
+        instructions: |
+          Return JSON {"parties": [str], "term": str, "termination": str,
+          "risks": [{"clause": str, "severity": "low|medium|high"}]}.
+
+    - id: summary_only
+      type: text_summarizer
+      settings:
+        input_field: pdf_output.text
+        output_field: summary
+        summary_length: brief
+
+    - id: merge
+      type: fan_in_aggregator
+
+  edges:
+    - from: retrieve
+      to: extract
+    - from: extract
+      to: classify
+    - from: classify
+      to:
+        - target: invoice_fields
+          condition: "data.classification.category == 'invoice' and data.classification.confidence >= 0.6"
+        - target: contract_review
+          condition: "data.classification.category == 'contract'"
+        - target: summary_only
+          default: true
+    - from: [invoice_fields, contract_review, summary_only]
+      to: merge
+      type: join

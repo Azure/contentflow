@@ -23,22 +23,9 @@ from datetime import datetime
 from agent_framework import Executor, handler, WorkflowContext, WorkflowExecutor, Workflow
 from typing_extensions import Never
 
-try:
-    import sys
-    import os
-    doc_proc_lib_path = os.path.join(os.path.dirname(__file__), "../../../doc-proc-lib")
-    if os.path.exists(doc_proc_lib_path):
-        sys.path.insert(0, doc_proc_lib_path)
-    
-    from doc.proc.models import Document
-except ImportError as e:
-    raise ImportError(
-        f"Failed to import doc-proc-lib models. Ensure doc-proc-lib is installed: {e}"
-    )
+from ._legacy import Document, DocumentExecutor
 
-from doc_proc_workflow.executors.base import DocumentExecutor
-
-logger = logging.getLogger("doc_proc_workflow.executors.parallel")
+logger = logging.getLogger("contentflow.executors.legacy.parallel")
 
 
 class ExcelRowProcessor(Executor):

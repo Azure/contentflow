@@ -1,35 +1,18 @@
-# Parallel Processing Sample
+# Sample: parallel AI analysis
 
-This sample demonstrates parallel execution of independent processing branches.
+Extracts `99-assets/sample.pdf` and fans out to four AI executors that run in parallel — summary, entities,
+keywords and language — each writing its own output field; `fan_in_aggregator` joins the branches into one item.
+The branches use `fail_pipeline_on_error: false`, so a failing branch marks the item instead of failing the run.
 
-## Features
-
-- **Parallel Branches**: Multiple independent execution paths
-- **Concurrent Execution**: Process different aspects simultaneously
-- **Result Merging**: Combine outputs from parallel branches
-- **Performance Optimization**: Reduce total processing time
-
-## Configuration
-
-See `parallel_config.yaml` for the pipeline configuration.
-
-## Usage
+**Prerequisites:** `AZURE_OPENAI_ENDPOINT` (optionally `AZURE_OPENAI_DEPLOYMENT_NAME`) in `samples/.env`;
+`az login` with *Azure AI User* (or *Cognitive Services OpenAI User*).
 
 ```bash
+conda activate contentflow
+cd contentflow-lib/samples/32-parallel-processing
 python parallel_example.py
 ```
 
-## Key Concepts
+A local fan-out/fan-in example without Azure is [`../fan_out_fan_in.yaml`](../fan_out_fan_in.yaml).
 
-1. **Parallel Edges**: Define multiple targets from a single source
-2. **Independent Branches**: Each path processes independently
-3. **Merge Point**: Combine results from all parallel paths
-4. **Concurrency Benefits**: Faster processing for independent tasks
-
-## Pipeline Flow
-
-```
-get_content → extract → ┬─→ extract_metadata ─┐
-                        ├─→ extract_entities  ─┼→ merge_results
-                        └─→ extract_summary   ─┘
-```
+> **Documentation:** [Parallel processing](../../../docs/06-pipeline-authoring.md#parallel-processing-fan-out-and-fan-in)

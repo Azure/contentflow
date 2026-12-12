@@ -10,14 +10,13 @@ This example demonstrates:
 import asyncio
 import sys
 import os
-import yaml
 import logging
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from samples.setup_logger import setup_logging
-from contentflow.executors import WebScrapingExecutor
+from contentflow.pipeline import PipelineExecutor
 from contentflow.models import Content, ContentIdentifier
 
 # Get the current directory
@@ -31,23 +30,14 @@ setup_logging()
 async def main():
     """Run the web scraping example."""
     
-    # Load configuration
+    # Load the pipeline (the scraper starts from its start_urls; no input items are needed)
     config_path = Path(__file__).parent / "crawling_example.yaml"
-    with open(config_path, 'r') as f:
-        config = yaml.safe_load(f)
-    
-    executor_config = config['executors'][0]
-    
-    # Create executor
-    logger.info("Creating WebScrapingExecutor...")
-    executor = WebScrapingExecutor(
-        id=executor_config['id'],
-        settings=executor_config['settings']
-    )
-
-    # Execute scraping
     logger.info("Starting web scraping...")
-    results = await executor.process_input(input=None, ctx=None)
+    async with PipelineExecutor.from_config_file(config_path) as pipeline:
+        result = await pipeline.execute([])
+    if result.error:
+        logger.error(f"Scraping failed: {result.error}")
+    results = result.content if isinstance(result.content, list) else [result.content]
     
     # Display results
     logger.info(f"Scraped {len(results)} page(s)")

@@ -11,6 +11,8 @@ from . import ParallelExecutor
 from ..models import Content, ContentIdentifier, ExecutorLogEntry
 from ..connectors import AzureBlobConnector
     
+from ..utils.temp_files import TempFileTracker, default_temp_folder
+
 logger = logging.getLogger("contentflow.executors.azure_blob_content_retriever")
 
 
@@ -27,7 +29,7 @@ class AzureBlobContentRetrieverExecutor(ParallelExecutor):
         - use_temp_file_for_content (bool): Save content to temp file
           Default: True
         - temp_folder (str): Folder for temp files
-          Default: "./tmp/docproc_downloads"
+          Default: <system temp dir>/contentflow (files are deleted when the run ends)
         
         Also setting from ParallelExecutor and BaseExecutor apply.
         
@@ -71,7 +73,10 @@ class AzureBlobContentRetrieverExecutor(ParallelExecutor):
         # Extract configuration
         self.include_content_bytes = self.get_setting("include_content_bytes_as_field", default=False)
         self.use_temp_file = self.get_setting("use_temp_file_for_content", default=True)
-        self.temp_folder = self.get_setting("temp_folder", default="./tmp/contentflow")
+        # Default: <system temp dir>/contentflow; files are deleted when the pipeline run ends
+        self.temp_folder = self.get_setting("temp_folder", default=None) or default_temp_folder()
+        self.cleanup_temp_files = self.get_setting("cleanup_temp_files", default=True)
+        self._temp_files = TempFileTracker(self.temp_folder, cleanup_enabled=self.cleanup_temp_files)
         
         # Ensure temp folder exists
         if self.use_temp_file and self.temp_folder:
@@ -204,14 +209,11 @@ class AzureBlobContentRetrieverExecutor(ParallelExecutor):
         content_id: ContentIdentifier,
         content: bytes
     ) -> str:
-        """Write content to temporary file."""
-        
-        # Create safe filename from path
-        safe_name = content_id.path.replace('/', '_').replace('\\', '_')
-        temp_file_path = os.path.join(self.temp_folder, safe_name)
-        
-        # Write file
-        with open(temp_file_path, 'wb') as f:
-            f.write(content)
-        
-        return temp_file_path
+        """Write content to a uniquely named temporary file that is deleted by cleanup()."""
+        return self._temp_files.write(content_id.path or content_id.filename or content_id.unique_id, content)
+    
+    async def cleanup(self) -> None:
+        """Delete the temporary files written during the run (unless cleanup_temp_files is false)."""
+        deleted = self._temp_files.cleanup()
+        if deleted and self.debug_mode:
+            logger.debug(f"{self.id}: deleted {deleted} temporary file(s)")

@@ -162,13 +162,13 @@ class AISearchIndexOutputExecutor(ParallelExecutor):
         # Field mappings
         self.chunk_iterator_field = self.get_setting("chunk_iterator_field", default="chunks")
 
-        self.content_to_index_mappings = self.get_setting("content_to_index_mappings", default=None, required=True)
-        if not isinstance(self.content_to_index_mappings, str):
-            raise ValueError("'content_to_index_mappings' must be a JSON string of source -> target field paths")
-        try:
-            self.content_to_index_mappings = json.loads(self.content_to_index_mappings)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"Failed to parse 'content_to_index_mappings' JSON string: {e}")
+        # A mapping or JSON text of source path -> index field
+        self.content_to_index_mappings = self.get_json_setting("content_to_index_mappings")
+        if not self.content_to_index_mappings:
+            raise ValueError(
+                f"{self.id}: 'content_to_index_mappings' is required (a mapping or JSON text of "
+                f"source field path -> index field name)"
+            )
         
         # Indexing options
         self.index_action_type = self.get_setting("index_action_type", default="mergeOrUpload")
@@ -429,28 +429,10 @@ class AISearchIndexOutputExecutor(ParallelExecutor):
         
         for attempt in range(self.max_retries):
             try:
-                # Determine action based on index_action_type
-                if self.index_action_type == "mergeOrUpload":
-                    await search.index_documents(
-                        documents=documents,
-                        merge_or_upload=True
-                    )
-                elif self.index_action_type == "upload":
-                    await search.index_documents(
-                        documents=documents,
-                        merge_or_upload=False
-                    )
-                else:
-                    # For merge and delete, we'd need to extend the connector
-                    # For now, fall back to mergeOrUpload
-                    logger.warning(
-                        f"Action type '{self.index_action_type}' not fully supported. "
-                        f"Using mergeOrUpload."
-                    )
-                    await search.index_documents(
-                        documents=documents,
-                        merge_or_upload=True
-                    )
+                await search.index_documents(
+                    documents=documents,
+                    action=self.index_action_type
+                )
                 
                 # Success - break retry loop
                 return

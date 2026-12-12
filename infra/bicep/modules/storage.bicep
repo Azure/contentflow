@@ -1,5 +1,5 @@
 // Storage Account Module
-// Creates storage account with private endpoints (AILZ) or public endpoints (standalone)
+// Private deployments disable public network access; private endpoints are created by main.bicep
 
 @description('Location for all resources')
 param location string = resourceGroup().location
@@ -24,18 +24,6 @@ param docsContainerName string
 @description('Managed identities that will be given access to the storage account')
 param roleAssignedManagedIdentityPrincipalIds array
 
-@description('Enable private endpoint for AILZ mode')
-param enablePrivateEndpoint bool = false
-
-@description('Subnet ID for private endpoint (required when enablePrivateEndpoint is true)')
-param privateEndpointSubnetId string = ''
-
-@description('Blob Private DNS Zone ID for private endpoint (required when enablePrivateEndpoint is true)')
-param blobPrivateDnsZoneId string = ''
-
-@description('Queue Private DNS Zone ID for private endpoint (required when enablePrivateEndpoint is true)')
-param queuePrivateDnsZoneId string = ''
-
 @description('Public network access setting')
 @allowed(['Enabled', 'Disabled'])
 param publicNetworkAccess string = 'Disabled'
@@ -43,16 +31,12 @@ param publicNetworkAccess string = 'Disabled'
 @description('Log Analytics Workspace ID for diagnostic settings')
 param logAnalyticsWorkspaceId string = ''
 
+@description('Lifecycle management rules (e.g. retention of execution result artifacts)')
+param managementPolicyRules array = []
+
 @description('Tags for resources')
 param tags object = {}
 
-
-var accountRoleAssignments array = [for principalId in roleAssignedManagedIdentityPrincipalIds: {
-          principalId: principalId
-          principalType: 'ServicePrincipal'
-          roleDefinitionIdOrName: 'Contributor'        
-        }
-      ]
 
 var blobRoleAssignments array = [for principalId in roleAssignedManagedIdentityPrincipalIds: {
           principalId: principalId
@@ -101,53 +85,12 @@ module storageAccount 'br/public:avm/res/storage/storage-account:0.27.1' = {
     allowSharedKeyAccess: false
     enableHierarchicalNamespace: false
     publicNetworkAccess: publicNetworkAccess
-    networkAcls: enablePrivateEndpoint ? {
-      defaultAction: 'Deny'
+    networkAcls: {
+      defaultAction: publicNetworkAccess == 'Disabled' ? 'Deny' : 'Allow'
       bypass: 'AzureServices'
       ipRules: []
       virtualNetworkRules: []
-    } : {
-      defaultAction: 'Allow'
-      bypass: 'AzureServices'
     }
-    privateEndpoints: enablePrivateEndpoint ? [
-      {
-        name: '${storageAccountName}-blob-pe'
-        resourceGroupResourceId: resourceGroup().id
-        subnetResourceId: privateEndpointSubnetId
-        service: 'blob'
-        privateLinkServiceConnectionName: '${storageAccountName}-blob-plsc'
-        privateDnsZoneGroups: [
-          {
-            name: 'blob-dns-zone-group'
-            privateDnsZoneGroupConfigs: [
-              {
-                name: 'blob-config'
-                privateDnsZoneResourceId: blobPrivateDnsZoneId
-              }
-            ]
-          }
-        ]
-      }
-      {
-        name: '${storageAccountName}-queue-pe'
-        resourceGroupResourceId: resourceGroup().id
-        subnetResourceId: privateEndpointSubnetId
-        service: 'queue'
-        privateLinkServiceConnectionName: '${storageAccountName}-queue-plsc'
-        privateDnsZoneGroups: [
-          {
-            name: 'queue-dns-zone-group'
-            privateDnsZoneGroupConfigs: [
-              {
-                name: 'queue-config'
-                privateDnsZoneResourceId: queuePrivateDnsZoneId
-              }
-            ]
-          }
-        ]
-      }
-    ] : []
     blobServices: {
       automaticSnapshotPolicyEnabled: true
       deleteRetentionPolicyDays: 7
@@ -161,6 +104,7 @@ module storageAccount 'br/public:avm/res/storage/storage-account:0.27.1' = {
         }
       ]
     }
+    managementPolicyRules: empty(managementPolicyRules) ? null : managementPolicyRules
     queueServices: {
       queues: [
         {
@@ -169,8 +113,8 @@ module storageAccount 'br/public:avm/res/storage/storage-account:0.27.1' = {
         }
       ]
     }
+    // Data-plane roles only: the workload identity has no management-plane access to the account
     roleAssignments: concat(
-      accountRoleAssignments,
       blobRoleAssignments,
       queueRoleAssignments,
       deployerRoleAssignments
@@ -184,4 +128,3 @@ output resourceId string = storageAccount.outputs.resourceId
 output name string = storageAccount.outputs.name
 output primaryBlobEndpoint string = storageAccount.outputs.primaryBlobEndpoint
 output primaryQueueEndpoint string = 'https://${storageAccount.outputs.name}.queue.${environment().suffixes.storage}/'
-output privateEndpoints array = storageAccount.outputs.privateEndpoints

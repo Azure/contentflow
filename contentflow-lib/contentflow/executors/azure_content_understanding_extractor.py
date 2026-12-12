@@ -36,7 +36,7 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
         - url_field (str): Field containing document URL
           Default: "url"
         - output_field (str): Field name for extracted data
-          Default: "content_understanding_output"
+          Default: "content_understanding_result"
         - content_understanding_endpoint (str): Content Understanding service endpoint
           Default: None (uses the deployment's AZURE_CONTENT_UNDERSTANDING_ENDPOINT)
         - content_understanding_credential_type (str): Credential type for service
@@ -46,8 +46,8 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
           Default: None
         - content_understanding_api_version (str): API version to use
           Default: "2025-11-01"
-        - content_understanding_timeout (int): Timeout in seconds for service calls
-          Default: 60
+        - content_understanding_timeout (int): Timeout in seconds for one analysis (submission and polling)
+          Default: 180
         - content_understanding_model_mappings (str): Model deployment mappings in JSON format,
           e.g. '{"gpt-5.2": "my-gpt-52-deployment"}'. Merged over the deployment defaults,
           which map gpt-5.2 and text-embedding-3-large (configurable through the
@@ -55,6 +55,9 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
           model aliases (prebuilt-analyzer-completion, prebuilt-analyzer-completion-mini,
           prebuilt-analyzer-embedding). Entries pointing to retired models are ignored.
           Default: None (deployment defaults only)
+        - update_resource_defaults (bool): Write the mappings as the resource's default model
+          deployments (affects every user of the resource) instead of sending them with each request.
+          Default: False
         - retrieve_figures (bool): Whether to retrieve figure/image files from the analysis result.
           When True, the executor scans the analysis result for figures and downloads
           each figure's image bytes via the Content Understanding Get Result File API.
@@ -82,7 +85,7 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
     
     Output:
         Document or List[Document] with added fields:
-        - data['content_understanding_output']: Dict with content from Azure Content Understanding
+        - data['content_understanding_result']: Dict with content from Azure Content Understanding
     """
     
     def __init__(
@@ -101,7 +104,7 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
         self.analyzer_id = self.get_setting("analyzer_id", default="prebuilt-documentSearch")
         self.content_field = self.get_setting("content_field", default=None)
         self.temp_file_field = self.get_setting("temp_file_path_field", default="temp_file_path")
-        self.output_field = self.get_setting("output_field", default="content_understanding_output")
+        self.output_field = self.get_setting("output_field", default="content_understanding_result")
         self.retrieve_figures = self.get_setting("retrieve_figures", default=False)
         self.figures_output_field = self.get_setting("figures_output_field", default="figures")
         
@@ -119,6 +122,9 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
             "content_understanding_credential_type", 
             default="default_azure_credential"
         )
+        # "subscription_key" is accepted as an alias of "azure_key_credential"
+        if self.content_understanding_credential_type == "subscription_key":
+            self.content_understanding_credential_type = "azure_key_credential"
         self.content_understanding_subscription_key = self.get_setting(
             "content_understanding_subscription_key", 
             default=None
@@ -147,6 +153,8 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
             self.get_setting("content_understanding_model_mappings", default=None),
             executor_id=self.id,
         )
+        # Opt-in: write the mappings as resource-level defaults instead of sending them with each request
+        self.update_resource_defaults = bool(self.get_setting("update_resource_defaults", default=False))
         
         # Create connector
         connector_settings = {
@@ -156,6 +164,7 @@ class AzureContentUnderstandingExtractorExecutor(ParallelExecutor):
             "timeout": self.content_understanding_timeout,
             "polling_interval": self.content_understanding_polling_interval,
             "default_model_deployments": self.content_understanding_model_mappings,
+            "update_resource_defaults": self.update_resource_defaults,
             "max_retries": self.content_understanding_max_retries,
             "retry_backoff_factor": self.content_understanding_retry_backoff_factor
         }

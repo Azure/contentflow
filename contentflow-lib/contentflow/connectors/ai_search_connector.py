@@ -126,21 +126,31 @@ class AISearchConnector(ConnectorBase):
             logger.error(f"AISearchConnector '{self.name}' connection test failed: {e}")
             raise
     
+    INDEX_ACTIONS = ("upload", "merge", "mergeOrUpload", "delete")
+    
     async def index_documents(
         self,
         documents: List[Dict[str, Any]],
-        merge_or_upload: bool = True
+        merge_or_upload: bool = True,
+        action: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Index or update documents in the search index.
+        Index, update or delete documents in the search index.
         
         Args:
             documents: List of document dicts to index
-            merge_or_upload: If True, merge with existing docs; if False, replace
+            merge_or_upload: If True, merge with existing docs; if False, replace (used when
+                ``action`` is not given)
+            action: Explicit index action for every document: ``upload``, ``merge``,
+                ``mergeOrUpload`` or ``delete`` (only the key field is used for ``delete``)
             
         Returns:
             Dict with indexing results
         """
+        if action is None:
+            action = "mergeOrUpload" if merge_or_upload else "upload"
+        if action not in self.INDEX_ACTIONS:
+            raise ValueError(f"Unsupported index action '{action}'. Supported: {', '.join(self.INDEX_ACTIONS)}")
         if not self._session:
             await self.initialize()
         
@@ -153,7 +163,7 @@ class AISearchConnector(ConnectorBase):
         actions = []
         for doc in documents:
             action = {
-                "@search.action": "mergeOrUpload" if merge_or_upload else "upload",
+                "@search.action": action,
                 **doc
             }
             actions.append(action)

@@ -101,7 +101,7 @@ export const NodeEditDialog = ({
             <Label htmlFor="type">Type</Label>
             <Select
               value={editedData.type}
-              onValueChange={(value: any) => setEditedData({ ...editedData, type: value })}
+              onValueChange={(value: string) => setEditedData({ ...editedData, type: value as typeof editedData.type })}
             >
               <SelectTrigger id="type">
                 <SelectValue />

@@ -33,7 +33,9 @@ class TaskQueueClient:
         self,
         queue_url: str,
         queue_name: str,
-        credential: Optional[ChainedTokenCredential] = None
+        credential: Optional[ChainedTokenCredential] = None,
+        client: Optional[QueueClient] = None,
+        poison_client: Optional[QueueClient] = None,
     ):
         """
         Initialize the task queue client.
@@ -42,17 +44,29 @@ class TaskQueueClient:
             queue_url: Azure Storage account queue URL
             queue_name: Name of the queue
             credential: Azure credential (uses DefaultAzureCredential if not provided)
+            client: Optional pre-built queue client (used by tests)
+            poison_client: Optional pre-built client for the poison queue (used by tests)
         """
         self.queue_url = queue_url
         self.queue_name = queue_name
-        self.credential = credential or get_azure_credential()
+        self.poison_queue_name = f"{queue_name}-poison"
         
-        # Create queue client
-        full_queue_url = f"{queue_url}/{queue_name}"
-        self.client = QueueClient.from_queue_url(
-            queue_url=full_queue_url,
-            credential=self.credential
-        )
+        if client is None:
+            self.credential = credential or get_azure_credential()
+            self.client = QueueClient.from_queue_url(
+                queue_url=f"{queue_url}/{queue_name}",
+                credential=self.credential
+            )
+        else:
+            self.credential = credential
+            self.client = client
+        
+        self._poison_client = poison_client
+        # None = not checked yet; the poison queue is optional and never created by the worker.
+        # An injected work-queue client without a poison client means "no poison queue".
+        self._poison_queue_exists: Optional[bool] = None
+        if client is not None and poison_client is None:
+            self._poison_queue_exists = False
         
         logger.info(f"Initialized TaskQueueClient for queue: {queue_name}")
     
@@ -202,12 +216,14 @@ class TaskQueueClient:
         """
         Update message visibility timeout (e.g., to extend processing time).
         
+        Every update returns a new pop receipt; callers must use it for the next update or delete.
+        
         Args:
             message: QueueMessage to update
             visibility_timeout: New visibility timeout in seconds
             
         Returns:
-            Updated QueueMessage
+            Updated QueueMessage (carries the new pop receipt)
         """
         try:
             updated = self.client.update_message(
@@ -215,11 +231,57 @@ class TaskQueueClient:
                 message.pop_receipt,
                 visibility_timeout=visibility_timeout
             )
-            logger.debug(f"Updated message visibility: {message.id}")
+            logger.debug(f"Updated message visibility: {message.id} ({visibility_timeout}s)")
             return updated
         except Exception as e:
             logger.error(f"Failed to update message visibility {message.id}: {e}")
             raise
+    
+    def _get_poison_client(self) -> Optional[QueueClient]:
+        """The client for ``<queue>-poison`` if that queue exists, otherwise None (checked once)."""
+        if self._poison_queue_exists is None:
+            try:
+                if self._poison_client is None:
+                    self._poison_client = QueueClient.from_queue_url(
+                        queue_url=f"{self.queue_url}/{self.poison_queue_name}",
+                        credential=self.credential
+                    )
+                self._poison_client.get_queue_properties()
+                self._poison_queue_exists = True
+                logger.info(f"Poison queue '{self.poison_queue_name}' found; exhausted messages are moved there")
+            except ResourceNotFoundError:
+                self._poison_queue_exists = False
+                logger.info(f"No poison queue '{self.poison_queue_name}'; exhausted messages are deleted")
+            except Exception as e:
+                # Don't cache transient errors; deleting the message is still safe because the
+                # vault execution record keeps the failure and the content identifiers.
+                logger.warning(f"Could not check poison queue '{self.poison_queue_name}': {e}")
+                return None
+        return self._poison_client if self._poison_queue_exists else None
+    
+    def dead_letter_message(self, message: QueueMessage, reason: str) -> bool:
+        """
+        Remove a message that will never succeed from the work queue.
+        
+        The message is copied to ``<queue>-poison`` when that queue exists (it is optional and
+        never created by the worker), then deleted.
+        
+        Returns:
+            True if the message was copied to the poison queue, False if it was only deleted
+        """
+        moved = False
+        poison = self._get_poison_client()
+        if poison is not None:
+            try:
+                poison.send_message(content=message.content)
+                moved = True
+            except Exception as e:
+                logger.warning(f"Failed to copy message {message.id} to poison queue: {e}")
+        self.delete_message(message)
+        logger.warning(
+            f"Dead-lettered message {message.id} ({'moved to ' + self.poison_queue_name if moved else 'deleted'}): {reason}"
+        )
+        return moved
     
     def get_queue_length(self) -> int:
         """

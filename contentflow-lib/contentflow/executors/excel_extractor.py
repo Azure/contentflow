@@ -124,7 +124,7 @@ class ExcelExtractorExecutor(ParallelExecutor):
         self.temp_file_field = self.get_setting("temp_file_path_field", default="temp_file_path")
         self.output_field = self.get_setting("output_field", default="excel_output")
         self.image_output_mode = self.get_setting("image_output_mode", default="base64")
-        self.sheet_separator = self.get_setting("sheet_separator", default="\n\n===\n\n")
+        self.sheet_separator = self.get_setting("sheet_separator", default="\n\n===\n\n", strip=False, unescape=True)
         self.include_empty_cells = self.get_setting("include_empty_cells", default=False)
         self.max_rows_per_table = self.get_setting("max_rows_per_table", default=0)
         self.max_columns_per_table = self.get_setting("max_columns_per_table", default=0)

@@ -1,14 +1,19 @@
 import importlib.metadata
 
 from ._base import CosmosBaseModel
-from ._pipeline import Pipeline
+from ._pipeline import Pipeline, PipelineResource
 from ._executor import ExecutorCatalogDefinition, ExecutorSettingsSchema, ExecutorUIMetadata
 from ._pipeline_execution import (
     PipelineExecution,
     PipelineExecutionEvent,
     ExecutorOutput,
     ExecutionStatus,
-    ExecutorStatus
+    ExecutorStatus,
+    ResultArtifact,
+    SubpipelineRevision,
+    TERMINAL_STATUSES,
+    EXECUTION_PRIVATE_FIELDS,
+    public_execution,
 )
 from ._vault import (
     Vault,
@@ -26,6 +31,7 @@ except importlib.metadata.PackageNotFoundError:
 __all__ = [
             "CosmosBaseModel", 
             "Pipeline",
+            "PipelineResource",
             "ExecutorCatalogDefinition",
             "ExecutorSettingsSchema",
             "ExecutorUIMetadata",
@@ -34,6 +40,11 @@ __all__ = [
             "ExecutorOutput",
             "ExecutionStatus",
             "ExecutorStatus",
+            "ResultArtifact",
+            "SubpipelineRevision",
+            "TERMINAL_STATUSES",
+            "EXECUTION_PRIVATE_FIELDS",
+            "public_execution",
             "Vault",
             "VaultCreateRequest",
             "VaultUpdateRequest",

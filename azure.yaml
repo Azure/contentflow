@@ -22,11 +22,6 @@ services:
       path: ./Dockerfile
       context: ..
       remoteBuild: true
-    hooks:
-      postdeploy:
-        shell: sh
-        run: ../infra/scripts/post-deploy-api.sh
-        continueOnError: false
 
   # ContentFlow Worker - Container App
   worker:
@@ -49,31 +44,42 @@ services:
       remoteBuild: true
     
 # Global hooks
-# hooks:
-#   # Run before provisioning infrastructure
-#   preprovision:
-#     shell: sh
-#     run: ./infra/scripts/pre-provision.sh
-#     interactive: false
-#     continueOnError: false
-  
-#   # Run after infrastructure is provisioned
-#   # postprovision:
-#   #   shell: sh
-#   #   run: ./infra/scripts/post-provision.sh
-#   #   interactive: false
-#   #   continueOnError: false
-
-#   # # Run before deploying all services
-#   # predeploy:
-#   #   shell: sh
-#   #   run: ./infra/scripts/pre-deploy.sh
-#   #   interactive: false
-#   #   continueOnError: false
-
-#   # Run after all services are deployed
-#   postdeploy:
-#     shell: sh
-#     run: ./infra/scripts/post-deploy.sh
-#     interactive: true
-#     continueOnError: false
+hooks:
+  # Validate the deployment mode inputs (and generate the jumpbox password in private mode), then create or
+  # update the Microsoft Entra app registrations (API roles/scope, web SPA) and store their client IDs in the
+  # azd environment. Set ENTRA_SETUP=false to use existing registrations.
+  preprovision:
+    posix:
+      shell: sh
+      run: python3 ./infra/scripts/deployment_prereqs.py && python3 ./infra/scripts/entra_app_registrations.py preprovision
+      interactive: false
+      continueOnError: false
+    windows:
+      shell: pwsh
+      run: python ./infra/scripts/deployment_prereqs.py; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; python ./infra/scripts/entra_app_registrations.py preprovision
+      interactive: false
+      continueOnError: false
+  # Register the deployed web app origin as a sign-in redirect URI (and the Container Apps sign-in callback)
+  postprovision:
+    posix:
+      shell: sh
+      run: python3 ./infra/scripts/entra_app_registrations.py postprovision
+      interactive: false
+      continueOnError: false
+    windows:
+      shell: pwsh
+      run: python ./infra/scripts/entra_app_registrations.py postprovision
+      interactive: false
+      continueOnError: false
+  # First deployment only: re-provision once the images exist (replicas and health probes; see finalize_deployment.py)
+  postdeploy:
+    posix:
+      shell: sh
+      run: python3 ./infra/scripts/finalize_deployment.py
+      interactive: false
+      continueOnError: false
+    windows:
+      shell: pwsh
+      run: python ./infra/scripts/finalize_deployment.py
+      interactive: false
+      continueOnError: false

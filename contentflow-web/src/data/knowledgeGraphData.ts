@@ -1,18 +1,18 @@
-import { Node as FlowNode, Edge as FlowEdge, MarkerType } from "reactflow";
+import { type Node as FlowNode, type Edge as FlowEdge, MarkerType } from "@xyflow/react";
 
-export interface NodeData {
+export type NodeData = {
   label: string;
   type: "person" | "organization" | "concept" | "document" | "technology" | "event";
   description?: string;
   metadata?: Record<string, string>;
-}
+};
 
-export interface EdgeData {
+export type EdgeData = {
   label?: string;
   description?: string;
   type?: string;
   strength?: number;
-}
+};
 
 export interface KnowledgeGraphTemplate {
   id: string;

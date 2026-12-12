@@ -8,8 +8,8 @@ pipelines:
     executors:
       - id: ai_agent
         type: azure_openai_agent # refers to the id in executor_catalog.yaml
-        debug_mode: true
         settings:
+          debug_mode: true
           max_concurrent: 2
           endpoint: "${AZURE_OPENAI_ENDPOINT}"
           deployment_name: "${AZURE_OPENAI_DEPLOYMENT_NAME}"
@@ -21,6 +21,7 @@ pipelines:
 
       - id: pass_through
         type: pass_through # refers to the id in executor_catalog.yaml
-        debug_mode: true
+        settings:
+          debug_mode: true
     
     execution_sequence: [ai_agent, pass_through]

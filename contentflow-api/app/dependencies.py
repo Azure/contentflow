@@ -16,6 +16,8 @@ logger = logging.getLogger("contentflow-api.dependencies")
 # Global instances
 __cosmos_client: CosmosDBClient = None
 __config: ConfigurationProvider = None
+__execution_runner = None
+__content_store = None
 __cache_ttl: int = 60 * 10  # cache for 10 minutes for all services
 
 
@@ -89,6 +91,73 @@ async def get_pipeline_execution_service():
     from app.services.pipeline_execution_service import PipelineExecutionService
     return PipelineExecutionService(await get_cosmos_client())
 
+def get_execution_runner():
+    """The durable execution runner of this replica (None when disabled or not started)."""
+    return __execution_runner
+
+
+def get_content_store():
+    """Blob access to this deployment's storage account with the workload identity."""
+    global __content_store
+    from fastapi import HTTPException
+    from app.settings import get_settings
+    from app.services.content_store import ContentStore
+
+    account_name = get_settings().BLOB_STORAGE_ACCOUNT_NAME
+    if not account_name:
+        raise HTTPException(status_code=503, detail="Content storage is not configured")
+    if __content_store is None:
+        __content_store = ContentStore(account_name=account_name)
+    return __content_store
+
+
+async def start_execution_runner():
+    """Create and start this replica's durable execution runner."""
+    global __execution_runner
+    from app.settings import get_settings
+    from app.services.execution_runner import ExecutionRunner
+    from app.services.pipeline_execution_service import PipelineExecutionService
+    from app.services.result_artifacts import ResultArtifactWriter
+
+    settings = get_settings()
+    if not settings.EXECUTION_RUNNER_ENABLED or __execution_runner is not None:
+        return __execution_runner
+    writer = ResultArtifactWriter(
+        account_name=settings.BLOB_STORAGE_ACCOUNT_NAME,
+        container=settings.EXECUTION_RESULT_CONTAINER,
+        prefix=settings.EXECUTION_RESULT_PREFIX,
+    ) if settings.BLOB_STORAGE_ACCOUNT_NAME else None
+    __execution_runner = ExecutionRunner(
+        store=PipelineExecutionService(await get_cosmos_client()),
+        artifact_writer=writer,
+        concurrency=settings.EXECUTION_RUNNER_CONCURRENCY,
+        lease_seconds=settings.EXECUTION_LEASE_SECONDS,
+        poll_interval=settings.EXECUTION_POLL_INTERVAL_SECONDS,
+        drain_seconds=settings.EXECUTION_DRAIN_SECONDS,
+        max_events=settings.EXECUTION_MAX_EVENTS,
+        event_max_bytes=settings.EXECUTION_EVENT_MAX_BYTES,
+        inline_result_max_bytes=settings.EXECUTION_INLINE_RESULT_MAX_BYTES,
+    )
+    __execution_runner.start()
+    return __execution_runner
+
+
+async def stop_execution_runner():
+    """Drain and stop this replica's execution runner."""
+    global __execution_runner
+    runner = __execution_runner
+    if runner is None:
+        return
+    await runner.stop()
+    if runner.artifact_writer:
+        await runner.artifact_writer.close()
+    __execution_runner = None
+
+
+def is_cosmos_ready() -> bool:
+    return __cosmos_client is not None and __cosmos_client.client is not None
+
+
 async def initialize_executor_catalog():
     """Initialize executor catalog"""
     logger.info(f"{'>'*70}")
@@ -160,9 +229,12 @@ async def initialize_blob_storage():
 
 async def close_all():
     """Close all dependencies"""
-    global __cosmos_client
+    global __cosmos_client, __content_store
     if __cosmos_client:
         await __cosmos_client.close()
+    if __content_store is not None:
+        await __content_store.close()
+        __content_store = None
     
     # Close blob storage
     from app.utils.blob_storage import close_blob_storage_service

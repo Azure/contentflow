@@ -45,15 +45,14 @@ Transform unstructured content (PDFs, Word docs, Excel files, web content, etc.)
 ### Frontend (TypeScript/React)
 
 #### Core Framework
-- **React**: 18+ with TypeScript 5.8+
-- **Vite**: Modern build tool with HMR and optimized production builds
+- **React**: 19 with TypeScript 6
+- **Vite**: 8, modern build tool with HMR and optimized production builds
 - **Node.js**: 18+ runtime
 
 #### UI & Styling
 - **Shadcn/ui**: High-quality accessible component library
 - **Radix UI**: Unstyled, accessible component primitives
-- **Tailwind CSS**: Utility-first CSS framework
-- **PostCSS**: CSS processing and optimization
+- **Tailwind CSS**: 4, utility-first CSS framework (CSS-first configuration in `src/index.css`, `@tailwindcss/vite` plugin)
 
 #### State Management & Data
 - **TanStack Query (React Query)**: Server state management and caching
@@ -61,7 +60,7 @@ Transform unstructured content (PDFs, Word docs, Excel files, web content, etc.)
 - **Zod**: TypeScript-first schema validation
 
 #### Specialized Libraries
-- **ReactFlow**: Visual pipeline builder and graph visualization
+- **React Flow** (`@xyflow/react`): Visual pipeline builder and graph visualization
 - **Monaco Editor**: YAML/code editor with syntax highlighting
 - **js-yaml**: YAML parsing and serialization
 - **Lucide React**: Icon library
@@ -82,10 +81,10 @@ Transform unstructured content (PDFs, Word docs, Excel files, web content, etc.)
 - **Azure Developer CLI (azd)**: Deployment orchestration
 - **Docker**: Container packaging for all services
 
-#### CI/CD & Tools
+#### Tools
 - **Git**: Version control
 - **Shell Scripts**: Deployment automation
-- **Azure AI Landing Zone**: Enterprise security and compliance framework
+- **Private networking**: Private endpoints, internal Container Apps environment, hub-and-spoke (created hub or existing Azure Landing Zone hub)
 
 ---
 
@@ -234,7 +233,7 @@ Categories include:
 
 **Purpose:** Modern web UI for visual pipeline building, vault management, and execution monitoring.
 
-**Technology:** React 18, TypeScript, Vite, Tailwind CSS, ReactFlow
+**Technology:** React 19, TypeScript, Vite, Tailwind CSS 4, React Flow (`@xyflow/react`)
 
 ```
 contentflow-web/
@@ -242,8 +241,6 @@ contentflow-web/
 ├── package.json             # npm dependencies and scripts
 ├── vite.config.ts          # Vite build configuration
 ├── tsconfig.json           # TypeScript configuration
-├── tailwind.config.ts      # Tailwind CSS configuration
-├── postcss.config.js       # PostCSS plugins
 ├── eslint.config.js        # ESLint rules
 ├── components.json         # Shadcn/ui configuration
 ├── Dockerfile
@@ -272,7 +269,7 @@ contentflow-web/
 ```
 
 **Key Features:**
-- **Pipeline Builder**: Visual drag-and-drop interface using ReactFlow
+- **Pipeline Builder**: Visual drag-and-drop interface using React Flow
 - **YAML Editor**: Monaco-based editor with syntax highlighting
 - **Template Gallery**: Pre-built pipeline templates
 - **Vault Management**: Document upload, organization, and browsing
@@ -357,15 +354,16 @@ infra/
 │       ├── app-insights.bicep
 │       └── ...
 └── scripts/               # Deployment and management scripts
-    ├── get-ailz-resources.sh      # Azure AI Landing Zone resource discovery
-    ├── post-deploy-api.sh         # API post-deployment configuration
-    ├── post-deploy-worker.sh      # Worker post-deployment configuration
-    └── ...
+    ├── deployment_prereqs.py      # preprovision: deployment mode validation, jumpbox password
+    ├── entra_app_registrations.py # pre/postprovision: Entra app registrations
+    └── finalize_deployment.py     # postdeploy: first deployment re-provisions to apply replicas and probes
 ```
 
 **Deployment Modes:**
-1. **Basic Mode**: Standalone deployment for development/testing
-2. **Azure AI Landing Zone (AILZ)**: Enterprise deployment with security, compliance, and networking
+1. **Basic Mode** (`DEPLOYMENT_MODE=basic`): Public endpoints protected by Entra ID
+2. **Private Mode** (`DEPLOYMENT_MODE=private`): Workload VNet (created or existing) with private endpoints and an internal Container Apps environment; hub created (Bastion + Windows jumpbox) or an existing Azure Landing Zone hub reused
+
+Both modes support zone redundancy (`ENABLE_ZONE_REDUNDANCY`) and Container Apps authentication (`ENABLE_CONTAINER_APPS_AUTH`).
 
 **Provisioned Resources:**
 - Azure Container Apps (API, Worker, Web)

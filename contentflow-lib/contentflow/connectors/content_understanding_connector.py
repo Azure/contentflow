@@ -5,8 +5,11 @@ This connector provides access to Azure AI Content Understanding
 for document analysis, content extraction, and field extraction.
 """
 
+import base64
 import logging
 import asyncio
+import mimetypes
+import time
 from typing import Dict, Any, Optional, List
 from pathlib import Path
 from functools import wraps
@@ -33,7 +36,10 @@ class ContentUnderstandingConnector(ConnectorBase):
         - api_version: API version (default: '2025-11-01')
         - timeout: Timeout in seconds for service calls (default: 180)
         - polling_interval: Seconds between polling for long-running operations (default: 2)
-        - default_model_deployments: Default model deployment mappings
+        - default_model_deployments: Model deployment mappings (model names / prebuilt aliases -> deployments).
+          Sent with every analysis request (``modelDeployments``) unless ``update_resource_defaults`` is set.
+        - update_resource_defaults: Write the mappings as the resource-level defaults
+          (``PATCH /contentunderstanding/defaults``) and analyze with ``analyzeBinary``. Default: False
     
     Example:
         ```python
@@ -103,7 +109,14 @@ class ContentUnderstandingConnector(ConnectorBase):
         if isinstance(self.polling_interval, str):
             self.polling_interval = int(self.polling_interval)
         
-        self.default_model_deployments = self._resolve_setting("default_model_deployments", default=None)
+        self.default_model_deployments = self._parse_model_deployments(
+            self._resolve_setting("default_model_deployments", required=False, default=None)
+        )
+        update_defaults = self._resolve_setting("update_resource_defaults", required=False, default=False)
+        if isinstance(update_defaults, str):
+            update_defaults = update_defaults.strip().lower() in ("true", "1", "yes")
+        self.update_resource_defaults = bool(update_defaults)
+        self._token_expires_on: float = 0.0
         
         # Retry configuration
         self.max_retries = self._resolve_setting("max_retries", default=3)
@@ -136,37 +149,47 @@ class ContentUnderstandingConnector(ConnectorBase):
         
         if self.credential_type == 'azure_key_credential':
             self.headers["Ocp-Apim-Subscription-Key"] = self.subscription_key
-        elif self.credential_type == 'default_azure_credential':
-            credential = get_azure_credential()
-            token = credential.get_token("https://cognitiveservices.azure.com/.default")
-            self.headers["Authorization"] = f"Bearer {token.token}"
+        else:
+            self._refresh_token()
         
-        if self.default_model_deployments:
-            # Update defaults on the service
-            
-            # parse model deployments
-            if isinstance(self.default_model_deployments, str):
-                # split by comma
-                deployments_list = self.default_model_deployments.split(",")
-                deployments_dict = {}
-                for item in deployments_list:
-                    if ":" in item:
-                        model, deployment = item.split(":", 1)
-                        deployments_dict[model.strip()] = deployment.strip()
-                self.default_model_deployments = deployments_dict
-            
-                await self.update_defaults(self.default_model_deployments)
-                logger.info(
-                    f"Set default model deployments: {self.default_model_deployments}"
-                )
-            else:
-                await self.update_defaults(self.default_model_deployments)
-                logger.info(
-                    f"Set default model deployments: {self.default_model_deployments}"
-                )
+        if self.update_resource_defaults and self.default_model_deployments:
+            # Opt-in: changes the defaults of the whole Content Understanding resource
+            await self.update_defaults(self.default_model_deployments)
+            logger.info(f"Set resource default model deployments: {self.default_model_deployments}")
             
         logger.info(f"Initialized ContentUnderstandingConnector '{self.name}'")
    
+    @staticmethod
+    def _parse_model_deployments(value: Any) -> Optional[Dict[str, str]]:
+        """Accept a mapping or ``model:deployment`` pairs separated by commas."""
+        if not value:
+            return None
+        if isinstance(value, dict):
+            return dict(value)
+        mappings: Dict[str, str] = {}
+        for item in str(value).split(","):
+            if ":" in item:
+                model, deployment = item.split(":", 1)
+                mappings[model.strip()] = deployment.strip()
+        return mappings or None
+    
+    def _refresh_token(self) -> None:
+        """Set (or renew, five minutes before expiry) the Microsoft Entra bearer token."""
+        if self.credential_type != 'default_azure_credential' or self.headers is None:
+            return
+        if time.time() < self._token_expires_on - 300:
+            return
+        token = get_azure_credential().get_token("https://cognitiveservices.azure.com/.default")
+        self.headers["Authorization"] = f"Bearer {token.token}"
+        self._token_expires_on = float(token.expires_on)
+    
+    def _request_headers(self, content_type: Optional[str] = None) -> Dict[str, str]:
+        self._refresh_token()
+        headers = dict(self.headers or {})
+        if content_type:
+            headers["Content-Type"] = content_type
+        return headers
+    
     def _get_analyze_binary_url(self, analyzer_id: str) -> str:
         """Get URL for binary analyze endpoint."""
         return f"{self.endpoint}/contentunderstanding/analyzers/{analyzer_id}:analyzeBinary?api-version={self.api_version}"
@@ -249,7 +272,7 @@ class ContentUnderstandingConnector(ConnectorBase):
         async def _get():
             async with self.session.get(
                 url=self._get_defaults_url(),
-                headers=self.headers
+                headers=self._request_headers()
             ) as response:
                 await self._raise_for_status_with_detail(response)
                 return await response.json()
@@ -288,16 +311,13 @@ class ContentUnderstandingConnector(ConnectorBase):
         if not self.session:
             raise RuntimeError("Connector not initialized. Call initialize() first.")
         
-        headers = self.headers.copy()
-        headers["Content-Type"] = "application/merge-patch+json"
-
         body = {"modelDeployments": model_deployments}
 
         @self._retry_on_error
         async def _patch():
             async with self.session.patch(
                 url=self._get_defaults_url(),
-                headers=headers,
+                headers=self._request_headers("application/merge-patch+json"),
                 json=body
             ) as response:
                 await self._raise_for_status_with_detail(response)
@@ -332,8 +352,21 @@ class ContentUnderstandingConnector(ConnectorBase):
             with open(file_path, "rb") as file:
                 file_bytes = file.read()
             
-            headers = {"Content-Type": "application/octet-stream"}
-            headers.update(self.headers)
+            # Without resource defaults, the model deployments travel with the request (analyze + base64 data);
+            # analyzeBinary has no way to pass them.
+            per_request_models = bool(self.default_model_deployments) and not self.update_resource_defaults
+            if per_request_models:
+                mime_type = mimetypes.guess_type(file_path_obj.name)[0] or "application/octet-stream"
+                request_url = self._get_analyze_url(analyzer_id)
+                request_kwargs = {"json": {
+                    "inputs": [{"data": base64.b64encode(file_bytes).decode("ascii"), "mimeType": mime_type}],
+                    "modelDeployments": self.default_model_deployments,
+                }}
+                content_type = "application/json"
+            else:
+                request_url = self._get_analyze_binary_url(analyzer_id)
+                request_kwargs = {"data": file_bytes}
+                content_type = "application/octet-stream"
             
             logger.debug(
                 f"Analyzing binary file {file_path} ({len(file_bytes)} bytes) "
@@ -343,9 +376,9 @@ class ContentUnderstandingConnector(ConnectorBase):
             @self._retry_on_error
             async def _post():
                 async with self.session.post(
-                    url=self._get_analyze_binary_url(analyzer_id),
-                    headers=headers,
-                    data=file_bytes
+                    url=request_url,
+                    headers=self._request_headers(content_type),
+                    **request_kwargs
                 ) as response:
                     await self._raise_for_status_with_detail(response)
                     operation_location = response.headers.get("operation-location", "")
@@ -396,8 +429,8 @@ class ContentUnderstandingConnector(ConnectorBase):
         try:
             # URL must be wrapped in inputs array
             data = {"inputs": [{"url": url}]}
-            headers = {"Content-Type": "application/json"}
-            headers.update(self.headers)
+            if self.default_model_deployments and not self.update_resource_defaults:
+                data["modelDeployments"] = self.default_model_deployments
             
             logger.debug(f"Analyzing document from URL {url} with analyzer '{analyzer_id}'")
             
@@ -405,7 +438,7 @@ class ContentUnderstandingConnector(ConnectorBase):
             async def _post():
                 async with self.session.post(
                     url=self._get_analyze_url(analyzer_id),
-                    headers=headers,
+                    headers=self._request_headers("application/json"),
                     json=data
                 ) as response:
                     await self._raise_for_status_with_detail(response)
@@ -465,7 +498,7 @@ class ContentUnderstandingConnector(ConnectorBase):
             async def _poll():
                 async with self.session.get(
                     url=operation_location,
-                    headers=self.headers
+                    headers=self._request_headers()
                 ) as poll_response:
                     await self._raise_for_status_with_detail(poll_response)
                     return await poll_response.json()
@@ -581,7 +614,7 @@ class ContentUnderstandingConnector(ConnectorBase):
         async def _get():
             async with self.session.get(
                 url=url,
-                headers=self.headers
+                headers=self._request_headers()
             ) as response:
                 await self._raise_for_status_with_detail(response)
                 return await response.read()

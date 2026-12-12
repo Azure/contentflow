@@ -53,7 +53,7 @@ pipelines:
         type: content_retriever
         settings:
           blob_storage_account: "${AZURE_STORAGE_ACCOUNT_NAME}"
-          blob_storage_credential_type: "default_azure_credential"
+          blob_storage_account_credential_type: "default_azure_credential"
           blob_container_name: "content"
           use_temp_file_for_content: true
           max_concurrent: 3

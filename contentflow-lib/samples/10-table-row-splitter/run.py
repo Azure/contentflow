@@ -187,14 +187,14 @@ async def csv_to_rows_with_streaming():
         # Execute with streaming
         row_count = 0
         async for event in pipeline_executor.execute_stream([input_content]):
-            if event.event_type == "ExecutorInvokedEvent":
+            if event.event_type == "executor_invoked":
                 print(f"  ▶ Executor '{event.executor_id}' started")
-            elif event.event_type == "ExecutorCompletedEvent":
+            elif event.event_type == "executor_completed":
                 print(f"  ✓ Executor '{event.executor_id}' completed")
                 if event.data:
                     items = event.data if isinstance(event.data, list) else [event.data]
                     print(f"    Output: {len(items)} items")
-            elif event.event_type == "WorkflowOutputEvent":
+            elif event.event_type == "output" and event.executor_id == "split_rows":
                 print(f"  📤 Final output received")
                 if event.data:
                     rows = event.data if isinstance(event.data, list) else [event.data]

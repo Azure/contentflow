@@ -127,11 +127,13 @@ class WebScrapingExecutor(BaseExecutor):
         )
         
         # URL configuration
-        self.start_urls = self.get_setting("start_urls", default=None)
-        self.link_patterns = self.get_setting("link_patterns", default=None)
+        # Lists may be YAML lists or comma-separated text; selectors a mapping or JSON text
+        self.start_urls = self.get_list_setting("start_urls") or []
+        self.link_patterns = self.get_list_setting("link_patterns") or []
         
-        self.selectors = self.get_setting("selectors", default="{\"title\": \"title\", \"body\": \"body\"}")
+        self.selectors = self.get_json_setting("selectors", default={"title": "title", "body": "body"})
         self.render_js = self.get_setting("render_js", default=True)
+        self.render_js_timeout_ms = 15000
         self.follow_links = self.get_setting("follow_links", default=False)
         self.max_depth = self.get_setting("max_depth", default=1)
         self.rate_limit = self.get_setting("rate_limit", default=1.0)
@@ -149,12 +151,7 @@ class WebScrapingExecutor(BaseExecutor):
         self.screenshot_filename_template = self.get_setting("screenshot_filename_template", default="{timestamp}_{index}.{ext}")
         self.output_field = self.get_setting("output_field", default="web_scraping_output")
         
-        if self.selectors and isinstance(self.selectors, str):
-            if self.selectors.strip() != "":
-                import json
-                self.selectors = json.loads(self.selectors)
-        
-        
+
         # Create screenshot directory if saving to file
         if self.screenshot_save_to_file and self.screenshot_enabled:
             Path(self.screenshot_output_dir).mkdir(parents=True, exist_ok=True)
@@ -162,14 +159,10 @@ class WebScrapingExecutor(BaseExecutor):
         # Compile regex patterns for link filtering
         self.link_regex_patterns = []
         
-        # Use link_patterns if provided
-        patterns_to_compile = [pattern.strip() for pattern in self.link_patterns.split(",")] if self.link_patterns else []
-        
-        for pattern in patterns_to_compile:
-            if pattern and "*" in pattern:
-                # Convert glob-like pattern to regex
-                regex_pattern = re.escape(pattern).replace("\\*", ".*")
-                self.link_regex_patterns.append(re.compile(f"^{regex_pattern}$"))
+        # Glob-like patterns: '*' matches any characters; a pattern without '*' must match the whole URL
+        for pattern in self.link_patterns:
+            regex_pattern = re.escape(pattern).replace("\\*", ".*")
+            self.link_regex_patterns.append(re.compile(f"^{regex_pattern}$"))
         
         if self.debug_mode:
             logger.debug(f"[{self.id}] Compiled {len(self.link_regex_patterns)} link filter patterns")
@@ -186,7 +179,7 @@ class WebScrapingExecutor(BaseExecutor):
         
         # Priority 1: Use explicit start_urls if provided
         if self.start_urls:
-            start_urls.extend([url.strip() for url in self.start_urls.split(",")])
+            start_urls.extend(self.start_urls)
         
         # Priority 2: If input is provided, check for URLs
         if input:
@@ -305,7 +298,15 @@ class WebScrapingExecutor(BaseExecutor):
         page = await context.new_page()
         try:
             logger.debug(f"[{self.id}] Navigating to {url}")
-            await page.goto(url, wait_until="domcontentloaded")
+            if self.render_js:
+                # Wait for the DOM, then for network idle so client-side rendered content is present
+                await page.goto(url, wait_until="domcontentloaded")
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=self.render_js_timeout_ms)
+                except Exception:
+                    logger.warning(f"[{self.id}] {url} did not reach network idle; extracting the current page")
+            else:
+                await page.goto(url, wait_until="domcontentloaded")
             
             if self.wait_for_selector:
                 try:

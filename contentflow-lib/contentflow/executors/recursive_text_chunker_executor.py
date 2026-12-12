@@ -150,7 +150,10 @@ class RecursiveTextChunkerExecutor(ParallelExecutor):
         
         # Separator hierarchy
         default_separators = ["\n\n", "\n", ". ", " ", ""]
-        self.separators = self.get_setting("separators", default=default_separators)
+        # A YAML list, or comma-separated text with escapes ("\\n\\n,\\n,. , ,"; "\\," is a literal comma)
+        self.separators = self.get_list_setting(
+            "separators", default=default_separators, strip=False, unescape=True, keep_empty=True
+        )
         
         # Length measurement
         self.length_function = self.get_setting("length_function", default="characters")

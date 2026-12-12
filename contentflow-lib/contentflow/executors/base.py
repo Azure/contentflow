@@ -18,8 +18,10 @@ from datetime import datetime
 from agent_framework import Executor, handler, WorkflowContext
 
 from contentflow.utils.secure_condition_evaluator import SecureConditionEvaluator
+from contentflow.utils.secrets import KEYVAULT_REFERENCE_PREFIX, resolve_keyvault_reference
+from contentflow.utils.settings_parsing import parse_json_setting, parse_list_setting, unescape_setting
 
-from ..models import Content, ContentIdentifier
+from ..models import Content, ContentIdentifier, ExecutorLogEntry
 
 logger = logging.getLogger("contentflow.executors.base")
 
@@ -48,7 +50,8 @@ class BaseExecutor(Executor, ABC):
     Configuration Parameters:
         - enabled (bool): Whether the executor is active (default: True)
         - condition (str): Condition to evaluate before processing each content item
-        - fail_pipeline_on_error (bool): Whether to halt the pipeline on errors (default: False)
+        - fail_pipeline_on_error (bool): Whether to halt the pipeline on errors (default: True,
+          the same default as the executor catalog)
         - debug_mode (bool): Enable detailed debug logging (default: False)
     
     Example:
@@ -98,11 +101,16 @@ class BaseExecutor(Executor, ABC):
         if self.condition:
             self.condition = self.condition.strip()
         
-        self.fail_pipeline_on_error = self.settings.get("fail_pipeline_on_error", False)
+        self.fail_pipeline_on_error = self.settings.get("fail_pipeline_on_error", True)
         self.debug_mode = self.settings.get("debug_mode", False)
         self.params = kwargs
         
         self.condition_evaluator = SecureConditionEvaluator()
+        self._parsed_conditions: Dict[str, Any] = {}
+        
+        # Outgoing routes set by the pipeline factory when this executor has conditional edges:
+        # list of (target_id, condition or None, is_default). None means "send everything".
+        self._output_routes: Optional[List[tuple]] = None
         
         if self.debug_mode:
             logger.debug(
@@ -112,10 +120,12 @@ class BaseExecutor(Executor, ABC):
     
     def _resolve_setting_value(self, value: Any) -> Any:
         """
-        Resolve a setting value, supporting environment variable substitution.
+        Resolve a setting value, supporting secret and environment variable references.
         
-        Settings can use ${ENV_VAR_NAME} syntax to reference environment
-        variables, which will be automatically resolved.
+        - ``${keyvault:<secret-name>}`` (optionally ``/<version>``) resolves the secret from the
+          Key Vault at ``AZURE_KEY_VAULT_URL`` using the workload identity. Resolution failures
+          raise instead of falling back to the literal reference.
+        - ``${ENV_VAR_NAME}`` resolves an environment variable.
         
         Args:
             value: The setting value to resolve
@@ -124,6 +134,10 @@ class BaseExecutor(Executor, ABC):
             Resolved setting value
         """
         if isinstance(value, str) and value.startswith('${') and value.endswith('}'):
+            reference = value[2:-1].strip()
+            if reference.startswith(KEYVAULT_REFERENCE_PREFIX):
+                return resolve_keyvault_reference(reference[len(KEYVAULT_REFERENCE_PREFIX):])
+            
             env_var_name = value[2:-1]
             resolved_value = os.getenv(env_var_name)
             
@@ -141,7 +155,9 @@ class BaseExecutor(Executor, ABC):
         self,
         setting_key: str,
         default: Any = None,
-        required: bool = False
+        required: bool = False,
+        strip: bool = True,
+        unescape: bool = False,
     ) -> Any:
         """
         Get a setting value with optional default and environment variable resolution.
@@ -150,6 +166,11 @@ class BaseExecutor(Executor, ABC):
             setting_key: Setting key to retrieve
             default: Default value if not found
             required: Whether this setting is required
+            strip: Strip surrounding whitespace from string values (default). Set to False for
+                settings where whitespace is meaningful, such as separators; a whitespace-only
+                value (for example a newline) is then kept instead of being treated as empty.
+            unescape: Interpret backslash escapes typed as text (``\\n``, ``\\t``, ``\\r``,
+                ``\\\\``) in string values.
             
         Returns:
             Setting value or default
@@ -164,7 +185,8 @@ class BaseExecutor(Executor, ABC):
                 f"Required setting '{setting_key}' not found for executor '{self.id}'"
             )
         
-        value = value.strip() if isinstance(value, str) else value
+        if isinstance(value, str) and strip:
+            value = value.strip()
         if value == "":
             if required:
                 raise ValueError(
@@ -172,7 +194,66 @@ class BaseExecutor(Executor, ABC):
                 )
             return default
         
+        if isinstance(value, str) and value.strip().startswith("${") and value.strip().endswith("}"):
+            return self._resolve_setting_value(value.strip())
+        
+        if unescape and isinstance(value, str):
+            value = unescape_setting(value)
+        
         return self._resolve_setting_value(value)
+    
+    def get_list_setting(
+        self,
+        setting_key: str,
+        default: Any = None,
+        required: bool = False,
+        strip: bool = True,
+        unescape: bool = False,
+        keep_empty: bool = False,
+    ) -> Optional[List[Any]]:
+        """
+        Get a list setting given as a YAML list, a JSON array or comma-separated text.
+        
+        Args:
+            setting_key: Setting key to retrieve
+            default: Default value (list or comma-separated text) if not set
+            required: Whether this setting is required
+            strip: Strip whitespace around each item
+            unescape: Interpret backslash escapes in items (``\\n``, ``\\,`` for a literal comma)
+            keep_empty: Keep empty items
+            
+        Returns:
+            A list, or None when the setting is not set and there is no default
+        """
+        value = self.get_setting(setting_key, default=default, required=required, strip=False)
+        items = parse_list_setting(value, strip=strip, unescape=unescape, keep_empty=keep_empty)
+        if items is None and default is not None and value is not default:
+            items = parse_list_setting(default, strip=strip, unescape=unescape, keep_empty=keep_empty)
+        if required and not items:
+            raise ValueError(f"Required setting '{setting_key}' is empty for executor '{self.id}'")
+        return items
+    
+    def get_json_setting(
+        self,
+        setting_key: str,
+        default: Any = None,
+        required: bool = False,
+        expected: type = dict,
+    ) -> Any:
+        """
+        Get a mapping (or list) setting given as YAML or as JSON text.
+        
+        ``None``, empty text and the strings ``"None"``/``"null"`` mean not set.
+        
+        Raises:
+            ValueError: If the value is not valid JSON or not of the expected type, or a required
+                setting is missing.
+        """
+        value = self.get_setting(setting_key, default=default, required=required)
+        parsed = parse_json_setting(value, setting_name=f"{self.id}.{setting_key}", expected=expected)
+        if parsed is None and required:
+            raise ValueError(f"Required setting '{setting_key}' is empty for executor '{self.id}'")
+        return parsed
     
     def try_extract_nested_field_from_content(
         self,
@@ -184,7 +265,7 @@ class BaseExecutor(Executor, ABC):
         
         Args:
             content: Content item to extract from
-            field_path: Dot-separated path to the field
+            field_path: Dot-separated path to the field; numeric segments index into lists
         Returns:
             Extracted field value or None if not found
         """
@@ -194,6 +275,9 @@ class BaseExecutor(Executor, ABC):
         for field in fields:
             if isinstance(current_value, dict) and field in current_value:
                 current_value = current_value[field]
+            elif isinstance(current_value, list) and field.isdigit() and int(field) < len(current_value):
+                # Numeric path segments index into lists (e.g. excel_output.tables.1.data)
+                current_value = current_value[int(field)]
             else:
                 return None
         
@@ -240,8 +324,11 @@ class BaseExecutor(Executor, ABC):
             # Add content item to evaluation context
             evaluation_data.update(content.model_dump())
             
-            # Evaluate the condition
-            condition_group = self.condition_evaluator.parse_condition_string(condition)
+            # Evaluate the condition (parsed once per executor)
+            condition_group = self._parsed_conditions.get(condition)
+            if condition_group is None:
+                condition_group = self.condition_evaluator.parse_condition_string(condition)
+                self._parsed_conditions[condition] = condition_group
             result = self.condition_evaluator.evaluate(condition_group, evaluation_data)
             logger.debug(f"{self.id}: Evaluated condition {condition} with result {result} for document {content.id.canonical_id}")
                 
@@ -250,6 +337,78 @@ class BaseExecutor(Executor, ABC):
         except Exception as e:
             logger.error(f"Error evaluating condition for document {content.id.canonical_id}: {e}")
             raise Exception(f"Failed to evaluate condition '{condition}': {str(e)}")
+    
+    def set_output_routes(self, routes: Optional[List[tuple]]) -> None:
+        """
+        Configure per-item routing for this executor's outgoing edges.
+        
+        Set by the pipeline factory when at least one outgoing edge has a condition. Each route is
+        ``(target_id, condition, is_default)``: ``condition`` None sends every item, a condition
+        string sends the items that match it, and a default route receives the items that match
+        none of the conditional routes. For list messages every route receives a (possibly empty)
+        list so joins downstream still complete; a single item is only sent to matching routes.
+        """
+        self._output_routes = routes or None
+    
+    def _route_matches(self, content: Content, condition: str) -> bool:
+        try:
+            return self.evaluate_condition(content, condition)
+        except Exception as e:
+            logger.error(f"{self.id}: edge condition '{condition}' failed for "
+                         f"{content.id.canonical_id if content.id else 'unknown'}: {e}")
+            raise
+    
+    async def _send_downstream(
+        self,
+        content: Union[Content, List[Content]],
+        ctx: WorkflowContext[Union[Content, List[Content]], Union[Content, List[Content]]]
+    ) -> None:
+        """Send content to the next executors, applying conditional edge routes when configured."""
+        if not self._output_routes:
+            await ctx.send_message(content)
+            return
+        
+        items = content if isinstance(content, list) else [content]
+        conditional = [(t, c) for t, c, is_default in self._output_routes if c and not is_default]
+        matched_any = [False] * len(items)
+        per_target: Dict[str, List[Content]] = {}
+        for target_id, condition in conditional:
+            selected = []
+            for index, item in enumerate(items):
+                if self._route_matches(item, condition):
+                    selected.append(item)
+                    matched_any[index] = True
+            per_target[target_id] = selected
+        
+        for target_id, condition, is_default in self._output_routes:
+            if is_default:
+                selected = [item for index, item in enumerate(items) if not matched_any[index]]
+            elif condition:
+                selected = per_target[target_id]
+            else:
+                selected = items
+            if isinstance(content, list):
+                await ctx.send_message(list(selected), target_id=target_id)
+            elif selected:
+                await ctx.send_message(selected[0], target_id=target_id)
+            if self.debug_mode:
+                logger.debug(f"{self.id}: routed {len(selected)} of {len(items)} item(s) to '{target_id}'")
+    
+    def _record_failure(self, input: Union[Content, List[Content]], start_time: datetime, error: Exception) -> None:
+        """Add a failed log entry to items that pass through after a non-fatal executor error."""
+        for item in (input if isinstance(input, list) else [input]):
+            if not isinstance(item, Content):
+                continue
+            if any(log.executor_id == self.id for log in item.executor_logs):
+                continue
+            item.executor_logs.append(ExecutorLogEntry(
+                executor_id=self.id,
+                start_time=start_time,
+                end_time=datetime.now(),
+                status="failed",
+                details={},
+                errors=[str(error)],
+            ))
     
     @handler
     async def handle_content(
@@ -276,7 +435,7 @@ class BaseExecutor(Executor, ABC):
                 logger.info(f"Executor {self.id} is disabled, skipping execution.")
             
             # Send the original input unmodified downstream
-            await ctx.send_message(input)
+            await self._send_downstream(input, ctx)
             
             # Yield the original input as output of this executor
             await ctx.yield_output(input)
@@ -302,7 +461,7 @@ class BaseExecutor(Executor, ABC):
                         logger.debug(f"{self.id}: Skipping content {input.id.canonical_id} due to condition not met.")
                         
                         # Pass through the original document if condition not met
-                        await ctx.send_message(input)
+                        await self._send_downstream(input, ctx)
                         await ctx.yield_output(input)
                         return
                 else:
@@ -341,7 +500,7 @@ class BaseExecutor(Executor, ABC):
             elapsed = (datetime.now() - start_time).total_seconds()
             
             # Send the processed content item(s) downstream
-            await ctx.send_message(processed_content)
+            await self._send_downstream(processed_content, ctx)
             
             logger.info(
                     f"{self.id}: completed processing {1 if isinstance(input, Content) else f'{len(input)} input content item(s)'} "
@@ -364,9 +523,19 @@ class BaseExecutor(Executor, ABC):
             if self.fail_pipeline_on_error:
                 raise e
             else:
-                # Pass through the original document if error is not fatal
-                await ctx.send_message(input)
+                # Pass through the original content if the error is not fatal; record the failure on the items
+                self._record_failure(input, start_time, e)
+                await self._send_downstream(input, ctx)
                 await ctx.yield_output(input)
+    
+    async def cleanup(self) -> None:
+        """
+        Release resources created while the pipeline ran (for example temporary files).
+        
+        Called by ``PipelineExecutor`` when a run finishes and when it is closed. The default
+        implementation does nothing; executors that create resources override it.
+        """
+        return None
     
     @abstractmethod
     async def process_input(

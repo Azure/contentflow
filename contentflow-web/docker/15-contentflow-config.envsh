@@ -1,0 +1,27 @@
+#!/bin/sh
+# Sourced by the nginx image entrypoint before templates are rendered (runs as the unprivileged
+# nginx user). Writes the browser runtime configuration and exports values used by the nginx CSP
+# template.
+set -e
+
+json_escape() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+CF_API_BASE_URL="${API_BASE_URL:-${VITE_API_BASE_URL:-}}"
+CF_AUTHORITY_HOST="${ENTRA_AUTHORITY_HOST:-https://login.microsoftonline.com}"
+CF_RUNTIME_DIR="${CONTENTFLOW_RUNTIME_DIR:-/usr/share/nginx/runtime}"
+
+mkdir -p "$CF_RUNTIME_DIR"
+cat > "$CF_RUNTIME_DIR/config.js" <<CONFIG
+window.__CONTENTFLOW_CONFIG__ = {
+  "apiBaseUrl": "$(json_escape "$CF_API_BASE_URL")",
+  "authEnabled": "$(json_escape "${AUTH_ENABLED:-true}")",
+  "tenantId": "$(json_escape "${ENTRA_TENANT_ID:-}")",
+  "clientId": "$(json_escape "${ENTRA_CLIENT_ID:-}")",
+  "apiScope": "$(json_escape "${ENTRA_API_SCOPE:-}")",
+  "authorityHost": "$(json_escape "$CF_AUTHORITY_HOST")"
+};
+CONFIG
+
+export CONTENTFLOW_API_ORIGIN="$(printf '%s' "$CF_API_BASE_URL" | sed -E 's#^(https?://[^/]+).*#\1#')"
+export CONTENTFLOW_AUTHORITY_HOST="$CF_AUTHORITY_HOST"
+export CONTENTFLOW_RUNTIME_DIR="$CF_RUNTIME_DIR"

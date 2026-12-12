@@ -4,9 +4,6 @@ param location string = resourceGroup().location
 @description('Log Analytics workspace name')
 param logAnalyticsWorkspaceName string
 
-@description('User Assigned Identity that be given access to the Log Analytics Workspace')
-param roleAssignedManagedIdentityPrincipalIds string[]
-
 @description('Tags for resources')
 param tags object = {}
 
@@ -18,13 +15,7 @@ module logAnalytics 'br:mcr.microsoft.com/bicep/avm/res/operational-insights/wor
     tags: tags
     skuName: 'PerGB2018'
     dataRetention: 30
-    roleAssignments:[
-      for principalId in roleAssignedManagedIdentityPrincipalIds: {
-        principalId: principalId
-        principalType: 'ServicePrincipal'
-        roleDefinitionIdOrName: 'Log Analytics Contributor'        
-      }
-    ]
+    // No workload role assignments: telemetry is sent through Application Insights
   }
 }
 

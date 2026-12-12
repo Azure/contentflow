@@ -3,12 +3,13 @@
 import csv
 import io
 import logging
+from datetime import datetime
 from typing import Dict, Any, Optional, List, Union
 
 from agent_framework import WorkflowContext
 
 from .base import BaseExecutor
-from ..models import Content, ContentIdentifier
+from ..models import Content, ContentIdentifier, ExecutorLogEntry
 
 logger = logging.getLogger("contentflow.executors.table_row_splitter_executor")
 
@@ -134,12 +135,12 @@ class TableRowSplitterExecutor(BaseExecutor):
         self.include_row_index = self.get_setting("include_row_index", default=True)
         self.include_headers = self.get_setting("include_headers", default=True)
         self.preserve_parent_data = self.get_setting("preserve_parent_data", default=False)
-        self.parent_data_fields = self.get_setting("parent_data_fields", default=None)
+        self.parent_data_fields = self.get_list_setting("parent_data_fields")
         self.output_format = self.get_setting("output_format", default="dict")
         
         # CSV configuration
-        self.csv_delimiter = self.get_setting("csv_delimiter", default=",")
-        self.csv_quotechar = self.get_setting("csv_quotechar", default='"')
+        self.csv_delimiter = self.get_setting("csv_delimiter", default=",", strip=False, unescape=True)
+        self.csv_quotechar = self.get_setting("csv_quotechar", default='"', strip=False, unescape=True)
         
         # Row filtering
         self.max_rows = self.get_setting("max_rows", default=None)
@@ -207,10 +208,20 @@ class TableRowSplitterExecutor(BaseExecutor):
             table_data = self.try_extract_nested_field_from_content(content, self.table_field)
             
             if table_data is None:
+                # Items without the table pass through unchanged so they are not lost downstream
                 logger.warning(
-                    f"Table field '{self.table_field}' not found in content {content.id.canonical_id}"
+                    f"Table field '{self.table_field}' not found in content {content.id.canonical_id}; "
+                    f"passing the item through unchanged"
                 )
-                return []
+                content.executor_logs.append(ExecutorLogEntry(
+                    executor_id=self.id,
+                    start_time=datetime.now(),
+                    end_time=datetime.now(),
+                    status="skipped",
+                    details={"reason": "table field not found", "table_field": self.table_field},
+                    errors=[]
+                ))
+                return [content]
             
             if self.debug_mode:
                 logger.debug(

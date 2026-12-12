@@ -151,7 +151,10 @@ class ExecutorConfig(BaseModel):
                             f"Setting '{key}' must be boolean, got {type(value)}"
                         )
                 
-                elif schema.type == 'string' and not isinstance(value, str):
+                elif schema.type == 'string' and not isinstance(value, (str, list, dict)):
+                    # Lists and mappings are kept as they are: executors read list settings
+                    # (YAML list or comma-separated text) and JSON settings (mapping or JSON
+                    # text) with get_list_setting() / get_json_setting().
                     value = str(value)
                 
                 # Range validation

@@ -99,8 +99,8 @@ async def run_pipeline():
             print(f"\n📄 Sample Results (First Document):")
             print(f"  Document ID: {first_doc.id}")
             
-            if 'content_understanding_output' in first_doc.data:
-                cu_output = first_doc.data['content_understanding_output']
+            if 'content_understanding_result' in first_doc.data:
+                cu_output = first_doc.data['content_understanding_result']
                 
                 if 'text' in cu_output and cu_output['text']:
                     print(f"\n  📝 Text Extraction:")

@@ -109,7 +109,7 @@ class WordExtractorExecutor(ParallelExecutor):
         self.temp_file_field = self.get_setting("temp_file_path_field", default="temp_file_path")
         self.output_field = self.get_setting("output_field", default="word_output")
         self.image_output_mode = self.get_setting("image_output_mode", default="base64")
-        self.paragraph_separator = self.get_setting("paragraph_separator", default="\n")
+        self.paragraph_separator = self.get_setting("paragraph_separator", default="\n", strip=False, unescape=True)
         self.include_empty_paragraphs = self.get_setting("include_empty_paragraphs", default=False)
         
         # Validate image output mode

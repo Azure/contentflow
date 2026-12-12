@@ -10,6 +10,7 @@ This module provides the PipelineExecutor class that handles:
 
 import logging
 import traceback
+import uuid
 from typing import Any, Dict, List, Optional, AsyncIterator, Union, cast
 from pathlib import Path
 from datetime import datetime, timezone
@@ -24,6 +25,21 @@ from .pipeline_factory import PipelineFactory
 from ._pipeline import PipelineEvent, PipelineResult, PipelineStatus
 
 logger = logging.getLogger("contentflow.lib.pipeline.executor")
+
+
+async def cleanup_workflow_executors(workflow: Any) -> None:
+    """Call ``cleanup()`` on every executor of an Agent Framework workflow (errors are logged, not raised)."""
+    get_executors = getattr(workflow, "get_executors_list", None)
+    for executor in (get_executors() if get_executors else []):
+        cleanup = getattr(executor, "cleanup", None)
+        if cleanup is None:
+            continue
+        try:
+            result = cleanup()
+            if hasattr(result, "__await__"):
+                await result
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Cleanup of executor '{getattr(executor, 'id', '?')}' failed: {e}")
 
 class PipelineExecutor:
     """
@@ -74,7 +90,8 @@ class PipelineExecutor:
         factory: PipelineFactory,
         pipeline_name: str,
         pipeline: Optional[Workflow] = None,
-        auto_initialize: bool = True
+        auto_initialize: bool = True,
+        execution_id: Optional[str] = None,
     ):
         """
         Initialize the pipeline executor.
@@ -84,11 +101,18 @@ class PipelineExecutor:
             pipeline_name: Name of the pipeline to execute
             pipeline: Pre-created Workflow instance (optional, internal implementation detail)
             auto_initialize: Whether to auto-initialize on first execute
+            execution_id: Value for ``${execution.id}`` placeholders that are still in the definition
+                (the API and worker fill them before the library runs). Default: a new UUID per execute()
+                call; ``${execution.pipeline_id}`` is filled with the pipeline name.
         """
         self.factory = factory
         self.pipeline_name = pipeline_name
         self._pipeline = pipeline
         self.auto_initialize = auto_initialize
+        self._fixed_execution_id = execution_id
+        self.execution_id = execution_id or str(uuid.uuid4())
+        self._built_execution_id: Optional[str] = None
+        self._runs = 0
         
         self._initialized = False
         self._events: List[PipelineEvent] = []
@@ -99,16 +123,18 @@ class PipelineExecutor:
     def from_config_file(
         cls,
         config_path: Union[str, Path],
-        pipeline_name: str,
+        pipeline_name: Optional[str] = None,
         executor_catalog_path: Optional[Union[str, Path]] = None,
-        auto_initialize: bool = True
+        auto_initialize: bool = True,
+        execution_id: Optional[str] = None,
     ) -> "PipelineExecutor":
         """
         Create a PipelineExecutor from configuration file.
         
         Args:
             config_path: Path to pipeline configuration YAML
-            pipeline_name: Name of the pipeline to execute
+            pipeline_name: Name of the pipeline to execute (default: the file's ``pipeline:``
+                entry or its only pipeline)
             executor_catalog_path: Optional path to executor catalog
             auto_initialize: Whether to auto-initialize on first execute
             
@@ -123,11 +149,19 @@ class PipelineExecutor:
             executor_catalog_path=executor_catalog_path
         )
         
+        pipeline_name = pipeline_name or factory.main_pipeline_name
+        if not pipeline_name:
+            raise ValueError(
+                f"{config_path} defines several pipelines; pass pipeline_name "
+                f"(available: {factory.get_pipeline_names()})"
+            )
+        
         # Create executor
         return cls(
             factory=factory,
             pipeline_name=pipeline_name,
-            auto_initialize=auto_initialize
+            auto_initialize=auto_initialize,
+            execution_id=execution_id,
         )
         
     @classmethod
@@ -135,10 +169,13 @@ class PipelineExecutor:
         cls,
         pipeline_definition: Dict[str, Any],
         executor_catalog_path: Optional[Union[str, Path]] = None,
-        auto_initialize: bool = True
+        auto_initialize: bool = True,
+        pipeline_name: Optional[str] = None,
+        pipeline_resolver: Optional[Any] = None,
+        execution_id: Optional[str] = None,
     ) -> "PipelineExecutor":
         """
-        Create a PipelineExecutor from a pipeline definition dictionary.
+        Create a PipelineExecutor from a pipeline definition dictionary or a parsed pipeline document.
         
         Pipeline definition dict format:
         ```python
@@ -161,14 +198,26 @@ class PipelineExecutor:
             # or
             "edges": [
                 {"from": "retrieve_content", "to": "extract_content"}
-            ]
+            ],
+            # optional sub-pipelines used by `subpipeline` steps
+            "subpipelines": [ {"name": "per_document", "executors": [...], ...} ]
         }
         ```
         
+        A whole parsed YAML document (``{"pipeline": {...}}`` and/or ``{"pipelines": [...]}``) is
+        also accepted, so the other pipelines of the document can be used as sub-pipelines.
+        
         Args:
-            pipeline_definition: Dict with a pipeline definition
+            pipeline_definition: Dict with a pipeline definition, or a parsed pipeline document
             executor_catalog_path: Optional path to executor catalog
             auto_initialize: Whether to auto-initialize on first execute
+            pipeline_name: Pipeline to run when the document defines several pipelines
+                (default: the ``pipeline:`` entry, the only pipeline, or the only pipeline that is
+                not used as a sub-pipeline)
+            pipeline_resolver: Optional callable resolving saved-pipeline references
+                (``settings.pipeline_id``) and sub-pipelines that are not defined in the document; it
+                receives the sub-pipeline step settings and returns a definition named ``saved_<id>``
+            execution_id: Value for unfilled ``${execution.id}`` placeholders (default: a UUID per run)
             
         Returns:
             Configured PipelineExecutor instance
@@ -178,14 +227,42 @@ class PipelineExecutor:
         # Create factory
         factory = PipelineFactory.from_pipeline_definition_dict(
             pipeline_definition=pipeline_definition,
-            executor_catalog_path=executor_catalog_path
+            executor_catalog_path=executor_catalog_path,
+            pipeline_name=pipeline_name,
+            pipeline_resolver=pipeline_resolver,
         )
         
         # Create executor
         return cls(
             factory=factory,
-            pipeline_name=pipeline_definition['name'],
-            auto_initialize=auto_initialize
+            pipeline_name=factory.main_pipeline_name,
+            auto_initialize=auto_initialize,
+            execution_id=execution_id,
+        )
+    
+    @classmethod
+    def from_pipeline_document(
+        cls,
+        document: Dict[str, Any],
+        pipeline_name: Optional[str] = None,
+        executor_catalog_path: Optional[Union[str, Path]] = None,
+        auto_initialize: bool = True,
+        pipeline_resolver: Optional[Any] = None,
+        execution_id: Optional[str] = None,
+    ) -> "PipelineExecutor":
+        """
+        Create a PipelineExecutor from a parsed pipeline YAML document (``pipeline:``/``pipelines:``).
+        
+        Every pipeline in the document is available to ``subpipeline`` steps. Use this entry point
+        when the stored YAML may contain a ``pipelines:`` list.
+        """
+        return cls.from_pipeline_definition_dict(
+            pipeline_definition=document,
+            executor_catalog_path=executor_catalog_path,
+            auto_initialize=auto_initialize,
+            pipeline_name=pipeline_name,
+            pipeline_resolver=pipeline_resolver,
+            execution_id=execution_id,
         )
     
     @classmethod
@@ -232,22 +309,43 @@ class PipelineExecutor:
         
         # Create pipeline if not provided
         if self._pipeline is None:
-            self._pipeline = await self.factory.create_pipeline(self.pipeline_name)
-            logger.debug(f"Pipeline created: {self.pipeline_name}")
+            await self._build_pipeline()
         
         self._initialized = True
         logger.info("PipelineExecutor initialization complete")
+    
+    async def _build_pipeline(self) -> None:
+        self.factory.execution_values = {"id": self.execution_id, "pipeline_id": self.pipeline_name}
+        self._pipeline = await self.factory.create_pipeline(self.pipeline_name)
+        self._built_execution_id = self.execution_id
+        logger.debug(f"Pipeline created: {self.pipeline_name} (execution id {self.execution_id})")
+    
+    async def _prepare_run(self) -> None:
+        """Give every run its own ``${execution.id}``; rebuild only when the definition uses the placeholder."""
+        if self._runs > 0 and not self._fixed_execution_id:
+            self.execution_id = str(uuid.uuid4())
+        self._runs += 1
+        if (self._built_execution_id is not None and self._built_execution_id != self.execution_id
+                and self.factory.uses_execution_placeholders()):
+            await self._build_pipeline()
+    
+    async def _cleanup_executors(self) -> None:
+        """Let every executor release run resources (for example delete temporary files)."""
+        if self._pipeline is None:
+            return
+        await cleanup_workflow_executors(self._pipeline)
     
     async def cleanup(self) -> None:
         """
         Cleanup the pipeline executor.
         
         This includes:
-        - Cleaning up all connectors
+        - Releasing executor resources such as temporary files
         - Clearing cached data
         """
         logger.info("Cleaning up PipelineExecutor")
-                
+        
+        await self._cleanup_executors()
         self._initialized = False
         logger.info("PipelineExecutor cleanup complete")
     
@@ -276,6 +374,8 @@ class PipelineExecutor:
                 "PipelineExecutor not initialized. Call initialize() first or "
                 "set auto_initialize=True"
             )
+        
+        await self._prepare_run()
 
         logger.info(
             f"Executing pipeline '{self.pipeline_name}' for input of {len(input) if isinstance(input, list) else 1} document(s)."
@@ -324,6 +424,8 @@ class PipelineExecutor:
                 f"Pipeline execution failed: {self.pipeline_name}",
                 exc_info=True
             )
+        finally:
+            await self._cleanup_executors()
 
         # Calculate duration
         end_time = datetime.now(timezone.utc)
@@ -369,6 +471,8 @@ class PipelineExecutor:
         if not self._initialized:
             raise RuntimeError("PipelineExecutor not initialized")
         
+        await self._prepare_run()
+        
         logger.debug(f"Streaming pipeline execution: {self.pipeline_name}")
         
         try:
@@ -409,6 +513,8 @@ class PipelineExecutor:
             )
             
             yield error_event
+        finally:
+            await self._cleanup_executors()
     
     def get_pipeline_info(self) -> Dict[str, Any]:
         """

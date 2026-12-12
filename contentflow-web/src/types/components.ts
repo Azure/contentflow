@@ -1,19 +1,16 @@
-
+import type { Edge, Node } from "@xyflow/react";
+import type { ExecutorWithUI } from "@/lib/executorUiMapper";
 
 // ============================================================================
-// Executor Types (for component display and interaction)
+// Shared value types
 // ============================================================================
 
-// export interface ExecutorType {
-//   id: string;
-//   type: string;
-//   name: string;
-//   icon: React.ReactNode;
-//   color: string;
-//   category: "extract" | "transform" | "analyze" | "pipeline" | "media" | "enrichment" | "input" | "output";
-//   description?: string;
-// }
+/** A value that survives JSON serialisation (pipeline settings, execution payloads). */
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+export type JsonObject = { [key: string]: JsonValue };
 
+/** Executor settings as written to the pipeline YAML. */
+export type ExecutorSettings = Record<string, unknown>;
 
 // ============================================================================
 // Executor Types
@@ -43,7 +40,7 @@ export interface ExecutorSetting {
   description?: string;
   placeholder?: string;
   required?: boolean;
-  default?: any;
+  default?: unknown;
   ui_component?: string;
   options?: string[];
   min?: number;
@@ -55,91 +52,178 @@ export interface ExecutorSetting {
 // Pipeline Types
 // ============================================================================
 
+/** UI node/edge state persisted with a pipeline (React Flow nodes minus runtime-only fields). */
+export interface StoredPipelineNode {
+  id: string;
+  type?: string;
+  position: { x: number; y: number };
+  data: {
+    label?: string;
+    executor?: Partial<ExecutorWithUI> & { id?: string };
+    config?: ExecutorNodeConfig;
+    selectedPipelineId?: string;
+    selectedPipelineName?: string;
+  };
+  width?: number;
+  height?: number;
+  positionAbsolute?: { x: number; y: number };
+  [key: string]: unknown;
+}
+
 export interface Pipeline {
   id: string;
   name: string;
   description: string;
   yaml: string;
-  nodes?: any[];
-  edges?: any[];
+  nodes?: StoredPipelineNode[] | null;
+  edges?: Edge[] | null;
   created_at: string;
   updated_at: string;
-  created_by?: string;
+  created_by?: string | null;
   tags?: string[];
-  version?: string;
+  version?: string | null; // free-text version label
   enabled?: boolean; // whether the pipeline is enabled
-  retry_delay?: number; // delay between retries in seconds
   timeout?: number; // timeout for pipeline execution in seconds
-  retries?: number; // number of retries on failure
+  revision?: number; // incremented whenever the definition changes
+  updated_by?: string | null; // object id of the author of the current revision
+  approval_status?: "draft" | "approved"; // approval state of the current revision
+  approved_revision?: number | null; // revision that executions run
+  approved_by?: string | null;
+  approved_at?: string | null;
+  approved_yaml?: string | null; // YAML of the approved revision (credential settings redacted)
+  /** Names of the `${inputs.<name>}` placeholders in the revision that would run. */
+  declared_parameters?: string[];
 }
 
 export interface SavePipelineRequest {
   id?: string; // id of the pipeline (optional for creation)
-  name: string; // name of the pipeline
-  description?: string; // description of the pipeline
-  yaml: string; // updated YAML configuration
-  nodes?: any[]; // visual nodes for UI
-  edges?: any[]; // visual edges for UI
-  tags?: string[]; // updated tags
-  version?: string; // updated version
-  enabled?: boolean; // updated enabled status
-  retry_delay?: number; // updated retry delay in seconds
-  timeout?: number; // updated timeout in seconds
-  retries?: number; // updated number of retries
+  name: string;
+  description?: string;
+  yaml: string;
+  nodes?: StoredPipelineNode[];
+  edges?: Edge[];
+  tags?: string[];
+  version?: string;
+  enabled?: boolean;
+  timeout?: number; // timeout in seconds
 }
 
-
-export interface PipelineExecutionRequest {
-  pipelineId: string;
-  inputs?: Record<string, any>;
-  configuration?: Record<string, any>;
+/** A content item passed to an execution (`inputs.content[]`). */
+export interface ContentItemInput {
+  id: {
+    source_type?: string;
+    container?: string;
+    path: string;
+    filename?: string;
+    canonical_id?: string;
+    metadata?: Record<string, string | number | boolean | null>;
+  };
+  data?: Record<string, unknown>;
 }
 
-export interface PipelineExecutionResponse {
-  executionId: string;
-  status: 'pending' | 'running' | 'completed' | 'failed';
-  startedAt: string;
-  completedAt?: string;
-  outputs?: Record<string, any>;
-  error?: string;
+export type ExecutionParameterValue = string | number | boolean;
+
+export interface ExecutionInputs {
+  content?: ContentItemInput[];
+  parameters?: Record<string, ExecutionParameterValue>;
+}
+
+export type ExecutionStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
+export type ExecutorStatus = "pending" | "running" | "completed" | "failed" | "skipped";
+
+export interface ExecutionOutputs {
+  content_count?: number;
+  content?: unknown[];
+  content_truncated?: boolean;
+  [key: string]: unknown;
 }
 
 export interface PipelineExecution {
   id: string;
   pipeline_id: string;
   pipeline_name: string;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
-  inputs?: Record<string, any>;
-  configuration?: Record<string, any>;
-  outputs?: Record<string, any>;
+  status: ExecutionStatus;
+  inputs?: ExecutionInputs | null;
+  configuration?: Record<string, unknown> | null;
+  outputs?: ExecutionOutputs | null;
+  queued_at?: string;
   started_at?: string;
   completed_at?: string;
   duration_seconds?: number;
   error?: string;
   executor_outputs?: Record<string, ExecutorOutput>;
   events?: PipelineExecutionEvent[];
+  event_count?: number;
+  events_truncated?: boolean;
   created_by?: string;
+  pipeline_revision?: number;
+  attempts?: number;
+  cancel_requested?: boolean;
+  result_artifact?: {
+    url: string;
+    container: string;
+    blob_path: string;
+    etag?: string;
+    version_id?: string;
+    size_bytes: number;
+    sha256: string;
+    created_at: string;
+  } | null;
 }
 
 export interface ExecutorOutput {
   executor_id: string;
   timestamp: string;
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
-  data?: any;
-  error?: any;
+  status: ExecutorStatus;
+  data?: unknown;
+  error?: unknown;
   duration_ms?: number;
 }
 
 export interface PipelineExecutionEvent {
   event_type: string;
-  executor_id?: string;
+  executor_id?: string | null;
   timestamp: string;
-  data?: any;
-  additional_info?: any;
-  error?: any;
+  data?: unknown;
+  additional_info?: unknown;
+  error?: unknown;
   status?: string;
 }
 
+/** The stored result artifact (`executions/<id>/result.json`). */
+export interface ExecutionResult {
+  execution_id?: string;
+  pipeline_id?: string;
+  pipeline_revision?: number;
+  content?: unknown[];
+  [key: string]: unknown;
+}
+
+// ============================================================================
+// Content (execution uploads and browsing)
+// ============================================================================
+
+export interface ContentListItem {
+  container: string;
+  path: string;
+  size: number;
+  last_modified?: string;
+  content_type?: string;
+}
+
+export interface ContentListResponse {
+  items: ContentListItem[];
+  truncated: boolean;
+}
+
+export interface UploadedContentItem {
+  id: { source_type: string; container: string; path: string; filename: string };
+  size: number;
+}
+
+export interface ContentUploadResponse {
+  items: UploadedContentItem[];
+}
 
 // ============================================================================
 // Vault Types
@@ -154,7 +238,7 @@ export interface Vault {
   save_execution_output?: boolean;
   tags: string[];
   enabled?: boolean;
-  created_by?: string;
+  created_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -176,35 +260,44 @@ export interface UpdateVaultRequest {
   enabled?: boolean;
 }
 
+export interface VaultContentUploadResponse {
+  vault_id: string;
+  uploaded: { container: string; path: string; size: number }[];
+  failed: { filename: string; error: string; status?: number }[];
+}
+
 export interface VaultExecution {
-    id: string;
-    pipeline_id: string;
-    pipeline_name: string;
-    vault_id: string;
-    status: "pending" | "running" | "completed" | "failed";
-    status_message?: string;
-    task_id: string;
-    source_worker_id?: string;
-    processing_worker_id?: string;
-    created_by?: string;
-    error?: string;
-    executor_outputs?: Record<string, any>;
-    events?: Record<string, any>[];
-    started_at?: string;
-    completed_at?: string;
-    content?: Record<string, any>;
-    number_of_items?: number;
-    created_at: string;
-    updated_at: string;
+  id: string;
+  pipeline_id: string;
+  pipeline_name: string;
+  vault_id: string;
+  status: "pending" | "running" | "completed" | "failed" | "skipped";
+  status_message?: string;
+  /** How often an identical record (for example a skipped crawl) was seen, and when last */
+  occurrences?: number;
+  last_checked_at?: string;
+  task_id: string;
+  source_worker_id?: string;
+  processing_worker_id?: string;
+  created_by?: string;
+  error?: string;
+  executor_outputs?: Record<string, unknown>;
+  events?: Record<string, unknown>[];
+  started_at?: string;
+  completed_at?: string;
+  content?: Record<string, unknown>[] | null;
+  number_of_items?: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface VaultCrawlCheckpoint {
-    id: string;
-    pipeline_id: string;
-    vault_id: string;
-    executor_id: string;
-    checkpoint_timestamp: string;
-    worker_id: string;
+  id: string;
+  pipeline_id: string;
+  vault_id: string;
+  executor_id: string;
+  checkpoint_timestamp: string;
+  worker_id: string;
 }
 
 // ============================================================================
@@ -223,6 +316,8 @@ export interface PipelineTemplate {
   useCases: string[];
   features: string[];
   yaml: string;
+  /** Services the template needs beyond a default deployment (empty when it runs as-is). */
+  requires?: string[];
 }
 
 export interface TemplateNode {
@@ -235,13 +330,12 @@ export interface TemplateNode {
       id: string;
       type: string;
       name: string;
-      color: string;
-      category: string;
+      color?: string;
+      category?: string;
     };
-    config: Record<string, any>;
+    config: ExecutorNodeConfig;
     selectedPipelineId?: string;
     selectedPipelineName?: string;
-    savedPipelines?: Pipeline[];
   };
 }
 
@@ -252,3 +346,29 @@ export interface TemplateEdge {
   type?: string;
   animated?: boolean;
 }
+
+// ============================================================================
+// Pipeline Canvas (React Flow) Types
+// ============================================================================
+
+/** Configuration of a canvas node as edited in the executor configuration dialog. */
+export interface ExecutorNodeConfig {
+  name?: string;
+  description?: string;
+  settings?: ExecutorSettings;
+  selectedPipelineId?: string;
+  selectedPipelineName?: string;
+  /** Executor keys other than id/name/type/position/description/settings, preserved on round trips. */
+  extra?: Record<string, unknown>;
+}
+
+export type PipelineNodeData = {
+  label: string;
+  executor: ExecutorWithUI;
+  config?: ExecutorNodeConfig;
+  selectedPipelineId?: string;
+  selectedPipelineName?: string;
+  availablePipelines?: Pipeline[];
+};
+
+export type PipelineNode = Node<PipelineNodeData>;

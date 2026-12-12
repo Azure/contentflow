@@ -49,6 +49,7 @@ class ContentProcessingTask(BaseModel):
     # Pipeline execution details
     pipeline_id: str = Field(description="ID of the pipeline to execute")
     pipeline_name: str = Field(description="Name of the pipeline")
+    pipeline_revision: Optional[int] = Field(default=None, description="Pipeline revision whose input executor discovered the content")
     execution_id: str = Field(description="ID of the pipeline execution")
     vault_id: Optional[str] = Field(default=None, description="ID of the vault associated with this content")
     
@@ -60,8 +61,9 @@ class ContentProcessingTask(BaseModel):
     
     # Metadata
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    retry_count: int = Field(default=0, description="Number of retry attempts")
-    max_retries: int = Field(default=3, description="Maximum number of retries")
+    # Informational: attempts are counted with the queue message dequeue count and MAX_TASK_RETRIES
+    retry_count: int = Field(default=0, description="Unused; kept for message compatibility")
+    max_retries: int = Field(default=3, description="MAX_TASK_RETRIES when the task was queued (informational)")
     
     class Config:
         use_enum_values = True
