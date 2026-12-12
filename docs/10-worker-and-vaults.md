@@ -419,7 +419,7 @@ container app has **internal** ingress only, so they're reachable only inside th
 
 | Route | Response |
 |---|---|
-| `GET /` | `{"service": "ContentFlow Worker API", "version": "1.0.0", "worker_name": "contentflow-worker"}` |
+| `GET /` | `{"service": "ContentFlow Worker API", "version": "0.2.0", "worker_name": "contentflow-worker"}` |
 | `GET /health` | `{"status": "healthy", "timestamp": "…", "worker_name": "…"}`. This means the HTTP thread is alive. It's the container's liveness probe. |
 | `GET /status` | Engine and process status (below). `503` if the engine isn't initialized. |
 
