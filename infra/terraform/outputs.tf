@@ -1,12 +1,6 @@
-# Outputs become azd environment values (same names as the Bicep template; the azd hooks and the apps rely on them)
-
-output "DEPLOYMENT_MODE" {
-  value = var.deployment_mode
-}
-
-output "AZURE_LOCATION" {
-  value = var.location
-}
+# Outputs become azd environment values (same names as the Bicep template; the azd hooks and the apps rely on them).
+# azd removes output values from the environment on `azd down`, so no output may share a name with an input variable
+# (for example DEPLOYMENT_MODE or AZURE_LOCATION): the next `azd up` would lose the setting.
 
 output "AZURE_TENANT_ID" {
   value = data.azurerm_client_config.current.tenant_id
@@ -40,10 +34,6 @@ output "WEB_ENDPOINT" {
 
 output "API_CORS_ALLOWED_ORIGINS" {
   value = join(",", local.api_cors_origins)
-}
-
-output "DEPLOYMENT_PROFILE" {
-  value = var.deployment_profile
 }
 
 output "ZONE_REDUNDANCY_ENABLED" {
@@ -115,10 +105,6 @@ output "MANAGED_IDENTITY_PRINCIPAL_ID" {
 }
 
 # AI Foundry
-output "AZURE_AI_FOUNDRY_LOCATION" {
-  value = local.foundry_location
-}
-
 output "AI_PROJECT_NAME" {
   value = module.ai_foundry.project_name
 }

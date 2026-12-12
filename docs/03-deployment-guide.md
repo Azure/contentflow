@@ -560,6 +560,11 @@ azd down --purge
 | Entra app registrations | **Not deleted** | `az ad app delete --id $(azd env get-value ENTRA_API_CLIENT_ID)` and the same for `ENTRA_WEB_CLIENT_ID` |
 | Existing hub peering / DNS links (private, existing hub) | Bicep: hub-side peering and links in other resource groups remain. Terraform: removed by `terraform destroy` | Bicep: delete them in the hub and DNS resource groups |
 
+`azd down` also removes the template's output values (endpoints, resource names) from the azd environment; your settings
+(`DEPLOYMENT_MODE`, `HUB_MODE`, locations, models…) are kept, so `azd up` redeploys the same configuration. The
+preprovision hook clears the `SERVICE_*_IMAGE_NAME` values left from the previous deployment, and `azd deploy` builds the
+images again. With Terraform, set `AZURE_RESOURCE_GROUP` again if you used a custom resource group name.
+
 With **Terraform**, `azd down` runs `terraform destroy`: it removes everything Terraform created (including the hub-side
 peering and links to existing DNS zones), purges the AI Foundry account and the App Configuration store, and leaves a
 Key Vault with purge protection soft-deleted. Re-deploying the same environment **recovers** that vault instead of

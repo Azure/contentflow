@@ -5,6 +5,8 @@ Deployment prerequisites for ContentFlow (azd preprovision hook; idempotent).
 - Validates DEPLOYMENT_MODE (basic | private) and the private networking inputs.
 - Private mode with a created hub and jumpbox: generates JUMPBOX_ADMIN_PASSWORD into the azd
   environment when it is not set (read it with ``azd env get-value JUMPBOX_ADMIN_PASSWORD``).
+- Clears SERVICE_<NAME>_IMAGE_NAME when the environment has no deployed registry (torn down with ``azd down``, or not yet
+  provisioned): the images were deleted with the registry, so the apps start from the placeholder until ``azd deploy``.
 - Pins the azd environment to the infrastructure provider selected in azure.yaml (bicep or terraform) on its first
   provision (INFRA_PROVIDER), and stops when azure.yaml later selects the other provider, so an environment is never
   deployed a second time by the other provider.
@@ -80,6 +82,17 @@ def check_provider() -> str | None:
     return None
 
 
+def clear_stale_images() -> None:
+    """After ``azd down`` the registry output is gone but the image names remain; they'd point at deleted images."""
+    if env("AZURE_CONTAINER_REGISTRY_ENDPOINT"):
+        return
+    for service in ("API", "WORKER", "WEB"):
+        key = f"SERVICE_{service}_IMAGE_NAME"
+        if env(key):
+            azd_env_set(key, "")
+            log(f"Cleared {key}: the environment has no deployed registry; azd deploy builds the image again")
+
+
 def validate() -> list[str]:
     errors = []
     mode = env("DEPLOYMENT_MODE", "basic") or "basic"
@@ -123,6 +136,7 @@ def main() -> None:
             print(f"[prereqs] ERROR: {error}", file=sys.stderr)
         sys.exit(1)
 
+    clear_stale_images()
     mode = env("DEPLOYMENT_MODE", "basic") or "basic"
     hub_mode = env("HUB_MODE", "create") or "create"
     log(f"Deployment mode: {mode}" + (f", hub: {hub_mode}" if mode == "private" else ""))

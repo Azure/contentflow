@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.44.1.10279",
-      "templateHash": "1352162335366356469"
+      "templateHash": "4571559506988705840"
     }
   },
   "parameters": {
@@ -50851,14 +50851,6 @@
     }
   },
   "outputs": {
-    "DEPLOYMENT_MODE": {
-      "type": "string",
-      "value": "[parameters('deploymentMode')]"
-    },
-    "AZURE_LOCATION": {
-      "type": "string",
-      "value": "[parameters('location')]"
-    },
     "AZURE_TENANT_ID": {
       "type": "string",
       "value": "[tenant().tenantId]"
@@ -50890,10 +50882,6 @@
     "API_CORS_ALLOWED_ORIGINS": {
       "type": "string",
       "value": "[join(concat(if(variables('isFullProfile'), createArray(format('https://{0}.{1}', variables('webContainerAppName'), reference('containerAppsEnvironment').outputs.defaultDomain.value)), createArray()), map(filter(split(parameters('apiAdditionalCorsOrigins'), ','), lambda('origin', not(empty(trim(lambdaVariables('origin')))))), lambda('origin', trim(lambdaVariables('origin'))))), ',')]"
-    },
-    "DEPLOYMENT_PROFILE": {
-      "type": "string",
-      "value": "[parameters('deploymentProfile')]"
     },
     "ZONE_REDUNDANCY_ENABLED": {
       "type": "bool",
@@ -50958,10 +50946,6 @@
     "MANAGED_IDENTITY_PRINCIPAL_ID": {
       "type": "string",
       "value": "[reference('userAssignedIdentity').outputs.principalId.value]"
-    },
-    "AZURE_AI_FOUNDRY_LOCATION": {
-      "type": "string",
-      "value": "[reference('aiFoundry').outputs.location.value]"
     },
     "AI_PROJECT_NAME": {
       "type": "string",
