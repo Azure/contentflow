@@ -2,7 +2,7 @@
 
 This guide covers setting up a workstation to develop and test ContentFlow: the `contentflow` conda environment,
 the library in editable mode, running the API, worker and web app locally (with or without Microsoft Entra ID),
-pointing a local stack at a deployed basic-mode environment, running the test suites used by CI, and the
+pointing a local stack at a deployed basic-mode environment, running the test suites and dependency audits, and the
 repository conventions contributors follow.
 
 ## Contents
@@ -15,7 +15,7 @@ repository conventions contributors follow.
 - [Run the web app](#run-the-web-app)
 - [Run pipelines from code](#run-pipelines-from-code)
 - [Tests](#tests)
-- [Continuous integration](#continuous-integration)
+- [Dependency audits](#dependency-audits)
 - [Repository conventions](#repository-conventions)
 - [Related documents](#related-documents)
 
@@ -23,9 +23,9 @@ repository conventions contributors follow.
 
 | Tool | Version | Used for |
 |---|---|---|
-| Python | 3.12 or later (`requires-python = ">=3.12"`). CI uses 3.12, and the API and worker images use 3.13. | Library, API, worker |
+| Python | 3.12 or later (`requires-python = ">=3.12"`). The `contentflow` conda environment uses 3.12, and the API and worker images use 3.13. | Library, API, worker |
 | Conda (Miniconda or Anaconda) | any recent version | The `contentflow` environment used throughout this guide. `venv` works too. |
-| Node.js and npm | Node.js 20.19+ or 22.12+ (Vite 8). CI and the web image use Node.js 24. | Web app |
+| Node.js and npm | Node.js 20.19+ or 22.12+ (Vite 8). The web image builds with Node.js 24. | Web app |
 | Azure CLI | recent | `az login` provides the developer credential (first in the credential chain), plus Bicep and storage commands |
 | Azure Developer CLI (`azd`) | recent | Reading environment values (`azd env get-value`) and deploying |
 | Docker | optional | Building the service images locally |
@@ -34,7 +34,7 @@ repository conventions contributors follow.
 ## Create the Python environment
 
 The library ([`contentflow-lib`](../contentflow-lib/)) is shared by the API and the worker and is installed in editable
-mode. These steps mirror the CI job.
+mode.
 
 ```bash
 conda create -n contentflow python=3.12 -y
@@ -271,21 +271,23 @@ def test_reader_cannot_save_pipelines(client, auth):
     assert response.status_code == 403
 ```
 
-## Continuous integration
+## Dependency audits
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on pushes to `main`, on pull requests and on manual dispatch:
+The repository has no CI workflows. Run the [tests](#tests) and these audits locally before you open a pull request
+or change a dependency:
 
-| Job | Steps |
-|---|---|
-| Python tests and dependency audit | Python 3.12. `pip install -e "contentflow-lib[dev]"` and the API `requirements-dev.txt`. Library `pytest -q`. API `pytest -q`. Worker import check. `pip-audit --skip-editable` (OSV database). |
-| Web build and dependency audit | Node.js 24. `npm ci`, `npx tsc -b --noEmit`, `npm run build`, then `npm audit --omit=dev --audit-level=critical` |
-| Bicep build | `az bicep build --file infra/bicep/main.bicep`, plus a syntax check of the Entra hook script |
-| Dependency review | Pull requests only. Fails on new dependencies with high-severity vulnerabilities. |
+```bash
+# Python packages installed in the contentflow environment (the editable library is skipped)
+conda run -n contentflow python -m pip install pip-audit
+conda run -n contentflow python -m pip_audit --skip-editable --vulnerability-service osv
 
-[`.github/workflows/codeql.yml`](../.github/workflows/codeql.yml) runs CodeQL (`security-and-quality` queries) for
-Python, JavaScript/TypeScript and GitHub Actions on pushes to `main`, on pull requests, and weekly.
+# Web production dependencies
+cd contentflow-web && npm audit --omit=dev --audit-level=critical
+```
 
-CI doesn't deploy. Deployment is done with `azd` (see the [Deployment guide](03-deployment-guide.md)).
+`pip-audit` also reports `pip` and `setuptools` in the environment itself; upgrade them with
+`python -m pip install --upgrade pip setuptools`. Deployment is done with `azd` (see the
+[Deployment guide](03-deployment-guide.md)).
 
 ## Repository conventions
 

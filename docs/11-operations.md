@@ -23,7 +23,7 @@ common incidents.
 | Responsibility | Typical owner | Tools |
 |---|---|---|
 | Platform (Azure resources, networking, identity) | Cloud platform team | azd, Bicep, Azure Monitor |
-| Application releases (images, catalog) | ContentFlow product team | `azd deploy`, GitHub Actions |
+| Application releases (images, catalog) | ContentFlow product team | `azd deploy` |
 | Pipeline authoring and approval | Business/solution teams (Authors, Approvers) | Web UI, API |
 | Access management (app roles, allowed workloads) | Identity team | Entra admin center, azd variables |
 | Monitoring and incident response | Operations | Application Insights, Log Analytics, alerts |
@@ -191,7 +191,7 @@ RPO/RTO with the customer and add geo-replication if required.
 | Infrastructure changes | `azd provision --preview` first; check for replacements and deletes; then `azd provision` |
 | Executor catalog changes | Bump the executor's `version` in [`executor_catalog.yaml`](../contentflow-lib/executor_catalog.yaml); redeploy API and worker |
 | Model upgrades and retirements | Deploy the new model (`AI_MODEL_*`), test pipelines, switch `AZURE_OPENAI_DEPLOYMENT_NAME`; pipelines pinned to retired deployments fall back to the default automatically |
-| Dependency updates | Dependabot PRs → CI → release |
+| Dependency updates | Dependabot PRs → local tests and audits ([Local development](13-local-development.md#dependency-audits)) → release |
 | Pipeline changes | Author saves (new revision) → Approver approves → executions use the new revision |
 | Rollback | Redeploy the previous commit or activate the previous Container Apps revision |
 

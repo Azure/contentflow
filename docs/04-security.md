@@ -49,7 +49,7 @@ flowchart LR
 | Host hardening | Explicit CORS allowlist (app and ingress), no interactive docs in production, generic errors, body-size and rate limits, security headers, non-root API and worker containers |
 | Least privilege | Workload identity limited to data-plane roles; pull-only identity for the web app; internal-only worker |
 | Network | `private` mode: private endpoints with public network access disabled, internal Container Apps environment, hub-and-spoke with a created or reused landing-zone hub; optional zone redundancy |
-| Operations | Probes, termination grace period, retention (Cosmos DB TTL, blob lifecycle), alert rules, CI with tests, dependency audits and CodeQL |
+| Operations | Probes, termination grace period, retention (Cosmos DB TTL, blob lifecycle), alert rules, test suites and dependency audits |
 
 ## Authentication
 
@@ -264,9 +264,9 @@ API server errors and spikes in authentication failures. Key Vault audit logs go
 
 ## Supply chain and delivery
 
-- CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): library, API and worker tests, `pip-audit`, web
-  type check and build, `npm audit` (critical), Bicep build, dependency review on pull requests; CodeQL analysis
-  ([`codeql.yml`](../.github/workflows/codeql.yml)).
+- The repository has no CI workflows. Library, API and worker tests, `pip-audit`, the web type check, lint and build,
+  `npm audit` and the Bicep build run locally ([Local development](13-local-development.md#tests)); add them to your
+  own pipeline if you need enforced gates.
 - Dependencies are pinned to current releases; web dependencies have no open advisories at the time of writing.
 - Images are built from source by ACR Tasks in the customer's registry; no third-party images other than the official
   Python, Node, nginx-unprivileged and Playwright-installed Chromium.
@@ -297,7 +297,7 @@ part of this repository.
 | **F-13** AI governance | Directional | Model deployment configurable per environment; deterministic validation recommended as the authority | Evaluation sets and thresholds are workload-specific |
 | **F-14** Availability and information disclosure | Fixed | Docs off in production, generic errors with correlation id, body limit, per-caller, execute and auth-failure rate limits, security headers | `test_security.py`; live: docs not served, headers present |
 | **F-15** Async execution contract | Fixed | `202 Accepted`, `Location`, `Retry-After`; status resource with outputs and result artifact | API tests; live |
-| **F-16** Delivery and operating baseline | Implemented | CI with tests and audits, CodeQL, probes, alert rules, non-root API/worker images, images kept on re-provision | CI definitions; live alert rules and probes |
+| **F-16** Delivery and operating baseline | Implemented | Test suites and dependency audits, probes, alert rules, non-root images, images kept on re-provision | Test suites; live alert rules and probes |
 | Availability configuration | Option | `ENABLE_ZONE_REDUNDANCY` for the environment, Cosmos DB, Storage and registry, with ≥3 replicas per app | Decide before the first deployment |
 
 ## Private mode verification

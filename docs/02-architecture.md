@@ -381,7 +381,7 @@ Queries and runbooks: [Operations](11-operations.md).
 | Document processing | PyMuPDF, python-docx, python-pptx, openpyxl, Azure AI Document Intelligence, Azure Content Understanding, Playwright (web scraping) |
 | Frontend | React 19, TypeScript 6, Vite 8, Tailwind CSS 4, shadcn/ui + Radix, React Flow (`@xyflow/react` 13), TanStack Query, Monaco editor, MSAL React |
 | Infrastructure | Bicep with Azure Verified Modules, Azure Developer CLI, Container Apps, Cosmos DB serverless, Storage, Key Vault, App Configuration, AI Foundry, Application Insights |
-| Delivery | GitHub Actions CI (pytest, pip-audit, type check, build, npm audit, Bicep build, dependency review), CodeQL |
+| Delivery | Azure Developer CLI (`azd`) with ACR Tasks remote builds; tests and dependency audits run locally ([Local development](13-local-development.md#tests)) |
 
 ## Repository structure
 
@@ -399,7 +399,7 @@ contentflow/
 │   ├── bicep/                 # main.bicep, main.parameters.json, modules/ (incl. network/)
 │   └── scripts/               # azd hooks: deployment_prereqs.py, entra_app_registrations.py, finalize_deployment.py
 ├── docs/                      # This documentation
-└── .github/                   # CI workflows, Copilot agent and skill for custom executors
+└── .github/                   # Copilot agent and skill for custom executors
 ```
 
 ## Design decisions and trade-offs

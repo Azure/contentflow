@@ -99,7 +99,7 @@ Architecture details: [Architecture](02-architecture.md).
 | `contentflow-web` | Web UI: pipeline builder, templates, executions, vaults |
 | `infra` | Bicep + azd: basic and private deployment modes, Entra automation, least-privilege RBAC, alerts |
 | `docs` | This documentation |
-| `.github` | CI and CodeQL workflows; a Copilot agent and skill that help build custom executors |
+| `.github` | A Copilot agent and skill that help build custom executors |
 
 ## Use cases
 
@@ -141,7 +141,7 @@ changes? What must stay inside the network? Where should results go? What's the 
 | Network | Private mode: private endpoints, internal Container Apps, hub-and-spoke with Azure Landing Zones |
 | Resilience | Durable executions; optional zone redundancy; Cosmos DB continuous backup |
 | Operations | Application Insights, Log Analytics, alert rules, health probes |
-| Supply chain | CI with tests and dependency audits, CodeQL; images built in the customer's registry |
+| Supply chain | Test suites and dependency audits; images built from source in the customer's registry, with local secrets excluded from the build context |
 
 Details and the review findings mapping: [Security and enterprise readiness](04-security.md).
 

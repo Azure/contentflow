@@ -102,9 +102,8 @@ All documentation lives in **[docs/](docs/README.md)**:
 
 ## Contributing
 
-We welcome contributions. Fork the repository, create a feature branch, add tests for your change, and open a pull
-request. CI runs the library and API tests, dependency audits, the web type check and build, and a Bicep build. See
-[Local development](docs/13-local-development.md).
+We welcome contributions. Fork the repository, create a feature branch, add tests for your change, run the test
+suites and dependency audits locally, and open a pull request. See [Local development](docs/13-local-development.md).
 
 This project has adopted the [Microsoft Open Source Code of Conduct](CODE_OF_CONDUCT.md). To report a security issue,
 see [SECURITY.md](SECURITY.md).

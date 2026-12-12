@@ -34,7 +34,7 @@ extend ContentFlow with customers, and is equally useful for the engineers who b
 | 10 | [Worker and vaults](10-worker-and-vaults.md) | Continuous processing: discovery, queueing, locks, checkpoints, vault lifecycle, scaling, failures |
 | 11 | [Operations](11-operations.md) | Monitoring, KQL queries, alerts, scaling, durability, retention, backup, upgrades, runbooks |
 | 12 | [Configuration reference](12-configuration-reference.md) | Every azd variable, API, worker, web and library setting; App Configuration layout and precedence |
-| 13 | [Local development](13-local-development.md) | Environment setup, running each service, tests, CI, conventions |
+| 13 | [Local development](13-local-development.md) | Environment setup, running each service, tests, dependency audits, conventions |
 | 14 | [Troubleshooting](14-troubleshooting.md) | Deployment, private networking, API, pipeline, UI, worker and local-development issues |
 | 15 | [Solution scenarios](15-solution-scenarios.md) | Ten end-to-end scenarios with architecture, pipeline YAML and customization tips |
 

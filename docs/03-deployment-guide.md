@@ -495,9 +495,6 @@ credential. Plan for:
 - **Private mode.** Remote builds work from hosted agents as long as the registry keeps its Entra-only public
   endpoint; a fully private registry needs a self-hosted agent in the network.
 
-The repository's own CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs tests, dependency audits, a type
-check, the web build and a Bicep build on every pull request; CodeQL runs separately.
-
 ## Tear down
 
 ```bash

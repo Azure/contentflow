@@ -81,7 +81,7 @@ Transform unstructured content (PDFs, Word docs, Excel files, web content, etc.)
 - **Azure Developer CLI (azd)**: Deployment orchestration
 - **Docker**: Container packaging for all services
 
-#### CI/CD & Tools
+#### Tools
 - **Git**: Version control
 - **Shell Scripts**: Deployment automation
 - **Private networking**: Private endpoints, internal Container Apps environment, hub-and-spoke (created hub or existing Azure Landing Zone hub)

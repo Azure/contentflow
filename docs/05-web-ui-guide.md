@@ -833,7 +833,7 @@ follow [Local development: run the web app](13-local-development.md#run-the-web-
 cd contentflow-web
 npm ci
 VITE_API_BASE_URL=http://localhost:8090/api/ VITE_AUTH_ENABLED=false npm run dev   # http://localhost:8080
-npx tsc -b --noEmit && npm run lint && npm run build                                # checks used by CI
+npx tsc -b --noEmit && npm run lint && npm run build                                # checks to run before a PR
 ```
 
 `VITE_AUTH_ENABLED=false` works only with an API running with `ENVIRONMENT=development` and `AUTH_ENABLED=false`. That
