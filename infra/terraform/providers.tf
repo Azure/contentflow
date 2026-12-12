@@ -6,8 +6,8 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 5.16"
     }
-    # Used only where azurerm has no resource: Container Apps authentication settings, and resources in another
-    # subscription or resource group (peering with an existing hub, links to existing private DNS zones)
+    # Used where azurerm can't represent the resource exactly: the container apps (identity-based queue scaling) and
+    # their authentication settings, and resources in another subscription (existing hub peering, existing DNS zones)
     azapi = {
       source  = "Azure/azapi"
       version = "~> 2.14"

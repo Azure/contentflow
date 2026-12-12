@@ -111,7 +111,7 @@ The infrastructure is available in two equivalent forms. Pick the one your team 
 |---|---|---|
 | Folder | [`infra/bicep`](../infra/bicep/) | [`infra/terraform`](../infra/terraform/) |
 | azd variable mapping | `main.parameters.json` | `main.tfvars.json` (same variables and defaults) |
-| Modules | Azure Verified Modules and Bicep resources | One readable module per Azure service; `azurerm` provider (`azapi` only for Container Apps authentication and resources in another subscription) |
+| Modules | Azure Verified Modules and Bicep resources | One readable module per Azure service; `azurerm` provider, with `azapi` for the container apps and their authentication settings (bodies that mirror the Azure resource) and for resources in another subscription |
 | Resource group | Created by azd (`rg-<env>` by default) | Created by Terraform (`rg-<env>`, or `AZURE_RESOURCE_GROUP` if set) |
 | State | Azure Resource Manager deployment history | Terraform state, local by default: `.azure/<env>/infra/terraform/terraform.tfstate` |
 | Modes and options | Basic and private, hub create/existing/none, existing VNet, zone redundancy, Container Apps authentication, profiles | Same |

@@ -32,7 +32,7 @@ the same azd environment variables. Select it in [`azure.yaml`](../../azure.yaml
 | [`container-registry`](modules/container-registry/main.tf) | Container Registry and AcrPull roles |
 | [`ai-foundry`](modules/ai-foundry/main.tf) | AI Foundry account, project, model deployments, role, private endpoint |
 | [`container-apps-environment`](modules/container-apps-environment/main.tf) | Container Apps environment, log routing, private DNS for an internal environment |
-| [`container-app`](modules/container-app/main.tf) | One container app (used for the API, worker and web), with Container Apps authentication |
+| [`container-app`](modules/container-app/main.tf) | One container app (used for the API, worker and web) and its Container Apps authentication; an `azapi` resource whose body mirrors the Azure resource |
 
 ## Run without azd
 
