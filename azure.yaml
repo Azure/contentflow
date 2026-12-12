@@ -3,7 +3,7 @@
 
 name: contentflow
 metadata:
-  template: contentflow@0.0.1-beta
+  template: contentflow@0.2.0
 
 # Infrastructure: Bicep (infra/bicep) or Terraform (infra/terraform). Both deploy the same architecture from the same
 # azd environment variables. To use Terraform, change the two lines below to:

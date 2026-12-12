@@ -312,6 +312,11 @@ cd contentflow-web && npm audit --omit=dev --audit-level=critical
 - **Errors.** Raise `HTTPException` with a generic, non-sensitive `detail`. Never include exception text that might
   contain secrets. `redact_text` is available for messages that must carry external errors.
 - **Keep the docs current.** Update the relevant file in [`docs/`](README.md) with behavior changes.
+- **Releases.** Releases are `vX.Y.Z` tags on `main` with a GitHub release. Before tagging, set the same version in
+  [`pyproject.toml`](../contentflow-lib/pyproject.toml) (and the `contentflow` entry in `uv.lock`),
+  `VERSION` in [`settings.py`](../contentflow-api/app/settings.py), the worker's root endpoint in
+  [`api.py`](../contentflow-worker/app/api.py), [`package.json`](../contentflow-web/package.json)
+  (`npm version X.Y.Z --no-git-tag-version`) and `metadata.template` in [`azure.yaml`](../azure.yaml).
 
 ## Related documents
 

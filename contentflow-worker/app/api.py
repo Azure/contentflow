@@ -68,7 +68,7 @@ def create_app(settings: WorkerSettings, engine: Optional[WorkerEngine] = None) 
         """Root endpoint"""
         return {
             "service": "ContentFlow Worker API",
-            "version": "1.0.0",
+            "version": "0.2.0",
             "worker_name": app.state.settings.WORKER_NAME
         }
     
