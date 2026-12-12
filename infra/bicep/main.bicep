@@ -1151,8 +1151,8 @@ module webContainerApp 'modules/container-app.bicep' = if (isFullProfile) {
 }
 
 // ========== OUTPUTS ==========
-output DEPLOYMENT_MODE string = deploymentMode
-output AZURE_LOCATION string = location
+// azd removes output values from the environment on `azd down`, so no output may share a name with an azd input variable
+// (for example DEPLOYMENT_MODE or AZURE_LOCATION): the next `azd up` would lose the setting.
 output AZURE_TENANT_ID string = tenant().tenantId
 output AZURE_RESOURCE_GROUP string = resourceGroup().name
 
@@ -1165,7 +1165,6 @@ output API_ENDPOINT string = 'https://${apiContainerApp.outputs.fqdn}'
 output WORKER_ENDPOINT string = isFullProfile ? 'https://${workerContainerApp!.outputs.fqdn}' : ''
 output WEB_ENDPOINT string = isFullProfile ? 'https://${webContainerApp!.outputs.fqdn}' : ''
 output API_CORS_ALLOWED_ORIGINS string = join(apiCorsAllowedOrigins, ',')
-output DEPLOYMENT_PROFILE string = deploymentProfile
 output ZONE_REDUNDANCY_ENABLED bool = enableZoneRedundancy
 // True while an app runs the placeholder image; the postdeploy hook then re-provisions to apply replicas and probes
 output APPS_USE_PLACEHOLDER_IMAGE bool = empty(apiImageName) || (isFullProfile && (empty(workerImageName) || empty(webImageName)))
@@ -1191,7 +1190,6 @@ output MANAGED_IDENTITY_CLIENT_ID string = userAssignedIdentity.outputs.clientId
 output MANAGED_IDENTITY_PRINCIPAL_ID string = userAssignedIdentity.outputs.principalId
 
 // AI Foundry outputs
-output AZURE_AI_FOUNDRY_LOCATION string = aiFoundry.outputs.location
 output AI_PROJECT_NAME string = aiFoundry.outputs.aiProjectName
 output AI_SERVICES_NAME string = aiFoundry.outputs.aiServicesName
 output AZURE_OPENAI_ENDPOINT string = aiFoundry.outputs.openAIEndpoint

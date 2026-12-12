@@ -141,8 +141,11 @@ az appconfig kv set --endpoint "$(azd env get-value APP_CONFIG_ENDPOINT)" --auth
 
 ## azd environment variables (deployment)
 
-Set these with `azd env set <NAME> <value>` before `azd provision` or `azd up`. The table below is generated from
-`main.parameters.json` (variable name and default) and `main.bicep` (type, allowed values, description). **Modes**
+Set these with `azd env set <NAME> <value>` before `azd provision` or `azd up`. Bicep and Terraform read the same
+variables: [`infra/bicep/main.parameters.json`](../infra/bicep/main.parameters.json) and
+[`infra/terraform/main.tfvars.json`](../infra/terraform/main.tfvars.json) map each one to a template parameter with the
+same default. The table below is generated from `main.parameters.json` (variable name and default) and `main.bicep`
+(type, allowed values, description). **Modes**
 shows where a variable has an effect: `both`, `private`, or `private; basic + zone redundancy` for the workload
 network settings that basic mode uses only when zone redundancy is enabled. For when and why to change them, see the
 [Deployment guide](03-deployment-guide.md).
@@ -151,142 +154,144 @@ network settings that basic mode uses only when zone redundancy is enabled. For 
 
 ### Deployment mode
 
-| azd variable | Bicep parameter | Type | Default | Modes | Description |
-|---|---|---|---|---|---|
-| `DEPLOYMENT_MODE` | `deploymentMode` | string | `basic` | both | Deployment mode: basic (public endpoints) or private (private networking). Allowed: `basic`, `private`. |
+| azd variable | Bicep parameter | Terraform variable | Type | Default | Modes | Description |
+|---|---|---|---|---|---|---|
+| `DEPLOYMENT_MODE` | `deploymentMode` | `deployment_mode` | string | `basic` | both | Deployment mode: basic (public endpoints) or private (private networking). Allowed: `basic`, `private`. |
 
 ### Environment (required)
 
-| azd variable | Bicep parameter | Type | Default | Modes | Description |
-|---|---|---|---|---|---|
-| `AZURE_ENV_NAME` | `environmentName` | string | *(set by `azd init` / `azd env new`)* | both | Name of the environment that can be used as part of naming resource convention |
-| `AZURE_LOCATION` | `location` | string | *(prompted by azd)* | both | Primary location for all resources, defaults to resource group location |
-| `AZURE_AI_FOUNDRY_LOCATION` | `foundryLocation` | string | *(required: azd prompts, no default)* | both | Location for AI Foundry resources |
-| `AZURE_PRINCIPAL_ID` | `principalId` | string | *(set by azd: signed-in principal)* | both | ID of the user running the deployment |
+| azd variable | Bicep parameter | Terraform variable | Type | Default | Modes | Description |
+|---|---|---|---|---|---|---|
+| `AZURE_ENV_NAME` | `environmentName` | `environment_name` | string | *(set by `azd init` / `azd env new`)* | both | Name of the environment that can be used as part of naming resource convention |
+| `AZURE_LOCATION` | `location` | `location` | string | *(prompted by azd)* | both | Primary location for all resources, defaults to resource group location |
+| `AZURE_AI_FOUNDRY_LOCATION` | `foundryLocation` | `foundry_location` | string | *(required: azd prompts, no default)* | both | Location for AI Foundry resources |
+| `AZURE_PRINCIPAL_ID` | `principalId` | `principal_id` | string | *(set by azd: signed-in principal)* | both | ID of the user running the deployment |
 
 ### Workload network
 
-| azd variable | Bicep parameter | Type | Default | Modes | Description |
-|---|---|---|---|---|---|
-| `EXISTING_VNET_RESOURCE_ID` | `existingVnetResourceId` | string | *(empty)* | private; basic + zone redundancy | Existing workload virtual network resource ID. Empty creates a virtual network. |
-| `CREATE_SUBNETS_IN_EXISTING_VNET` | `createSubnetsInExistingVnet` | bool | `false` | private; basic + zone redundancy | Create the ContentFlow subnets in the existing virtual network (false: they must already exist) |
-| `VNET_ADDRESS_PREFIX` | `vnetAddressPrefix` | string | `10.20.0.0/22` | private; basic + zone redundancy | Address space of the created workload virtual network |
-| `CONTAINER_APPS_SUBNET_NAME` | `containerAppsSubnetName` | string | `snet-container-apps` | private; basic + zone redundancy | Container Apps environment infrastructure subnet name |
-| `CONTAINER_APPS_SUBNET_PREFIX` | `containerAppsSubnetPrefix` | string | `10.20.0.0/23` | private; basic + zone redundancy | Container Apps subnet prefix (at least /27, delegated to Microsoft.App/environments) |
-| `PRIVATE_ENDPOINT_SUBNET_NAME` | `privateEndpointSubnetName` | string | `snet-private-endpoints` | private | Private endpoint subnet name (private mode) |
-| `PRIVATE_ENDPOINT_SUBNET_PREFIX` | `privateEndpointSubnetPrefix` | string | `10.20.2.0/24` | private | Private endpoint subnet prefix (private mode) |
-| `VNET_DNS_SERVERS` | `vnetDnsServers` | string | *(empty)* | private; basic + zone redundancy | Custom DNS servers for the created workload virtual network, comma-separated (for example the hub DNS resolver). Empty uses Azure DNS. |
+| azd variable | Bicep parameter | Terraform variable | Type | Default | Modes | Description |
+|---|---|---|---|---|---|---|
+| `EXISTING_VNET_RESOURCE_ID` | `existingVnetResourceId` | `existing_vnet_resource_id` | string | *(empty)* | private; basic + zone redundancy | Existing workload virtual network resource ID. Empty creates a virtual network. |
+| `CREATE_SUBNETS_IN_EXISTING_VNET` | `createSubnetsInExistingVnet` | `create_subnets_in_existing_vnet` | bool | `false` | private; basic + zone redundancy | Create the ContentFlow subnets in the existing virtual network (false: they must already exist) |
+| `VNET_ADDRESS_PREFIX` | `vnetAddressPrefix` | `vnet_address_prefix` | string | `10.20.0.0/22` | private; basic + zone redundancy | Address space of the created workload virtual network |
+| `CONTAINER_APPS_SUBNET_NAME` | `containerAppsSubnetName` | `container_apps_subnet_name` | string | `snet-container-apps` | private; basic + zone redundancy | Container Apps environment infrastructure subnet name |
+| `CONTAINER_APPS_SUBNET_PREFIX` | `containerAppsSubnetPrefix` | `container_apps_subnet_prefix` | string | `10.20.0.0/23` | private; basic + zone redundancy | Container Apps subnet prefix (at least /27, delegated to Microsoft.App/environments) |
+| `PRIVATE_ENDPOINT_SUBNET_NAME` | `privateEndpointSubnetName` | `private_endpoint_subnet_name` | string | `snet-private-endpoints` | private | Private endpoint subnet name (private mode) |
+| `PRIVATE_ENDPOINT_SUBNET_PREFIX` | `privateEndpointSubnetPrefix` | `private_endpoint_subnet_prefix` | string | `10.20.2.0/24` | private | Private endpoint subnet prefix (private mode) |
+| `VNET_DNS_SERVERS` | `vnetDnsServers` | `vnet_dns_servers` | string | *(empty)* | private; basic + zone redundancy | Custom DNS servers for the created workload virtual network, comma-separated (for example the hub DNS resolver). Empty uses Azure DNS. |
 
 ### Hub network (private mode)
 
-| azd variable | Bicep parameter | Type | Default | Modes | Description |
-|---|---|---|---|---|---|
-| `HUB_MODE` | `hubMode` | string | `create` | private | Hub network: create (new hub with optional Bastion and jumpbox), existing (reuse an Azure Landing Zone hub) or none. Allowed: `create`, `existing`, `none`. |
-| `HUB_VNET_ADDRESS_PREFIX` | `hubVnetAddressPrefix` | string | `10.10.0.0/22` | private | Address space of the created hub virtual network |
-| `HUB_BASTION_SUBNET_PREFIX` | `hubBastionSubnetPrefix` | string | `10.10.0.0/26` | private | AzureBastionSubnet prefix of the created hub |
-| `HUB_JUMPBOX_SUBNET_PREFIX` | `hubJumpboxSubnetPrefix` | string | `10.10.1.0/24` | private | Jumpbox subnet prefix of the created hub |
-| `DEPLOY_BASTION` | `deployBastion` | bool | `true` | private | Deploy Azure Bastion in the created hub |
-| `DEPLOY_JUMPBOX` | `deployJumpbox` | bool | `true` | private | Deploy a Windows jumpbox in the created hub |
-| `JUMPBOX_VM_SIZE` | `jumpboxVmSize` | string | `Standard_D2s_v4` | private | Jumpbox virtual machine size |
-| `JUMPBOX_ADMIN_USERNAME` | `jumpboxAdminUsername` | string | `contentflowadmin` | private | Jumpbox local administrator user name |
-| `JUMPBOX_ADMIN_PASSWORD` | `jumpboxAdminPassword` | string | *(empty)* | private | Jumpbox local administrator password (the preprovision hook generates JUMPBOX_ADMIN_PASSWORD). Secure parameter. |
-| `EXISTING_HUB_VNET_RESOURCE_ID` | `existingHubVnetResourceId` | string | *(empty)* | private | Existing hub virtual network resource ID (hubMode = existing) |
-| `CONFIGURE_HUB_SIDE` | `configureHubSide` | bool | `true` | private | Configure the existing hub side: hub-to-workload peering and private DNS links to the hub virtual network (needs network permissions on the hub) |
-| `USE_HUB_GATEWAY` | `useHubGateway` | bool | `false` | private | Use the existing hub's VPN/ExpressRoute gateway from the workload virtual network |
-| `EXISTING_PRIVATE_DNS_ZONES_RESOURCE_GROUP_ID` | `existingPrivateDnsZonesResourceGroupId` | string | *(empty)* | private | Resource group ID that holds existing privatelink.* DNS zones (for example the landing zone connectivity resource group). Empty creates the zones in this resource group. |
-| `LINK_VNET_TO_EXISTING_PRIVATE_DNS_ZONES` | `linkVnetToExistingPrivateDnsZones` | bool | `true` | private | Link the workload virtual network to the existing private DNS zones (disable when a hub DNS resolver answers for the zones) |
-| `HUB_FIREWALL_PRIVATE_IP` | `hubFirewallPrivateIp` | string | *(empty)* | private | Private IP of the hub firewall: routes all Container Apps egress through it. Empty uses the platform-managed egress. |
+| azd variable | Bicep parameter | Terraform variable | Type | Default | Modes | Description |
+|---|---|---|---|---|---|---|
+| `HUB_MODE` | `hubMode` | `hub_mode` | string | `create` | private | Hub network: create (new hub with optional Bastion and jumpbox), existing (reuse an Azure Landing Zone hub) or none. Allowed: `create`, `existing`, `none`. |
+| `HUB_VNET_ADDRESS_PREFIX` | `hubVnetAddressPrefix` | `hub_vnet_address_prefix` | string | `10.10.0.0/22` | private | Address space of the created hub virtual network |
+| `HUB_BASTION_SUBNET_PREFIX` | `hubBastionSubnetPrefix` | `hub_bastion_subnet_prefix` | string | `10.10.0.0/26` | private | AzureBastionSubnet prefix of the created hub |
+| `HUB_JUMPBOX_SUBNET_PREFIX` | `hubJumpboxSubnetPrefix` | `hub_jumpbox_subnet_prefix` | string | `10.10.1.0/24` | private | Jumpbox subnet prefix of the created hub |
+| `DEPLOY_BASTION` | `deployBastion` | `deploy_bastion` | bool | `true` | private | Deploy Azure Bastion in the created hub |
+| `DEPLOY_JUMPBOX` | `deployJumpbox` | `deploy_jumpbox` | bool | `true` | private | Deploy a Windows jumpbox in the created hub |
+| `JUMPBOX_VM_SIZE` | `jumpboxVmSize` | `jumpbox_vm_size` | string | `Standard_D2s_v4` | private | Jumpbox virtual machine size |
+| `JUMPBOX_ADMIN_USERNAME` | `jumpboxAdminUsername` | `jumpbox_admin_username` | string | `contentflowadmin` | private | Jumpbox local administrator user name |
+| `JUMPBOX_ADMIN_PASSWORD` | `jumpboxAdminPassword` | `jumpbox_admin_password` | string | *(empty)* | private | Jumpbox local administrator password (the preprovision hook generates JUMPBOX_ADMIN_PASSWORD). Secure parameter. |
+| `EXISTING_HUB_VNET_RESOURCE_ID` | `existingHubVnetResourceId` | `existing_hub_vnet_resource_id` | string | *(empty)* | private | Existing hub virtual network resource ID (hubMode = existing) |
+| `CONFIGURE_HUB_SIDE` | `configureHubSide` | `configure_hub_side` | bool | `true` | private | Configure the existing hub side: hub-to-workload peering and private DNS links to the hub virtual network (needs network permissions on the hub) |
+| `USE_HUB_GATEWAY` | `useHubGateway` | `use_hub_gateway` | bool | `false` | private | Use the existing hub's VPN/ExpressRoute gateway from the workload virtual network |
+| `EXISTING_PRIVATE_DNS_ZONES_RESOURCE_GROUP_ID` | `existingPrivateDnsZonesResourceGroupId` | `existing_private_dns_zones_resource_group_id` | string | *(empty)* | private | Resource group ID that holds existing privatelink.* DNS zones (for example the landing zone connectivity resource group). Empty creates the zones in this resource group. |
+| `LINK_VNET_TO_EXISTING_PRIVATE_DNS_ZONES` | `linkVnetToExistingPrivateDnsZones` | `link_vnet_to_existing_private_dns_zones` | bool | `true` | private | Link the workload virtual network to the existing private DNS zones (disable when a hub DNS resolver answers for the zones) |
+| `HUB_FIREWALL_PRIVATE_IP` | `hubFirewallPrivateIp` | `hub_firewall_private_ip` | string | *(empty)* | private | Private IP of the hub firewall: routes all Container Apps egress through it. Empty uses the platform-managed egress. |
 
 ### Container registry
 
-| azd variable | Bicep parameter | Type | Default | Modes | Description |
-|---|---|---|---|---|---|
-| `ACR_PUBLIC_NETWORK_ACCESS` | `containerRegistryPublicNetworkAccess` | string | *(empty)* | both | Container Registry public network access. Empty (default): Enabled, so azd remote builds (ACR quick tasks) can push; registry access stays Entra-only and private-mode apps pull through the private endpoint. Disabled: fully private registry; push images from inside the network. Allowed: *(empty)*, `Enabled`, `Disabled`. |
+| azd variable | Bicep parameter | Terraform variable | Type | Default | Modes | Description |
+|---|---|---|---|---|---|---|
+| `ACR_PUBLIC_NETWORK_ACCESS` | `containerRegistryPublicNetworkAccess` | `container_registry_public_network_access` | string | *(empty)* | both | Container Registry public network access. Empty (default): Enabled, so azd remote builds (ACR quick tasks) can push; registry access stays Entra-only and private-mode apps pull through the private endpoint. Disabled: fully private registry; push images from inside the network. Allowed: *(empty)*, `Enabled`, `Disabled`. |
 
 ### Observability reuse
 
-| azd variable | Bicep parameter | Type | Default | Modes | Description |
-|---|---|---|---|---|---|
-| `EXISTING_LOG_ANALYTICS_WORKSPACE_ID` | `existingLogAnalyticsWorkspaceId` | string | *(empty)* | both | Resource ID of an existing Log Analytics workspace (optional, a new one is created if not provided) |
-| `EXISTING_APP_INSIGHTS_ID` | `existingAppInsightsId` | string | *(empty)* | both | Resource ID of an existing Application Insights component (optional, a new one is created if not provided) |
+| azd variable | Bicep parameter | Terraform variable | Type | Default | Modes | Description |
+|---|---|---|---|---|---|---|
+| `EXISTING_LOG_ANALYTICS_WORKSPACE_ID` | `existingLogAnalyticsWorkspaceId` | `existing_log_analytics_workspace_id` | string | *(empty)* | both | Resource ID of an existing Log Analytics workspace (optional, a new one is created if not provided) |
+| `EXISTING_APP_INSIGHTS_ID` | `existingAppInsightsId` | `existing_app_insights_id` | string | *(empty)* | both | Resource ID of an existing Application Insights component (optional, a new one is created if not provided) |
 
 ### AI models
 
-| azd variable | Bicep parameter | Type | Default | Modes | Description |
-|---|---|---|---|---|---|
-| `AI_MODEL_NAME` | `aiModelName` | string | `gpt-6.1-sol` | both | Chat model deployed for ContentFlow AI executors |
-| `AI_MODEL_VERSION` | `aiModelVersion` | string | `2026-09-29` | both | Version of the chat model |
-| `AI_MODEL_DEPLOYMENT_NAME` | `aiModelDeploymentName` | string | *(empty)* | both | Deployment name for the chat model. Defaults to the model name. |
-| `AI_MODEL_SKU_NAME` | `aiModelSkuName` | string | `GlobalStandard` | both | Deployment SKU for the chat model |
-| `AI_MODEL_CAPACITY` | `aiModelCapacity` | int | `100` | both | Chat model deployment capacity (thousands of tokens per minute) |
-| `AI_CU_COMPLETION_MODEL_NAME` | `cuCompletionModelName` | string | `gpt-5.2` | both | Completion model deployed for Content Understanding |
-| `AI_CU_COMPLETION_MODEL_VERSION` | `cuCompletionModelVersion` | string | `2025-12-11` | both | Version of the Content Understanding completion model |
-| `AI_CU_COMPLETION_MODEL_DEPLOYMENT_NAME` | `cuCompletionModelDeploymentName` | string | *(empty)* | both | Deployment name for the Content Understanding completion model. Defaults to the model name. |
-| `AI_CU_COMPLETION_MODEL_SKU_NAME` | `cuCompletionModelSkuName` | string | `GlobalStandard` | both | Deployment SKU for the Content Understanding completion model |
-| `AI_CU_COMPLETION_MODEL_CAPACITY` | `cuCompletionModelCapacity` | int | `100` | both | Content Understanding completion model capacity (thousands of tokens per minute) |
-| `AI_CU_EMBEDDING_MODEL_NAME` | `cuEmbeddingModelName` | string | `text-embedding-3-large` | both | Embedding model deployed for Content Understanding |
-| `AI_CU_EMBEDDING_MODEL_VERSION` | `cuEmbeddingModelVersion` | string | `1` | both | Version of the Content Understanding embedding model |
-| `AI_CU_EMBEDDING_MODEL_DEPLOYMENT_NAME` | `cuEmbeddingModelDeploymentName` | string | *(empty)* | both | Deployment name for the Content Understanding embedding model. Defaults to the model name. |
-| `AI_CU_EMBEDDING_MODEL_SKU_NAME` | `cuEmbeddingModelSkuName` | string | `GlobalStandard` | both | Deployment SKU for the Content Understanding embedding model |
-| `AI_CU_EMBEDDING_MODEL_CAPACITY` | `cuEmbeddingModelCapacity` | int | `100` | both | Content Understanding embedding model capacity (thousands of tokens per minute) |
+| azd variable | Bicep parameter | Terraform variable | Type | Default | Modes | Description |
+|---|---|---|---|---|---|---|
+| `AI_MODEL_NAME` | `aiModelName` | `ai_model_name` | string | `gpt-6.1-sol` | both | Chat model deployed for ContentFlow AI executors |
+| `AI_MODEL_VERSION` | `aiModelVersion` | `ai_model_version` | string | `2026-09-29` | both | Version of the chat model |
+| `AI_MODEL_DEPLOYMENT_NAME` | `aiModelDeploymentName` | `ai_model_deployment_name` | string | *(empty)* | both | Deployment name for the chat model. Defaults to the model name. |
+| `AI_MODEL_SKU_NAME` | `aiModelSkuName` | `ai_model_sku_name` | string | `GlobalStandard` | both | Deployment SKU for the chat model |
+| `AI_MODEL_CAPACITY` | `aiModelCapacity` | `ai_model_capacity` | int | `100` | both | Chat model deployment capacity (thousands of tokens per minute) |
+| `AI_CU_COMPLETION_MODEL_NAME` | `cuCompletionModelName` | `cu_completion_model_name` | string | `gpt-5.2` | both | Completion model deployed for Content Understanding |
+| `AI_CU_COMPLETION_MODEL_VERSION` | `cuCompletionModelVersion` | `cu_completion_model_version` | string | `2025-12-11` | both | Version of the Content Understanding completion model |
+| `AI_CU_COMPLETION_MODEL_DEPLOYMENT_NAME` | `cuCompletionModelDeploymentName` | `cu_completion_model_deployment_name` | string | *(empty)* | both | Deployment name for the Content Understanding completion model. Defaults to the model name. |
+| `AI_CU_COMPLETION_MODEL_SKU_NAME` | `cuCompletionModelSkuName` | `cu_completion_model_sku_name` | string | `GlobalStandard` | both | Deployment SKU for the Content Understanding completion model |
+| `AI_CU_COMPLETION_MODEL_CAPACITY` | `cuCompletionModelCapacity` | `cu_completion_model_capacity` | int | `100` | both | Content Understanding completion model capacity (thousands of tokens per minute) |
+| `AI_CU_EMBEDDING_MODEL_NAME` | `cuEmbeddingModelName` | `cu_embedding_model_name` | string | `text-embedding-3-large` | both | Embedding model deployed for Content Understanding |
+| `AI_CU_EMBEDDING_MODEL_VERSION` | `cuEmbeddingModelVersion` | `cu_embedding_model_version` | string | `1` | both | Version of the Content Understanding embedding model |
+| `AI_CU_EMBEDDING_MODEL_DEPLOYMENT_NAME` | `cuEmbeddingModelDeploymentName` | `cu_embedding_model_deployment_name` | string | *(empty)* | both | Deployment name for the Content Understanding embedding model. Defaults to the model name. |
+| `AI_CU_EMBEDDING_MODEL_SKU_NAME` | `cuEmbeddingModelSkuName` | `cu_embedding_model_sku_name` | string | `GlobalStandard` | both | Deployment SKU for the Content Understanding embedding model |
+| `AI_CU_EMBEDDING_MODEL_CAPACITY` | `cuEmbeddingModelCapacity` | `cu_embedding_model_capacity` | int | `100` | both | Content Understanding embedding model capacity (thousands of tokens per minute) |
 
 ### Security, governance and resilience
 
-| azd variable | Bicep parameter | Type | Default | Modes | Description |
-|---|---|---|---|---|---|
-| `ENTRA_TENANT_ID` | `entraTenantId` | string | *(set by the preprovision hook: signed-in tenant)* | both | Microsoft Entra tenant that issues tokens for the API. Defaults to the deployment tenant. |
-| `ENTRA_API_CLIENT_ID` | `entraApiClientId` | string | *(set by the preprovision hook)* | both | Client (application) ID of the ContentFlow API app registration |
-| `ENTRA_WEB_CLIENT_ID` | `entraWebClientId` | string | *(empty)* | both | Client (application) ID of the ContentFlow web single-page app registration |
-| `AUTH_ALLOWED_CLIENT_APP_IDS` | `authAllowedClientAppIds` | string | *(empty)* | both | Additional client application IDs approved to call the API (e.g. calling workloads), comma-separated |
-| `API_ADDITIONAL_CORS_ORIGINS` | `apiAdditionalCorsOrigins` | string | *(empty)* | both | Additional browser origins allowed to call the API, comma-separated (the web app origin is always allowed) |
-| `PIPELINE_APPROVAL_REQUIRED` | `pipelineApprovalRequired` | bool | `true` | both | Require an approved pipeline revision before execution |
-| `PIPELINE_ALLOW_SELF_APPROVAL` | `pipelineAllowSelfApproval` | bool | `false` | both | Allow the author of a pipeline revision to approve it (disables separation of duties) |
-| `PIPELINE_AUTHORING_ENABLED` | `pipelineAuthoringEnabled` | bool | `true` | both | Allow pipeline authoring (create, update, approve, delete) through the API |
-| `DEPLOYMENT_PROFILE` | `deploymentProfile` | string | `full` | both | Deployment profile: full (API, worker, web, vaults) or api-only (execute-only API surface). Allowed: `full`, `api-only`. |
-| `ENABLE_ZONE_REDUNDANCY` | `enableZoneRedundancy` | bool | `false` | both | Zone redundancy for the Container Apps environment (creates a virtual network in basic mode), Cosmos DB, Storage and the Container Registry. Set it before the first deployment: these settings cannot be changed in place. |
-| `COSMOS_ZONE_REDUNDANT` | `cosmosZoneRedundant` | string | *(empty)* | both | Cosmos DB zone redundancy override: empty follows enableZoneRedundancy; false where zone-redundant Cosmos DB capacity is not available in the region (request access at https://aka.ms/cosmosdbquota). Allowed: *(empty)*, `true`, `false`. |
-| `ZONE_REDUNDANT_MIN_REPLICAS` | `zoneRedundantMinReplicas` | int | `3` | both | Minimum replicas of the API and web apps (and worker) when zone redundancy is enabled (one per zone). Minimum: 2. |
-| `RATE_LIMIT_PER_MINUTE` | `rateLimitPerMinute` | int | `300` | both | Requests per minute allowed per authenticated caller on the API (0 disables the limit). Minimum: 0. |
-| `UPLOAD_MAX_FILE_BYTES` | `uploadMaxFileBytes` | int | `104857600` | both | Maximum size in bytes of each file uploaded through the API. Minimum: 1. |
-| `UPLOAD_MAX_FILES` | `uploadMaxFiles` | int | `20` | both | Maximum number of files per upload request. Minimum: 1. |
-| `WORKER_MAX_REPLICAS` | `workerMaxReplicas` | int | `5` | both | Maximum worker replicas; the worker scales out with the length of the vault task queue. Minimum: 1. |
-| `WORKER_QUEUE_LENGTH_PER_REPLICA` | `workerQueueLengthPerReplica` | int | `20` | both | Queued vault tasks per worker replica before the worker scales out (KEDA `azure-queue` rule using the workload identity). Minimum: 1. |
-| `ENABLE_CONTAINER_APPS_AUTH` | `enableContainerAppsAuth` | bool | `true` | both | Enable Container Apps built-in authentication (EasyAuth): Entra ID token validation for the API and sign-in for the web app |
-| `EXECUTION_RETENTION_DAYS` | `executionRetentionDays` | int | `90` | both | Days to retain execution records and result artifacts (0 keeps them indefinitely). Minimum: 0. |
-| `ALERT_EMAIL` | `alertEmail` | string | *(empty)* | both | Email address that receives operational alerts (optional) |
-| `KEY_VAULT_ENABLE_PURGE_PROTECTION` | `keyVaultEnablePurgeProtection` | bool | `true` | both | Enable Key Vault purge protection |
+| azd variable | Bicep parameter | Terraform variable | Type | Default | Modes | Description |
+|---|---|---|---|---|---|---|
+| `ENTRA_TENANT_ID` | `entraTenantId` | `entra_tenant_id` | string | *(set by the preprovision hook: signed-in tenant)* | both | Microsoft Entra tenant that issues tokens for the API. Defaults to the deployment tenant. |
+| `ENTRA_API_CLIENT_ID` | `entraApiClientId` | `entra_api_client_id` | string | *(set by the preprovision hook)* | both | Client (application) ID of the ContentFlow API app registration |
+| `ENTRA_WEB_CLIENT_ID` | `entraWebClientId` | `entra_web_client_id` | string | *(empty)* | both | Client (application) ID of the ContentFlow web single-page app registration |
+| `AUTH_ALLOWED_CLIENT_APP_IDS` | `authAllowedClientAppIds` | `auth_allowed_client_app_ids` | string | *(empty)* | both | Additional client application IDs approved to call the API (e.g. calling workloads), comma-separated |
+| `API_ADDITIONAL_CORS_ORIGINS` | `apiAdditionalCorsOrigins` | `api_additional_cors_origins` | string | *(empty)* | both | Additional browser origins allowed to call the API, comma-separated (the web app origin is always allowed) |
+| `PIPELINE_APPROVAL_REQUIRED` | `pipelineApprovalRequired` | `pipeline_approval_required` | bool | `true` | both | Require an approved pipeline revision before execution |
+| `PIPELINE_ALLOW_SELF_APPROVAL` | `pipelineAllowSelfApproval` | `pipeline_allow_self_approval` | bool | `false` | both | Allow the author of a pipeline revision to approve it (disables separation of duties) |
+| `PIPELINE_AUTHORING_ENABLED` | `pipelineAuthoringEnabled` | `pipeline_authoring_enabled` | bool | `true` | both | Allow pipeline authoring (create, update, approve, delete) through the API |
+| `DEPLOYMENT_PROFILE` | `deploymentProfile` | `deployment_profile` | string | `full` | both | Deployment profile: full (API, worker, web, vaults) or api-only (execute-only API surface). Allowed: `full`, `api-only`. |
+| `ENABLE_ZONE_REDUNDANCY` | `enableZoneRedundancy` | `enable_zone_redundancy` | bool | `false` | both | Zone redundancy for the Container Apps environment (creates a virtual network in basic mode), Cosmos DB, Storage and the Container Registry. Set it before the first deployment: these settings cannot be changed in place. |
+| `COSMOS_ZONE_REDUNDANT` | `cosmosZoneRedundant` | `cosmos_zone_redundant` | string | *(empty)* | both | Cosmos DB zone redundancy override: empty follows enableZoneRedundancy; false where zone-redundant Cosmos DB capacity is not available in the region (request access at https://aka.ms/cosmosdbquota). Allowed: *(empty)*, `true`, `false`. |
+| `ZONE_REDUNDANT_MIN_REPLICAS` | `zoneRedundantMinReplicas` | `zone_redundant_min_replicas` | int | `3` | both | Minimum replicas of the API and web apps (and worker) when zone redundancy is enabled (one per zone). Minimum: 2. |
+| `RATE_LIMIT_PER_MINUTE` | `rateLimitPerMinute` | `rate_limit_per_minute` | int | `300` | both | Requests per minute allowed per authenticated caller on the API (0 disables the limit). Minimum: 0. |
+| `UPLOAD_MAX_FILE_BYTES` | `uploadMaxFileBytes` | `upload_max_file_bytes` | int | `104857600` | both | Maximum size in bytes of each file uploaded through the API. Minimum: 1. |
+| `UPLOAD_MAX_FILES` | `uploadMaxFiles` | `upload_max_files` | int | `20` | both | Maximum number of files per upload request. Minimum: 1. |
+| `WORKER_MAX_REPLICAS` | `workerMaxReplicas` | `worker_max_replicas` | int | `5` | both | Maximum worker replicas; the worker scales out with the length of the vault task queue. Minimum: 1. |
+| `WORKER_QUEUE_LENGTH_PER_REPLICA` | `workerQueueLengthPerReplica` | `worker_queue_length_per_replica` | int | `20` | both | Queued vault tasks per worker replica before the worker scales out (KEDA `azure-queue` rule using the workload identity). Minimum: 1. |
+| `ENABLE_CONTAINER_APPS_AUTH` | `enableContainerAppsAuth` | `enable_container_apps_auth` | bool | `true` | both | Enable Container Apps built-in authentication (EasyAuth): Entra ID token validation for the API and sign-in for the web app |
+| `EXECUTION_RETENTION_DAYS` | `executionRetentionDays` | `execution_retention_days` | int | `90` | both | Days to retain execution records and result artifacts (0 keeps them indefinitely). Minimum: 0. |
+| `ALERT_EMAIL` | `alertEmail` | `alert_email` | string | *(empty)* | both | Email address that receives operational alerts (optional) |
+| `KEY_VAULT_ENABLE_PURGE_PROTECTION` | `keyVaultEnablePurgeProtection` | `key_vault_enable_purge_protection` | bool | `true` | both | Enable Key Vault purge protection |
 
 ### Container images
 
-| azd variable | Bicep parameter | Type | Default | Modes | Description |
-|---|---|---|---|---|---|
-| `SERVICE_API_IMAGE_NAME` | `apiImageName` | string | *(set by `azd deploy`)* | both | Deployed API image |
-| `SERVICE_WORKER_IMAGE_NAME` | `workerImageName` | string | *(set by `azd deploy`)* | both | Deployed worker image |
-| `SERVICE_WEB_IMAGE_NAME` | `webImageName` | string | *(set by `azd deploy`)* | both | Deployed web image |
+| azd variable | Bicep parameter | Terraform variable | Type | Default | Modes | Description |
+|---|---|---|---|---|---|---|
+| `SERVICE_API_IMAGE_NAME` | `apiImageName` | `api_image_name` | string | *(set by `azd deploy`)* | both | Deployed API image |
+| `SERVICE_WORKER_IMAGE_NAME` | `workerImageName` | `worker_image_name` | string | *(set by `azd deploy`)* | both | Deployed worker image |
+| `SERVICE_WEB_IMAGE_NAME` | `webImageName` | `web_image_name` | string | *(set by `azd deploy`)* | both | Deployed web image |
 
 The API and worker images include Playwright's headless Chromium (about 300 MB) for the `web_scraper` executor. To
 build smaller images when you don't use web scraping, build with `--build-arg INSTALL_BROWSER=false` (for azd, add
 `buildArgs: ["INSTALL_BROWSER=false"]` under the service's `docker` section in `azure.yaml`).
 
-### Bicep parameters without an azd variable
+### Template parameters without an azd variable
 
-These keep their template defaults unless you edit `main.parameters.json` or `main.bicep`.
+These keep their template defaults unless you edit the parameter mapping (`main.parameters.json` or
+`main.tfvars.json`) or the template.
 
-| Bicep parameter | Type | Default | Description |
-|---|---|---|---|
-| `cosmosDbName` | string | `'contentflow'` | Cosmos DB database name |
-| `cosmosDBContainerNames` | array | 7 containers (listed below) | Cosmos DB container names to create |
-| `docsContainerName` | string | `'content'` | Name of the blob storage container for documents |
-| `apiContainerAppTargetPort` | int | `8090` | API Container App target port |
-| `workerContainerAppTargetPort` | int | `8099` | Worker Container App target port |
-| `workerAPIEnabled` | bool | `true` | Enable API service in worker container app - used for health checks |
-| `workerQueueName` | string | `'contentflow-execution-requests'` | Queue name for worker tasks |
+| Bicep parameter | Terraform variable | Type | Default | Description |
+|---|---|---|---|---|
+| `cosmosDbName` | `cosmos_db_name` | string | `'contentflow'` | Cosmos DB database name |
+| `cosmosDBContainerNames` | `local.cosmos_containers` (main.tf) | array | 7 containers (listed below) | Cosmos DB container names to create |
+| `docsContainerName` | `docs_container_name` | string | `'content'` | Name of the blob storage container for documents |
+| `apiContainerAppTargetPort` | – (8090 in apps.tf) | int | `8090` | API Container App target port |
+| `workerContainerAppTargetPort` | – (8099 in apps.tf) | int | `8099` | Worker Container App target port |
+| `workerAPIEnabled` | – (`API_ENABLED` in apps.tf) | bool | `true` | Enable API service in worker container app - used for health checks |
+| `workerQueueName` | `worker_queue_name` | string | `'contentflow-execution-requests'` | Queue name for worker tasks |
+| – | `entra_authority_host` | string | `https://login.microsoftonline.com` | Microsoft Entra authority (Bicep derives it from the cloud environment) |
 
 The template's Cosmos DB containers (all partitioned on `/id`) are `executor_catalog`, `pipelines`, `vaults`,
 `pipeline_executions` and `vault_executions` (default TTL `EXECUTION_RETENTION_DAYS × 86400` when that's above 0),
 `vault_exec_locks` (per-item TTL enabled, default `-1`) and `vault_crawl_checkpoints`.
 
-### Variables used by the azd hooks (not Bicep parameters)
+### Variables used by the azd hooks (not template parameters)
 
 | Variable | Default | Used by | Description |
 |---|---|---|---|
@@ -294,7 +299,8 @@ The template's Cosmos DB containers (all partitioned on `/id`) are `executor_cat
 | `ENTRA_DEPLOYER_ROLES` | `ContentFlow.Admin` | `preprovision` | Comma-separated app roles assigned to the signed-in deploying **user**. A service principal deployer gets no roles. |
 | `ENTRA_API_SCOPE` | set by the hook | `preprovision`, web config | `api://<api-client-id>/user_impersonation` |
 | `JUMPBOX_ADMIN_PASSWORD` | generated | `preprovision` ([`deployment_prereqs.py`](../infra/scripts/deployment_prereqs.py)) | Generated in private mode with hub mode `create` when it isn't set. Read it with `azd env get-value JUMPBOX_ADMIN_PASSWORD`. |
-| `APPS_USE_PLACEHOLDER_IMAGE` | Bicep output | `postdeploy` ([`finalize_deployment.py`](../infra/scripts/finalize_deployment.py)) | `true` after the first provision. The hook re-provisions once the images exist so that replicas and probes are applied. |
+| `INFRA_PROVIDER` | set on first provision | `preprovision` ([`deployment_prereqs.py`](../infra/scripts/deployment_prereqs.py)) | The infrastructure provider the environment is deployed with (`bicep` or `terraform`), recorded from `azure.yaml` on the first provision (`bicep` for environments provisioned earlier). Provisioning stops when `azure.yaml` selects the other provider. |
+| `APPS_USE_PLACEHOLDER_IMAGE` | template output | `postdeploy` ([`finalize_deployment.py`](../infra/scripts/finalize_deployment.py)) | `true` after the first provision. The hook re-provisions once the images exist so that replicas and probes are applied. |
 
 ### Useful outputs after provisioning
 

@@ -22,7 +22,7 @@ common incidents.
 
 | Responsibility | Typical owner | Tools |
 |---|---|---|
-| Platform (Azure resources, networking, identity) | Cloud platform team | azd, Bicep, Azure Monitor |
+| Platform (Azure resources, networking, identity) | Cloud platform team | azd, Bicep or Terraform, Azure Monitor |
 | Application releases (images, catalog) | ContentFlow product team | `azd deploy` |
 | Pipeline authoring and approval | Business/solution teams (Authors, Approvers) | Web UI, API |
 | Access management (app roles, allowed workloads) | Identity team | Entra admin center, azd variables |
@@ -114,7 +114,7 @@ A request's `x-correlation-id` response header appears in the API logs; ask user
 
 ## Alerts
 
-Created by [`alerts.bicep`](../infra/bicep/modules/alerts.bicep) on the Application Insights workspace, evaluated every
+Created by [`alerts.bicep`](../infra/bicep/modules/alerts.bicep) (Terraform: [`monitoring`](../infra/terraform/modules/monitoring/main.tf)) on the Application Insights workspace, evaluated every
 15 minutes over a 15-minute window, with an e-mail action group when `ALERT_EMAIL` is set:
 
 | Rule | Condition | Severity | Typical action |
@@ -124,14 +124,14 @@ Created by [`alerts.bicep`](../infra/bicep/modules/alerts.bicep) on the Applicat
 | `api-server-errors` | More than 5 API 5xx responses | 2 | Check `AppExceptions` and dependency health |
 | `authentication-failures` | More than 50 authentication failures or denials | 2 | Misconfigured client or probing; check callers and IPs |
 
-Tune thresholds in `alerts.bicep` to the workload. Consider adding rules for vault execution failures (worker logs),
+Tune thresholds in `alerts.bicep` (or the Terraform `monitoring` module) to the workload. Consider adding rules for vault execution failures (worker logs),
 Azure OpenAI throttling (`AppDependencies` 429s) and Container Apps restarts (`ContainerAppSystemLogs`).
 
 ## Scaling
 
 | Component | Default | Scale levers |
 |---|---|---|
-| API | 1–2 replicas (min 3 with zone redundancy), HTTP rule at 10 concurrent requests | Replica range in `main.bicep`; `EXECUTION_RUNNER_CONCURRENCY` (4 executions per replica); CPU/memory |
+| API | 1–2 replicas (min 3 with zone redundancy), HTTP rule at 10 concurrent requests | Replica range in `main.bicep` / `apps.tf`; `EXECUTION_RUNNER_CONCURRENCY` (4 executions per replica); CPU/memory |
 | Worker | 1–5 replicas (min 3 with ZR), scaled on queue length (one replica per 20 queued tasks); 2 source + 4 processing processes per replica | `WORKER_MAX_REPLICAS`, `WORKER_QUEUE_LENGTH_PER_REPLICA`, `NUM_PROCESSING_WORKERS`, `NUM_SOURCE_WORKERS`, `QUEUE_MAX_MESSAGES`, polling intervals |
 | Web | 1 replica (3 with ZR) | Rarely needed |
 | Azure OpenAI | 100K TPM per deployment (GlobalStandard) | `AI_MODEL_CAPACITY`, `AI_CU_*_CAPACITY`; executor `max_concurrent` |

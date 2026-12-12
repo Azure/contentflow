@@ -97,7 +97,7 @@ Architecture details: [Architecture](02-architecture.md).
 | `contentflow-api` | FastAPI service: pipelines, governance, durable execution, vaults, executor catalog |
 | `contentflow-worker` | Continuous processing engine for vaults |
 | `contentflow-web` | Web UI: pipeline builder, templates, executions, vaults |
-| `infra` | Bicep + azd: basic and private deployment modes, Entra automation, least-privilege RBAC, alerts |
+| `infra` | Bicep or Terraform + azd: basic and private deployment modes, Entra automation, least-privilege RBAC, alerts |
 | `docs` | This documentation |
 | `.github` | A Copilot agent and skill that help build custom executors |
 

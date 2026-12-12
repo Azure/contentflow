@@ -97,7 +97,7 @@ All documentation lives in **[docs/](docs/README.md)**:
 | [`contentflow-api/`](contentflow-api/README.md) | FastAPI service: pipelines, governance, durable execution, vaults |
 | [`contentflow-worker/`](contentflow-worker/README.md) | Continuous processing engine for vaults |
 | [`contentflow-web/`](contentflow-web/README.md) | React web app: pipeline builder, templates, executions, vaults |
-| [`infra/`](infra/README.md) | Bicep templates and azd hooks |
+| [`infra/`](infra/README.md) | Bicep and Terraform templates and azd hooks |
 | [`docs/`](docs/README.md) | Documentation |
 
 ## Contributing

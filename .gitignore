@@ -216,3 +216,10 @@ gitignore*
 # Local analysis files
 Analysis/
 .Analysis/
+
+# Terraform (azd keeps state, plans and the provider cache under .azure/<env>/infra/terraform)
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
